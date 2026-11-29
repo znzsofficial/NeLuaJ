@@ -69,6 +69,12 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+    androidResources {
+        localeFilters.addAll(listOf(
+            "en", "en-rAU", "en-rCA", "en-rGB", "en-rIN", "en-rXC",
+            "zh", "zh-rCN", "zh-rHK", "zh-rTW",
+        ))
+    }
     packaging {
         resources {
             excludes.add("META-INF/androidx/emoji2/emoji2/LICENSE.txt")

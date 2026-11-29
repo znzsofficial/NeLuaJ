@@ -64,6 +64,10 @@ Linux/macOS 使用同样任务名，将 `.\gradlew.bat` 换为 `./gradlew`。
 
 输出在 `app/build/outputs/apk/release/`。当前 Release 沿用 **debug 签名配置**，不是生产发布签名方案；不要把 CI 的 release 文件等同于已完成正式签名与设备验收的发行版本。时间戳版本名也不构成可复现构建保证。
 
+`app/build.gradle.kts` 的 `localeFilters` 保留默认资源、中英文和已有地区变体，过滤依赖库附带的其他语言；`assets` 内的 Lua 文案和帮助按原方式打包。Release 保持关闭 R8 裁剪与混淆，用户脚本可继续按原类名、方法名和资源名调用已有接口。
+
+比较 APK 体积时使用相同构建类型，分别核对 `resources.arsc`、`classes*.dex` 和 `assets`。同一个 `versionCode` 可能对应多次本地构建，验收时记录 APK 文件名或完整 `versionName`。本轮体积对照和验收包见[开发接续](./AGENT_REFACTORING_MASTER.md#本地-apk)。
+
 正常配置、测试、Debug/Release 构建不改写 `app/version.properties`。需要增加版本号时单独执行：
 
 ```powershell
