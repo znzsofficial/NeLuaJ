@@ -33,9 +33,13 @@
 | [LuaActivity.md](./LuaActivity.md) | 脚本宿主、独立 Globals、生命周期、平台 helper |
 | [LuaJRuntime.md](./LuaJRuntime.md) | Java/Kotlin 桥接、动态加载、UTF-8、IO 与 runtime ABI 约束 |
 | [BuilderHandoff.md](./BuilderHandoff.md) | IDE 与独立 Builder 的跨应用协议 |
-| [AGENT_REFACTORING_MASTER.md](./AGENT_REFACTORING_MASTER.md) | Agent 重构范围、已实现机制及尚未验收部分 |
+| [AGENT_REFACTORING_MASTER.md](./AGENT_REFACTORING_MASTER.md) | Agent 重构范围、已实现机制、验证边界和开发接续 |
 
 实现说明中的“后续方案”只表示候选工作，不因写在文档里就成为已交付能力。源码和针对当前版本的测试是核实依据；测试成功也不替代真机验收。
+
+## 开发接续
+
+- [Agent 下一轮：MCP 与上下文压缩](./AGENT_REFACTORING_MASTER.md#下一轮接续)：四协议的已验证基线、两条 MCP 路径、后续实施次序及验收条件。
 
 ## 历史设计与记录
 

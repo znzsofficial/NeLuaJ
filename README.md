@@ -26,7 +26,7 @@
 - **Safe code execution** — model-written Lua runs in a separate `:lua_sandbox` process with no filesystem or Android access, strict timeouts, and an allow-listed HTTPS egress. Network reads go through a hardened public-only fetcher.
 - **Recoverable file changes** — supported file tools use `ChangeSet` snapshots, fingerprint conflict detection and per-project undo/redo. Multi-file recovery attempts rollback; it is not a filesystem-wide transaction or a substitute for backups.
 - **Context that manages itself** — automatic history compression against the model's context window, todo tracking injected into the prompt, local `SKILL.md` skills, and an **auxiliary model route** for cheap work (titles, compression, lightweight subagents).
-- **MCP support** — attach external MCP servers over Streamable HTTP, one-click `context7` / `deepwiki` presets, per-server connection tests.
+- **MCP support** — connect the built-in Agent to external tools, or expose a selected phone project to another assistant through the [local MCP server](./docs/MCP_SERVER.md). Desktop clients can connect through ADB forwarding.
 - **Conversation workspace** — named conversations persisted per project, auto-generated titles, per-conversation token usage, in-panel search, export, regenerate / edit-resend, and markdown rendering with tables. See [docs/AIAgent.md](./docs/AIAgent.md).
 
 ### ☕ Java interop beyond stock LuaJ
