@@ -21,6 +21,7 @@
 ### 🤖 Built-in AI Agent (`mods/agent`)
 
 - **Agentic loop with real tools** — `AgentTurn` drives file operations, patches, search, layout queries, project execution and builder handoff. Tool rounds are unlimited by default, with an optional configured limit. The [tool registry](./app/src/main/assets/mods/agent/ToolRegistry.lua) is the source of the tool inventory.
+- **Per-model protocol** — OpenAI Chat Completions and Responses, Claude Messages, and Gemini GenerateContent support streaming and multi-turn tool calls. Configure the protocol your provider or relay exposes in the [model settings](./docs/AIAgent.md#模型与协议).
 - **Parallel reads & delegation** — eligible read-only batches run concurrently; `run_subtask` runs one isolated child task at a time. File changes normally require confirmation; project-local auto-approval is configurable. MCP tools currently execute without confirmation: connect only servers you trust.
 - **Safe code execution** — model-written Lua runs in a separate `:lua_sandbox` process with no filesystem or Android access, strict timeouts, and an allow-listed HTTPS egress. Network reads go through a hardened public-only fetcher.
 - **Recoverable file changes** — supported file tools use `ChangeSet` snapshots, fingerprint conflict detection and per-project undo/redo. Multi-file recovery attempts rollback; it is not a filesystem-wide transaction or a substitute for backups.

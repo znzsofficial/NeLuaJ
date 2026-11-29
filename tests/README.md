@@ -98,7 +98,7 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 |---|---|---|
 | TestTodo | `mods/agent/TodoManager.lua` | 计划条目校验、状态归一化、UTF-8 截断、提交/回显 |
 | TestPatch | `mods/agent/PatchEngine.lua` | 三种补丁格式（SEARCH-REPLACE/统一 diff/整文件替换）、多块定位、CRLF、失败提示；宽松替换不重复匹配新内容（同签名/增长/删除/限次） |
-| TestRegistry | `mods/agent/ModelRegistry.lua` | 供应商/模型增删改、当前模型指针、辅助模型按身份持久化、旧格式迁移 |
+| TestRegistry | `mods/agent/ModelRegistry.lua` | 供应商/模型增删改、当前模型指针、辅助模型按身份持久化、旧格式与请求协议迁移 |
 | TestSubagent | `mods/agent/SubagentRunner.lua` | 子代理执行循环、工具确认/取消、轻量模型路由、进度上报 |
 | TestParallel | `mods/agent/ToolExecutor.lua` | 只读工具白名单并行批、非法/越界/坏 JSON 拦截 |
 | TestMarkdown | `mods/agent/Markdown.lua` | 代码块切分、表格行解析、分隔符识别、边界情况 |
@@ -114,7 +114,10 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestTaskRuntime | `mods/agent/TaskRuntime.lua` | 主线程定时器代理身份、取消、主线程投递和诊断日志字段白名单 |
 | TestTaskProtocolMetadata | `mods/agent/OpenAIProtocol.lua` | legacy/现代混合历史与 Responses 请求中不泄露内部任务元数据 |
 | TestMcpEditorBridge | `mods/mcp/EditorBridge.lua` | 真实桥接模块的宿主替身测试：注册/恢复、快照隔离与有界保留、过期/重复完成拦截、异常响应 |
-| TestOpenAIClientCancellation | `mods/agent/OpenAIClient.lua` | 请求取消、重试和迟到回调 |
+| TestOpenAIClientCancellation | `mods/agent/OpenAIClient.lua` | 请求级取消、兄弟调用隔离、重试等待取消和迟到回调 |
+| TestModelRequests | `mods/agent/ModelProtocol.lua`、`mods/agent/OpenAIClient.lua` | 四种协议的模型请求、工具回传、连接验证、厂商续接作用域和不完整结果 |
+| TestAnthropicProtocol | `mods/agent/AnthropicProtocol.lua` | Claude 地址及模型发现、工具 schema、签名块与 `tool_result` 回放 |
+| TestGeminiProtocol | `mods/agent/GeminiProtocol.lua` | Gemini 地址及模型发现、同名工具配对、签名位置和协议切换 |
 | TestAgentTurn | `mods/agent/AgentTurn.lua`、`mods/agent/Contracts.lua` | 流式快照隔离、无渲染执行、停止与过期回调、AI 写入前保存及成功后仅刷新一次 |
 | TestSessionState | `mods/agent/SessionState.lua` | 会话工作集、快照与撤销/恢复 |
 | TestChangeSet | `mods/agent/ChangeSet.lua`、`mods/agent/ToolExecutor.lua` | 新建/删除/重命名事务、二进制快照、回滚状态与历史持久化失败 |
@@ -148,6 +151,8 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestTabletMode | `activities/main/TabletMode.lua` | 可用宽度与有效分栏、窄窗回退、偏好保持 |
 | TestConversationList | `mods/agent/ConvList.lua` | 空态文案参数和会话信息的布局契约 |
 <!-- test-suites:end -->
+
+JVM 模型回归还覆盖 Chat／Responses 的结束帧和工具增量、Claude／Gemini 原生流、多路协议交叉输入、认证请求重定向、读取超时、以及带签名参数中空数组和 `null` 的回放。测试使用本地夹具，不调用供应商账户。
 
 ### 文档清单检查
 

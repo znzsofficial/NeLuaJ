@@ -370,10 +370,10 @@ local function maybeGenerateTitle()
     disableTools = true,
     maxTokens = 60,
     modelOverride = AgentChat.getAuxModelConfig and AgentChat.getAuxModelConfig() or nil,
-    onDone = function(title)
+    onDone = function(title, incomplete)
       titleInFlight = false
       -- 会话已切换时不落盘，避免写错对象
-      if not Session.loaded() or Session.id() ~= convId then return end
+      if incomplete or not Session.loaded() or Session.id() ~= convId then return end
       title = settleTitle(title)
       if title == "" then return end
       saveHistory({ name = title, titled = true })

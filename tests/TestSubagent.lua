@@ -131,7 +131,11 @@ fake.onTool = function(name, args, onResult) onResult("不应执行") end
 fake.onConfirm = function(name, args, onAllow, onDeny) onDeny() end
 r, ok = SR.run("修复代码", false)
 check("confirm deny recorded", ok == true and #executed == 0
-  and seenMessages[4].content == "用户拒绝执行此操作", r)
+  and seenMessages[4].content == "用户拒绝执行此操作" and seenMessages[4].tool_ok == false, r)
+
+reset({ function(_, cb) cb.onDone("已收到部分回复", true) end })
+r, ok = SR.run("调研", false)
+check("truncated reply retains text without reporting success", ok == false and r:find("已收到部分回复", 1, true), r)
 
 -- 5. 工具执行期间取消
 reset({

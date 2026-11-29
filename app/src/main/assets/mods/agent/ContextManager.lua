@@ -83,6 +83,7 @@ local function copyMessage(src)
   if src.content ~= nil then copy.content = src.content end
   if src.tool_calls ~= nil then copy.tool_calls = src.tool_calls end
   if src.tool_call_id ~= nil then copy.tool_call_id = src.tool_call_id end
+  if src.tool_ok ~= nil then copy.tool_ok = src.tool_ok end
   if src.legacy_function_call ~= nil then copy.legacy_function_call = src.legacy_function_call end
   if src.reasoning_content ~= nil then copy.reasoning_content = src.reasoning_content end
   if src.response_output ~= nil then copy.response_output = src.response_output end
@@ -184,7 +185,7 @@ function _M.buildCompressedApiMessages(history, onResult, force)
     return
   end
 
-  sendStream({
+  return sendStream({
     {
       role = "system",
       content = [[你是编码会话的上下文摘要助手。
@@ -232,9 +233,9 @@ function _M.buildCompressedApiMessages(history, onResult, force)
   }, {
     disableTools = true,
     maxTokens = math.min(1200, getMaxTokens()),
-    onDone = function(summary)
+    onDone = function(summary, incomplete)
       summary = tostring(summary or ""):match("^%s*(.-)%s*$")
-      if summary == "" then
+      if incomplete or summary == "" then
         if onResult then onResult(_M.buildApiMessages(history), false) end
         return
       end

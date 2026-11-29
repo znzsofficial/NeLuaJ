@@ -3,24 +3,29 @@ package.loaded["mods.agent.OpenAIProtocol"] = {
   buildRequest = function() return {}, false, { role = "user" }, {} end,
   endpoint = function(url) return url .. "/chat/completions" end,
   requestHeaders = function() return {} end,
+  isRetryable = function() return true end,
 }
-luajava = { bindClass = function(name)
-  if name == "android.os.Handler" then
-    return function() return { removeCallbacks = function() end } end
-  end
-  return { getMainLooper = function() return {} end }
+local retryTimer, removedTimer
+package.loaded["mods.agent.TaskRuntime"] = { scheduleTimeout = function(_, callback)
+  retryTimer = callback
+  return function() removedTimer = true end
 end }
 json = { encode = function() return "{}" end }
-local cancelled, errors, chunks, done = 0, 0, 0, 0
-local onChunk, onDone
+local errors, chunks, done, retries = 0, 0, 0, 0
+local requests = {}
 local client = assert(loadfile(assets .. "mods/agent/OpenAIClient.lua"))()
 client.configure({
   getApiKey = function() return "key" end,
   getApiUrl = function() return "https://example.com/v1" end,
-  getRetryCount = function() return 0 end,
+  getModel = function() return "model" end,
+  getRetryCount = function() return retries end,
   getHttpClient = function() return {
-    postJsonStream = function(_, _, _, chunk, complete) onChunk, onDone = chunk, complete end,
-    cancelAll = function() cancelled = cancelled + 1 end,
+    openModelStream = function(_, _, _, protocol, chunk, complete)
+      assert(protocol == "chat")
+      local request = { onChunk = chunk, onDone = complete, cancelled = 0 }
+      requests[#requests + 1] = request
+      return { cancel = function() request.cancelled = request.cancelled + 1 end }
+    end,
   } end,
 })
 local function callbacks()
@@ -32,16 +37,26 @@ local function callbacks()
 end
 local handle = client.sendStream({}, callbacks())
 assert(type(handle) == "table" and type(handle.cancel) == "function")
+local sibling = client.sendStream({}, callbacks())
 handle.cancel(); handle.cancel()
-onChunk("late"); onDone("late")
-assert(cancelled == 1 and errors == 1 and chunks == 0 and done == 0)
-print("PASS returned stream handle cancels once and suppresses late events")
-local completed = client.sendStream({}, callbacks())
-onDone("answer")
-local nextHandle = client.sendStream({}, callbacks())
-completed.cancel()
-assert(cancelled == 1 and done == 1)
+requests[1].onChunk("late"); requests[1].onDone("late")
+assert(requests[1].cancelled == 1 and requests[2].cancelled == 0 and errors == 1 and chunks == 0 and done == 0)
+requests[2].onDone("answer")
+client.sendStream({}, callbacks())
+sibling.cancel()
+assert(requests[3].cancelled == 0 and done == 1)
 client.cancelPending()
-assert(cancelled == 2 and errors == 2)
-print("PASS completed handles cannot cancel a newer request")
+assert(requests[3].cancelled == 1 and errors == 2)
+print("PASS exact cancellation suppresses late events and preserves sibling requests")
+
+retries = 1
+local waiting = client.sendStream({}, callbacks())
+requests[4].onDone("HTTP 503", nil, true)
+requests[4].onDone("duplicate")
+assert(retryTimer and done == 1)
+waiting.cancel()
+assert(removedTimer and errors == 3)
+retryTimer()
+assert(#requests == 4, "cancelled retry started another request")
+print("PASS cancellation while waiting for retry prevents a new transport")
 print("ALL-PASS")

@@ -68,6 +68,18 @@ function _M.getModel()
   return current and tostring(current.model or "") or ""
 end
 
+local PROTOCOLS = { chat = true, responses = true, anthropic = true, gemini = true }
+
+function _M.protocolFor(model)
+  if type(model) ~= "table" then return "chat" end
+  if PROTOCOLS[model.protocol] then return model.protocol end
+  return model.responses == true and "responses" or "chat"
+end
+
+function _M.getProtocol()
+  return _M.protocolFor(_M.getCurrentModelConfig())
+end
+
 function _M.getTemperature()
   local v = tonumber(shared("ai_temperature", "0.7"))
   if not v then return 0.7 end
@@ -127,6 +139,9 @@ end
 local PROVIDERS_KEY = "ai_providers"
 local MODELS_KEY = "ai_models"
 local MODEL_INDEX_KEY = "ai_model_index"
+local AUX_PROVIDER_KEY = "ai_aux_provider_id"
+local AUX_MODEL_KEY = "ai_aux_model_id"
+local AUX_PROTOCOL_KEY = "ai_aux_protocol"
 local providersCache = nil
 local modelsCache = nil
 local idSerial = 0
@@ -142,11 +157,13 @@ end
 
 local function resolvedModel(model)
   if type(model) ~= "table" then return nil end
+  local protocol = _M.protocolFor(model)
   local copy = {
     name = model.name,
     providerId = model.providerId,
     model = model.model,
-    responses = model.responses == true,
+    protocol = protocol,
+    responses = protocol == "responses",
     contextLength = model.contextLength,
     maxTokens = model.maxTokens,
     url = model.url,
@@ -270,7 +287,7 @@ function _M.loadModels()
         DEFAULT_MAX_TOKENS
       )
       modelsCache = { {
-        name = model, url = getLegacyApiUrl(), key = key, model = model, responses = false,
+        name = model, url = getLegacyApiUrl(), key = key, model = model, protocol = "chat",
         contextLength = contextLength,
         maxTokens = maxTokens,
       } }
@@ -300,7 +317,11 @@ function _M.loadModels()
           legacyContextLength,
           legacyMaxTokens
         )
-        if contextLength ~= modelConfig.contextLength or maxTokens ~= modelConfig.maxTokens then migrated = true end
+        local protocol = _M.protocolFor(modelConfig)
+        if contextLength ~= modelConfig.contextLength or maxTokens ~= modelConfig.maxTokens
+            or protocol ~= modelConfig.protocol or (protocol == "responses") ~= modelConfig.responses then
+          migrated = true
+        end
         modelConfig.contextLength = contextLength
         modelConfig.maxTokens = maxTokens
       end
@@ -314,6 +335,12 @@ function _M.loadModels()
 end
 
 function _M.saveModels(models)
+  for _, model in ipairs(models) do
+    if type(model) == "table" then
+      model.protocol = _M.protocolFor(model)
+      model.responses = model.protocol == "responses"
+    end
+  end
   modelsCache = models
   local encoded = encode(models)
   if encoded then persist(MODELS_KEY, encoded) end
@@ -349,10 +376,11 @@ function _M.getCurrentModelConfig()
   return index >= 1 and resolvedModel(models[index]) or nil
 end
 
-function _M.findModel(providerId, modelId)
+function _M.findModel(providerId, modelId, protocol)
   modelId = _M.trim(modelId)
   for index, model in ipairs(_M.loadModels()) do
-    if model.providerId == providerId and model.model == modelId then
+    if type(model) == "table" and model.providerId == providerId and model.model == modelId
+        and (protocol == nil or _M.protocolFor(model) == protocol) then
       return model, index
     end
   end
@@ -366,7 +394,13 @@ function _M.countModels(providerId)
   return count
 end
 
-local function appendModel(models, name, providerId, modelId, responses, contextLength, maxTokens)
+local function protocolOption(option)
+  if option == true then return "responses" end
+  if option == false then return "chat" end
+  if PROTOCOLS[option] then return option end
+end
+
+local function appendModel(models, name, providerId, modelId, protocol, contextLength, maxTokens)
   contextLength, maxTokens = normalizeModelLimits(
     contextLength, maxTokens, DEFAULT_CONTEXT_LENGTH, DEFAULT_MAX_TOKENS
   )
@@ -375,49 +409,57 @@ local function appendModel(models, name, providerId, modelId, responses, context
     name = name ~= "" and name or modelId,
     providerId = providerId,
     model = modelId,
-    responses = responses == true,
+    protocol = protocolOption(protocol) or "chat",
     contextLength = contextLength,
     maxTokens = maxTokens,
   }
   return #models
 end
 
-function _M.addModel(name, providerId, model, responses, contextLength, maxTokens)
+function _M.addModel(name, providerId, model, protocol, contextLength, maxTokens)
   local models = _M.loadModels()
-  local index = appendModel(models, name, providerId, model, responses, contextLength, maxTokens)
+  local index = appendModel(models, name, providerId, model, protocol, contextLength, maxTokens)
   _M.saveModels(models)
   return index
 end
 
-function _M.addModels(providerId, ids, responses, contextLength, maxTokens)
+function _M.addModels(providerId, ids, protocol, contextLength, maxTokens)
   local models = _M.loadModels()
   local indexes = {}
   for _, modelId in ipairs(ids or {}) do
     modelId = _M.trim(modelId)
     if modelId ~= "" and not _M.findModel(providerId, modelId) then
-      indexes[#indexes + 1] = appendModel(models, modelId, providerId, modelId, responses, contextLength, maxTokens)
+      indexes[#indexes + 1] = appendModel(models, modelId, providerId, modelId, protocol, contextLength, maxTokens)
     end
   end
   if #indexes > 0 then _M.saveModels(models) end
   return indexes
 end
 
-function _M.updateModel(index, name, providerId, model, responses, contextLength, maxTokens)
+function _M.updateModel(index, name, providerId, modelId, protocol, contextLength, maxTokens)
   local models = _M.loadModels()
   if index >= 1 and index <= #models then
+    local model = models[index]
+    if type(model) ~= "table" then model = {} end
     contextLength, maxTokens = normalizeModelLimits(
-      contextLength, maxTokens, DEFAULT_CONTEXT_LENGTH, DEFAULT_MAX_TOKENS
+      contextLength, maxTokens, tonumber(model.contextLength), tonumber(model.maxTokens)
     )
-    name, model = _M.trim(name), _M.trim(model)
-    models[index] = {
-      name = name ~= "" and name or model,
-      providerId = providerId,
-      model = model,
-      responses = responses == true,
-      contextLength = contextLength,
-      maxTokens = maxTokens,
-    }
+    name, modelId = _M.trim(name), _M.trim(modelId)
+    local previousProtocol = _M.protocolFor(model)
+    local nextProtocol = protocolOption(protocol) or previousProtocol
+    -- 在修改前解析旧身份。同一配置只改协议时，辅助选择应跟随保存的配置。
+    local auxIndex = _M.getAuxModelIndex()
+    local updateAuxProtocol = auxIndex == index and model.providerId == providerId and model.model == modelId
+      and nextProtocol ~= previousProtocol
+    model.name = name ~= "" and name or modelId
+    model.providerId = providerId
+    model.model = modelId
+    model.protocol = nextProtocol
+    model.contextLength = contextLength
+    model.maxTokens = maxTokens
+    models[index] = model
     _M.saveModels(models)
+    if updateAuxProtocol then persist(AUX_PROTOCOL_KEY, nextProtocol) end
     return true
   end
   return false
@@ -427,6 +469,7 @@ function _M.removeModel(index)
   local models = _M.loadModels()
   if index >= 1 and index <= #models then
     local current = _M.getCurrentModelIndex()
+    _M.getAuxModelIndex() -- 先迁移旧引用，删除后就不会绑定到同名的其他协议配置。
     table.remove(models, index)
     _M.saveModels(models)
     if #models == 0 then
@@ -475,29 +518,28 @@ end
 
 -- ─── 辅助模型路由 ──
 -- 压缩摘要、标题生成等后台任务使用的轻量模型。
--- 以“供应商 ID + 模型 ID”的身份方式存储而非索引：删除/重排模型后
--- 引用自然失效并回退主模型，不会静默漂移指向其他模型。
-
-local AUX_PROVIDER_KEY = "ai_aux_provider_id"
-local AUX_MODEL_KEY = "ai_aux_model_id"
-
-local function auxIdentity()
-  return tostring(shared(AUX_PROVIDER_KEY, "")), tostring(shared(AUX_MODEL_KEY, ""))
-end
+-- 按“供应商 ID + 模型 ID + 协议”存储。找不到完整身份时按未配置处理。
 
 function _M.getAuxModelIndex()
-  local providerId, modelId = auxIdentity()
+  local providerId = tostring(shared(AUX_PROVIDER_KEY, ""))
+  local modelId = tostring(shared(AUX_MODEL_KEY, ""))
   if providerId == "" or modelId == "" then return 0 end
-  local _, index = _M.findModel(providerId, modelId)
-  return index or 0
+  local protocol = shared(AUX_PROTOCOL_KEY)
+  local model, index = _M.findModel(providerId, modelId, protocol)
+  if not model then return 0 end
+  if protocol == nil then persist(AUX_PROTOCOL_KEY, _M.protocolFor(model)) end
+  return index
 end
 
 function _M.setAuxModelIndex(index)
   index = tonumber(index) or 0
   local model = index >= 1 and _M.loadModels()[index] or nil
-  if model and model.providerId and model.model and model.model ~= "" then
+  -- 先使旧身份失效；写入中断时不会按混合的供应商、模型和协议解析。
+  persist(AUX_PROTOCOL_KEY, "")
+  if type(model) == "table" and model.providerId and model.providerId ~= "" and model.model and model.model ~= "" then
     persist(AUX_PROVIDER_KEY, tostring(model.providerId))
     persist(AUX_MODEL_KEY, tostring(model.model))
+    persist(AUX_PROTOCOL_KEY, _M.protocolFor(model))
   else
     persist(AUX_PROVIDER_KEY, "")
     persist(AUX_MODEL_KEY, "")

@@ -288,7 +288,7 @@ agent.executeToolAsync = function(_, _, cb, opts)
   return { taskId = "task-write", cancel = noop }
 end
 agent.getTaskSnapshot = function(id)
-  return { taskId = id, fileMutation = true, waitState = "cancelled" }
+  return { taskId = id, fileMutation = true, waitState = "cancelled", executionState = "running" }
 end
 reset(nil)
 callbacks.onToolCalls({ { id = "late-write", name = "create_file", arguments = "{}" },
@@ -298,12 +298,15 @@ turn.requestStop()
 local stoppedMessage = Session.messages()[3]
 assert(stoppedMessage.content:find("文件事务结果待确认", 1, true))
 assert(stoppedMessage.task_info.taskId == "task-write")
+assert(stoppedMessage.tool_ok == false and Session.messages()[4].tool_ok == false)
+assert(turn.hasPendingFileResult(), "a live file transaction must be checked before continuing")
 assert(Session.messages()[4].content == res.string.ai_stopped)
 callbacks.onError("cancelled") -- stale network cancellation must not invalidate the file owner
 local fact = { transactionId = "tx", outcome = "committed" }
 late("committed after stop", true, fact, { taskId = "task-write", transactionId = "tx" })
 assert(#Session.messages() == 4 and Session.messages()[3] == stoppedMessage)
 assert(stoppedMessage.file_result == fact and stoppedMessage.tool_ok == true)
+assert(not turn.hasPendingFileResult())
 assert(stoppedMessage.task_info.transactionId == "tx" and not turn.isActive())
 late("duplicate", false, fact)
 assert(stoppedMessage.content == "committed after stop")
@@ -452,4 +455,34 @@ executionOptions.onLateFileResult("committed late", true, parentFact, { taskId =
 assert(#Session.messages() == 3 and parent.file_result == nil and parent.tool_ok ~= true)
 assert(parent.continuation_state == "stopped" and not turn.isActive())
 print("PASS stopped parent retains early and late child facts without duplicate messages or continuation")
+
+local requestCancellations = 0
+agent.cancelPendingRequest = function() error("global cancellation could stop another model request") end
+agent.sendStream = function(_, options)
+  callbacks = options
+  return { cancel = function() requestCancellations = requestCancellations + 1 end }
+end
+reset(nil)
+callbacks.onChunk("partial native response")
+turn.requestStop()
+assert(requestCancellations == 1)
+callbacks.onDone("late answer", false)
+assert(#Session.messages() == 1)
+callbacks.onError("cancelled")
+assert(Session.messages()[2].continuation_state == "stopped")
+
+local stoppedSummary
+agent.buildCompressedApiMessages = function(_, done)
+  stoppedSummary = done
+  return { cancel = function() requestCancellations = requestCancellations + 1 end }
+end
+assert(turn.compress())
+turn.requestStop()
+assert(requestCancellations == 2 and not turn.isActive())
+stoppedSummary({{role="system",content="system"},{role="user",content="late summary"}}, true)
+assert(Session.messages()[1].content == "hello")
+assert(turn.compress(), "a stopped summary must not block a fresh one")
+stoppedSummary({{role="system",content="system"},{role="user",content="fresh summary"}}, true)
+assert(Session.messages()[1].content == "fresh summary" and not turn.isActive())
+print("PASS stop cancels the owned model request and prevents a late summary from replacing the conversation")
 print("ALL-PASS")

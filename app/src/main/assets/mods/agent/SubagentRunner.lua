@@ -236,7 +236,7 @@ function _M.run(task, lightweight, taskContext)
         local report = c().reportUsage
         if report and type(usage) == "table" and usage.used then pcall(report, usage.used) end
       end,
-      onToolCalls = function(toolCalls, text)
+      onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin)
         stopIfCancelled()
         if not liveRequest() or completed then return end
         completed = true
@@ -244,6 +244,13 @@ function _M.run(task, lightweight, taskContext)
         -- 与主回合一致的可移植工具历史格式
         local assistantMsg = { role = "assistant" }
         if text and text ~= "" then assistantMsg.content = text end
+        if reasoningContent and tostring(reasoningContent) ~= "" then
+          assistantMsg.reasoning_content = tostring(reasoningContent)
+        end
+        if type(responseOutput) == "table" and #responseOutput > 0 and responseOrigin and responseOrigin ~= "" then
+          assistantMsg.response_output = responseOutput
+          assistantMsg.response_origin = responseOrigin
+        end
         assistantMsg.tool_calls = {}
         for _, tc in ipairs(toolCalls) do
           assistantMsg.tool_calls[#assistantMsg.tool_calls + 1] = {
@@ -259,12 +266,14 @@ function _M.run(task, lightweight, taskContext)
           postToMain(step)
         end)
       end,
-      onDone = function(text)
+      onDone = function(text, incomplete)
         if not liveRequest() or completed then return end
         completed = true
         activeStreamCall = nil
         text = tostring(text or ""):match("^%s*(.-)%s*$") or ""
-        if text == "" then
+        if incomplete then
+          finish("子代理回复未完成" .. (text ~= "" and ("：\n" .. text) or "。"), false)
+        elseif text == "" then
           finish("子代理已完成工具操作但未返回总结文本；可直接检查相关文件或让其补充说明。", true)
         else
           finish(text, true)
@@ -351,7 +360,7 @@ function _M.run(task, lightweight, taskContext)
       execute()
     elseif c().requiresConfirmation(tc.name, args) or c().isDestructiveTool(tc.name) then
       c().showToolConfirm(tc.name, args, execute, function()
-        if not started then proceedWithResult("用户拒绝执行此操作") end
+        if not started then proceedWithResult("用户拒绝执行此操作", false) end
       end)
     else
       execute()

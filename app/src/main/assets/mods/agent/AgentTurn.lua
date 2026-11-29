@@ -25,6 +25,7 @@ local state = {
   generation = 0,
   stopRequested = false,
   activeStream = nil,
+  activeModelRequest = nil,
   activeToolStop = nil,
   retryPayloads = setmetatable({}, { __mode = "k" }),
   failedToolCalls = {},
@@ -44,6 +45,29 @@ end
 local function clearStream()
   state.activeStream = nil
   publishStream()
+end
+
+local function beginModelRequest()
+  local request = {}
+  state.activeModelRequest = request
+  return request
+end
+
+local function finishModelRequest(request)
+  if state.activeModelRequest == request then state.activeModelRequest = nil end
+end
+
+local function attachModelHandle(request, handle)
+  if request.cancelled and handle then pcall(handle.cancel)
+  elseif state.activeModelRequest == request then request.handle = handle end
+end
+
+local function cancelModelRequest()
+  local request = state.activeModelRequest
+  if not request then return end
+  state.activeModelRequest = nil
+  request.cancelled = true
+  if request.handle then pcall(request.handle.cancel) end
 end
 
 local function getMessages() return Session.messages() end
@@ -103,6 +127,21 @@ end
 
 function _M.isActive() return state.loading end
 
+function _M.hasPendingFileResult()
+  if not AgentChat.getTaskSnapshot then return false end
+  local messages = getMessages()
+  for i = #messages, 1, -1 do
+    local message = messages[i]
+    if message.role == "user" then break end
+    local info = message.task_info
+    if message.role == "tool" and not message.file_result and type(info) == "table" and info.fileMutation and info.taskId then
+      local live = AgentChat.getTaskSnapshot(info.taskId)
+      if live and (live.executionState == "queued" or live.executionState == "running") then return true end
+    end
+  end
+  return false
+end
+
 function _M.generation() return state.generation end
 
 function _M.activeStream() return streamSnapshot() end
@@ -129,7 +168,7 @@ function _M.requestStop()
   local stopTool = state.activeToolStop
   state.activeToolStop = nil
   if stopTool then pcall(stopTool) end
-  AgentChat.cancelPendingRequest()
+  cancelModelRequest()
   if AgentChat.cancelPendingTools then AgentChat.cancelPendingTools() end
   _M.hideLoading()
 end
@@ -142,7 +181,7 @@ function _M.invalidate()
   state.generation = state.generation + 1
   state.stopRequested = false
   clearStream()
-  AgentChat.cancelPendingRequest()
+  cancelModelRequest()
   if AgentChat.cancelPendingTools then AgentChat.cancelPendingTools() end
   local stopTool = state.activeToolStop
   state.activeToolStop = nil
@@ -178,6 +217,7 @@ local function finishStopped(toolCalls, index, args, turnScope, pendingText, tas
       role = "tool",
       tool_call_id = call.id,
       content = content,
+      tool_ok = false,
       task_info = remaining == index and taskInfo or nil,
     }
     if remaining == index then placeholder = messages[#messages] end
@@ -226,7 +266,7 @@ local function executeToolCallsParallel(calls, toolCalls, results, onAllDone, ge
     for j = 1, total do
       local entry = collected[j]
       local content = entry and tostring(entry.result or "") or S.ai_stopped
-      local toolOk, fileResult
+      local toolOk, fileResult = false, nil
       if entry then toolOk, fileResult = entry.ok, entry.fileResult end
       messages[#messages + 1] = { role = "tool", tool_call_id = calls[j].id, content = content,
         tool_ok = toolOk, file_result = fileResult, task_info = entry and entry.taskInfo or taskInfos[j] }
@@ -366,9 +406,10 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
         or tc.name == "create_folder" or tc.name == "delete_folder"
         or tc.name == "append_file" or tc.name == "replace_in_file"
         or (taskInfo and taskInfo.fileMutation))
-      local text = writing and "已请求取消，文件事务结果待确认" or nil
+      local pendingNote = "，文件事务结果待确认；请先核对文件，不要重复提交同一修改"
+      local text = writing and ("已请求取消" .. pendingNote) or nil
       if taskInfo and taskInfo.waitState == "timed_out" then
-        text = "等待超时，已请求取消" .. (writing and "，文件事务结果待确认" or "")
+        text = "等待超时，已请求取消" .. (writing and pendingNote or "")
       end
       placeholder = finishStopped(toolCalls, index, args, turnScope, text, taskInfo)
       parentMessage = placeholder
@@ -482,13 +523,13 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
   if argsError then
     local errorText = "工具参数 JSON 无效，未执行 " .. tostring(tc.name) .. ": " .. tostring(argsError)
     state.failedToolCalls[toolCallKey] = errorText
-    proceedWithResult(errorText)
+    proceedWithResult(errorText, nil, false)
     return
   end
 
   local previousFailure = state.failedToolCalls[toolCallKey]
   if previousFailure then
-    proceedWithResult("为防止重复失败，未再次执行相同工具调用。\n前一次错误: " .. previousFailure, true)
+    proceedWithResult("为防止重复失败，未再次执行相同工具调用。\n前一次错误: " .. previousFailure, true, false)
     return
   end
 
@@ -508,7 +549,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
         finish()
         return
       end
-      proceedWithResult(S.ai_user_denied)
+      proceedWithResult(S.ai_user_denied, nil, false)
     end)
   else
     executeCurrentTool()
@@ -553,10 +594,11 @@ function _M.sendRaw(apiMessages, isContinue)
   local toolsDispatched = false
   nextStreamId = nextStreamId + 1
   local streamState = { id = nextStreamId, generation = generation, text = "" }
+  local modelRequest = beginModelRequest()
   state.activeStream = streamState
   publishStream()
 
-  AgentChat.sendStream(apiMessages, {
+  local handle = AgentChat.sendStream(apiMessages, {
     onPrepared = function(usage)
       if not isCurrentRequest() or type(usage) ~= "table" then return end
       -- 会话用量统计：累计主请求数与估算输入 token（纯展示，不做限制）
@@ -564,7 +606,7 @@ function _M.sendRaw(apiMessages, isContinue)
       if hooks.updateContextUsage then hooks.updateContextUsage(usage) end
     end,
     onChunk = function(chunk)
-      if not isCurrentRequest() then return end
+      if not isCurrentRequest() or modelRequest.cancelled then return end
       _M.setLoadingStatus(S.ai_generating)
       fullResponse = fullResponse .. chunk
       streamState.text = fullResponse
@@ -572,14 +614,15 @@ function _M.sendRaw(apiMessages, isContinue)
     end,
     -- 自动重试前清空已流出的内容，避免失败段落重复拼接
     onRetry = function()
-      if not isCurrentRequest() then return end
+      if not isCurrentRequest() or modelRequest.cancelled then return end
       fullResponse = ""
       streamState.text = ""
       _M.setLoadingStatus(S.ai_retrying)
       publishStream()
     end,
     onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin)
-      if toolsDispatched or not isCurrentRequest() or state.stopRequested then return end
+      if toolsDispatched or not isCurrentRequest() or modelRequest.cancelled or state.stopRequested then return end
+      finishModelRequest(modelRequest)
       toolsDispatched = true
       -- 不调用 hideLoading，保持加载状态直到续请求完成
       if text and text ~= "" and text ~= fullResponse then
@@ -643,7 +686,8 @@ function _M.sendRaw(apiMessages, isContinue)
       end, generation)
     end,
     onEmptyAfterTools = function()
-      if not isCurrentRequest() then return end
+      if not isCurrentRequest() or modelRequest.cancelled then return end
+      finishModelRequest(modelRequest)
       _M.hideLoading()
       clearStream()
       -- The tool result is already in history. Do not add a blank assistant
@@ -657,7 +701,8 @@ function _M.sendRaw(apiMessages, isContinue)
       hooks.refreshMessageList()
     end,
     onDone = function(text, incomplete, responseOutput, responseOrigin, reasoningContent)
-      if not isCurrentRequest() then return end
+      if not isCurrentRequest() or modelRequest.cancelled then return end
+      finishModelRequest(modelRequest)
       _M.hideLoading()
       clearStream()
       local assistantMsg = { role = "assistant", content = text }
@@ -676,6 +721,7 @@ function _M.sendRaw(apiMessages, isContinue)
     end,
     onError = function(err)
       if toolsDispatched or not isCurrentRequest() then return end
+      finishModelRequest(modelRequest)
       _M.hideLoading()
       clearStream()
       -- 用户主动停止：保留已生成部分，不显示错误
@@ -708,6 +754,7 @@ function _M.sendRaw(apiMessages, isContinue)
       if hooks.onRequestError then hooks.onRequestError(err) end
     end,
   })
+  attachModelHandle(modelRequest, handle)
 end
 
 function _M.send(isContinue, userMsg)
@@ -745,8 +792,10 @@ function _M.send(isContinue, userMsg)
       requestHistory[#requestHistory].content = userMsg
     end
   end
-  AgentChat.buildCompressedApiMessages(requestHistory, function(apiMessages, compressed, compressedHistory)
-    if not isCurrent(generation) or state.stopRequested then return end
+  local modelRequest = beginModelRequest()
+  local handle = AgentChat.buildCompressedApiMessages(requestHistory, function(apiMessages, compressed, compressedHistory)
+    finishModelRequest(modelRequest)
+    if not isCurrent(generation) or modelRequest.cancelled or state.stopRequested then return end
     -- 自动压缩结果持久化到会话：后续发送不再重复摘要，直到再次超出预算。
     -- 带 userMsg 的重发基于请求副本压缩，副本里含编辑器上下文，不能落盘；
     -- 仅当压缩确实让历史变小或首条被摘要替换时才替换，避免无意义的重复落盘。
@@ -764,6 +813,7 @@ function _M.send(isContinue, userMsg)
     end
     _M.sendRaw(apiMessages, isContinue)
   end)
+  attachModelHandle(modelRequest, handle)
 end
 
 function _M.compress(onDone)
@@ -771,10 +821,13 @@ function _M.compress(onDone)
   state.generation = state.generation + 1
   local generation = state.generation
   captureScope()
+  state.stopRequested = false
   _M.showLoading()
   keepAliveAcquire()
-  AgentChat.buildCompressedApiMessages(getMessages(), function(apiMessages, compressed)
-    if not isCurrent(generation) then return end
+  local modelRequest = beginModelRequest()
+  local handle = AgentChat.buildCompressedApiMessages(getMessages(), function(apiMessages, compressed)
+    finishModelRequest(modelRequest)
+    if not isCurrent(generation) or modelRequest.cancelled then return end
     _M.hideLoading()
     if not compressed then
       print(S.ai_compress_unavailable)
@@ -789,6 +842,7 @@ function _M.compress(onDone)
     print(S.ai_compress_done:format(#Session.messages()))
     if onDone then pcall(onDone) end
   end, true)
+  attachModelHandle(modelRequest, handle)
   return true
 end
 
@@ -811,8 +865,10 @@ function _M.compressAndRetry(payload)
   keepAliveAcquire()
   -- A captured retry payload may contain editor context. Compress only the
   -- outgoing request; do not persist it as conversation history.
-  AgentChat.buildCompressedApiMessages(payload or getMessages(), function(apiMessages, compressed)
-    if not isCurrent(generation) or state.stopRequested then return end
+  local modelRequest = beginModelRequest()
+  local handle = AgentChat.buildCompressedApiMessages(payload or getMessages(), function(apiMessages, compressed)
+    finishModelRequest(modelRequest)
+    if not isCurrent(generation) or modelRequest.cancelled or state.stopRequested then return end
     if not compressed or type(apiMessages) ~= "table" or #apiMessages == 0 then
       _M.hideLoading()
       print(S.ai_compress_unavailable)
@@ -820,6 +876,7 @@ function _M.compressAndRetry(payload)
     end
     _M.sendRaw(apiMessages, false)
   end, true)
+  attachModelHandle(modelRequest, handle)
   return true
 end
 

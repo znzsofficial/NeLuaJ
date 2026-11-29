@@ -244,7 +244,7 @@ end
 
 function _M.parseModelIds(body)
   local decoded = decodeJson(body)
-  if not decoded then return nil end
+  if not decoded or decoded.error ~= nil or decoded.type == "error" then return nil end
   local ids, seen = {}, {}
   collectIds(decoded.data or decoded.models or decoded, ids, seen)
   table.sort(ids)
@@ -596,6 +596,13 @@ local function collectTools(cfg)
   return tools
 end
 
+function _M.configuredTools(cfg, callbacks)
+  if callbacks.disableTools then return {} end
+  -- A subagent can provide a narrower tool set for this request.
+  local tools = type(callbacks.builtinTools) == "table" and callbacks.builtinTools or collectTools(cfg)
+  return sanitizeTools(tools)
+end
+
 local function responsesTools(tools)
   local out = {}
   for _, tool in ipairs(tools) do
@@ -751,7 +758,9 @@ function _M.buildRequest(cfg, messages, callbacks)
   callbacks = callbacks or {}
   local model, apiUrl = cfg.getModel(), cfg.getApiUrl()
   local toolsEnabled = not callbacks.disableTools
-  local useResponses = cfg.useResponses and cfg.useResponses() == true
+  local protocol = cfg.getProtocol and cfg.getProtocol()
+  local useResponses = protocol == "responses"
+    or (protocol ~= "chat" and cfg.useResponses and cfg.useResponses() == true)
   local nativeHistory = useResponses and _M.usesNativeResponsesHistory(apiUrl)
   local legacyFunctionMode = not useResponses and hasLegacyFunctionHistory(messages)
   local responseOrigin = _M.responsesOrigin(apiUrl)
@@ -848,9 +857,7 @@ function _M.buildRequest(cfg, messages, callbacks)
     )
   end
   if toolsEnabled then
-    -- callbacks.builtinTools：单请求工具集覆盖（子代理排除部分工具时使用）
-    local tools = type(callbacks.builtinTools) == "table" and callbacks.builtinTools or collectTools(cfg)
-    tools = sanitizeTools(tools)
+    local tools = _M.configuredTools(cfg, callbacks)
     if legacyFunctionMode then
       body.functions = legacyFunctions(tools)
       if #body.functions > 0 then body.function_call = "auto" end

@@ -9,6 +9,7 @@
 - Lua 使用仓库 LuaJ++ 方言与编译器，不能用系统标准 Lua/luac 的成功或失败代替门禁。桌面行为测试使用完整 JSE jar；nocglib 回退仅适合语法检查。JAR 定位规则见测试说明。
 - 修改 LuaLayout/预览/Agent 工具时，保留布局加载的容错、引用顺序和已有绑定语义；静态分析不执行布局代码，也不能宣称完成视觉验证。
 - 不撤销其他人的未提交改动；共享 checkout 的 Gradle 命令串行运行。下列命令是维护配方，不代表已在本次变更中全部运行。
+- 构建转入后台或会话重连后，等原命令退出再启动下一次。若重叠构建导致 Kotlin 报 `Storage is already registered` 或 `Storage corrupted`，没有其他构建写入时，用 `--no-daemon -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process` 单次重跑所需任务，无需改项目配置。
 
 ## 从项目根目录验证
 

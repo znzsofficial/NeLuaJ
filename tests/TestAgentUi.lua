@@ -2,6 +2,7 @@
 local assets = ASSETS or "app/src/main/assets/"
 local captured, modules, layouts, dialogs = {}, {}, {}, {}
 local activeChecks = 0
+local bindJavaClass = luajava.bindClass
 local function widget()
   local v = {}
   return setmetatable(v, { __call = function() return v end, __index = function(_, key)
@@ -10,9 +11,24 @@ local function widget()
     elseif key == "setOnShowListener" then
       return function(fn) v.onShow = fn; return v end
     elseif key == "show" then
-      return function() dialogs[#dialogs + 1] = v; if v.onShow then v.onShow() end; return v end
+      return function()
+        dialogs[#dialogs + 1] = v
+        v.shown = true
+        if v.onShow then v.onShow() end
+        return v
+      end
     elseif key == "dismiss" then
       return function() rawset(v, "isDismissed", true); return v end
+    elseif key == "isShowing" then
+      return function() return rawget(v, "shown") == true and not rawget(v, "isDismissed") end
+    elseif key == "setMessage" then
+      return function(message) v.message = message; return v end
+    elseif key == "setItems" then
+      return function(items, onSelect) v.items, v.onSelect = items, onSelect; return v end
+    elseif key == "setSingleChoiceItems" then
+      return function(items, checked, onSelect) v.items, v.checked, v.onSelect = items, checked, onSelect; return v end
+    elseif key == "setPositiveButton" then
+      return function(_, onClick) v.onPositive = onClick; return v end
     elseif key == "setView" then
       return function(view) v.customView = view; return v end
     elseif key == "setVisibility" then
@@ -25,6 +41,7 @@ local function widget()
 end
 local classes = {}
 local function bindClass(name)
+  if name == "java.net.URI" then return bindJavaClass(name) end
   if not classes[name] then
     classes[name] = setmetatable({
       BUTTON_POSITIVE = -1, valueOf = function(x) return x end,
@@ -62,6 +79,7 @@ env.loadlayout = function(layout, ids)
   local function build(node)
     local view = widget()
     view.layoutNode = node
+    view.text = node.text or ""
     if node.id then ids[node.id] = view end
     for i = 2, #node do build(node[i]) end
     return view
@@ -156,6 +174,7 @@ assert(not pcall(actualConv.configure, {}))
 print("PASS renderer and conversation UI validate their actual callback contracts")
 
 -- Opening Add MCP must not depend on a global DialogInterface binding.
+modules["mods.agent.ModelRegistry"] = loadModule("ModelRegistry")
 local settings = loadModule("SettingsUi")
 settings.configure(assert(captured["mods.agent.SettingsUi"]))
 assert(not pcall(settings.configure, {}))
@@ -190,7 +209,11 @@ agent.loadProviders = function() return { { id = "p1", name = "P1", url = "u", k
 agent.countModels = function() return 1 end
 agent.loadModels = function() return { { id = "m1", name = "M1", providerId = "p1", model = "m1" } } end
 agent.getCurrentModelIndex = function() return 1 end
-agent.addProvider = function(name, url, key) return { id = "p_new", name = name, url = url, key = key } end
+local addedProvider
+agent.addProvider = function(name, url, key)
+  addedProvider = { id = "p_new", name = name, url = url, key = key }
+  return addedProvider
+end
 agent.findProvider = function(id) return { id = id, name = "P", key = "k", url = "u" } end
 settings.showProviderEditor()
 local provDialog = dialogs[#dialogs]
@@ -201,14 +224,48 @@ assert(provViews, "Provider editor views missing")
 provDialog.button.onClick()
 assert(not rawget(provDialog, "isDismissed"), "Dialog dismissed despite empty key/url validation failure")
 provViews.keyInput.text = "sk-test"
-provViews.urlInput.text = "https://example.com"
+provViews.urlInput.text = "https://example.com/relay#local-fragment"
+provDialog.button.onClick()
+assert(not rawget(provDialog, "isDismissed") and not addedProvider, "Invalid provider URL was saved")
+provViews.urlInput.text = "https://user:pass@example.com/relay"
+provDialog.button.onClick()
+assert(not rawget(provDialog, "isDismissed") and not addedProvider, "Provider URL with embedded credentials was saved")
+local geminiRoot = "https://generativelanguage.googleapis.com"
+provViews.urlInput.text = "  " .. geminiRoot .. "  "
 provDialog.button.onClick()
 assert(rawget(provDialog, "isDismissed") == true, "Dialog not dismissed on valid provider save")
-print("PASS provider editor positive click prevents dismissal on validation failure")
+assert(addedProvider.url == geminiRoot, "Provider editor must preserve the versionless Gemini base URL")
+print("PASS provider save validates the URL and preserves the official Gemini root")
 
-agent.loadProviders = function() return { { id = "p1", name = "P1" } } end
-agent.findProvider = function(id) return { id = id, name = "P1" } end
-agent.addModel = function() return 1 end
+local discovery
+agent.fetchProviderModels = function(url, key, callback, protocol)
+  discovery = { url = url, key = key, callback = callback, protocol = protocol }
+end
+local imported
+agent.findModel = function() return nil end
+agent.addModels = function(providerId, ids, protocol)
+  imported = { providerId = providerId, ids = ids, protocol = protocol }
+  return { 2 }
+end
+local relayUrl = "https://example.com/relay/v1/?tenant=a%2Fb&release=preview"
+settings.showProviderEditor()
+local importViews = layouts[#layouts]
+importViews.keyInput.text = "sk-import"
+importViews.urlInput.text = relayUrl
+importViews.fetchButton.onClick()
+assert(discovery.url == relayUrl and discovery.protocol == nil, "Bulk discovery must preserve the URL and default protocol")
+discovery.callback(true, { "gpt-test" })
+layouts[#layouts].pick1.isChecked = function() return true end
+dialogs[#dialogs].onPositive()
+assert(addedProvider.url == relayUrl and imported.providerId == addedProvider.id)
+assert(imported.ids[1] == "gpt-test" and imported.protocol == nil, "Bulk import must use the same default as discovery")
+print("PASS provider bulk import keeps the relay URL and the default OpenAI protocol")
+
+local provider = { id = "p1", name = "P1", url = geminiRoot, key = "k" }
+agent.loadProviders = function() return { provider } end
+agent.findProvider = function(id) if id == provider.id then return provider end end
+local addedModel
+agent.addModel = function(...) addedModel = { ... }; return 1 end
 agent.setCurrentModel = function() end
 settings.showModelEditor()
 local mdlDialog = dialogs[#dialogs]
@@ -218,10 +275,65 @@ for _, ids in ipairs(layouts) do if ids.modelInput and ids.contextInput then mdl
 assert(mdlViews, "Model editor views missing")
 mdlDialog.button.onClick()
 assert(not rawget(mdlDialog, "isDismissed"), "Model editor dismissed despite empty model validation failure")
-mdlViews.modelInput.text = "deepseek-chat"
+assert(mdlViews.protocolButton.text == "ai_protocol_chat", "New models should default to Chat Completions")
+mdlViews.protocolButton.onClick()
+local protocolDialog = dialogs[#dialogs]
+assert(protocolDialog.checked == 0 and table.concat(protocolDialog.items, ",")
+  == "ai_protocol_chat,ai_protocol_responses,ai_protocol_anthropic,ai_protocol_gemini")
+protocolDialog.onSelect(protocolDialog, 3)
+assert(mdlViews.protocolButton.text == "ai_protocol_gemini")
+mdlViews.fetchButton.onClick()
+assert(discovery.url == geminiRoot and discovery.protocol == "gemini", "Model discovery must use the selected protocol")
+discovery.callback(true, { "gemini-flash" })
+local fetchedDialog = dialogs[#dialogs]
+fetchedDialog.onSelect(fetchedDialog, 0)
+assert(mdlViews.modelInput.text == "gemini-flash")
 mdlDialog.button.onClick()
 assert(rawget(mdlDialog, "isDismissed") == true, "Model editor not dismissed on valid model save")
-print("PASS model editor positive click prevents dismissal on validation failure")
+assert(addedModel[3] == "gemini-flash" and addedModel[4] == "gemini")
+print("PASS model editor validates the draft, offers four protocols, and discovers then saves with the selection")
+
+agent.loadModels = function()
+  return {
+    { name = "Old Responses", providerId = "p1", model = "gpt-test", responses = true },
+    { name = "Claude", providerId = "p1", model = "claude-test", protocol = "anthropic" },
+  }
+end
+local updatedModel
+agent.updateModel = function(...) updatedModel = { ... }; return true end
+for index, protocol in ipairs({ "responses", "anthropic" }) do
+  settings.showModelEditor(index)
+  assert(layouts[#layouts].protocolButton.text == "ai_protocol_" .. protocol)
+  dialogs[#dialogs].button.onClick()
+  assert(updatedModel[1] == index and updatedModel[5] == protocol, "Saving changed the existing request protocol")
+end
+settings.showModelManager()
+local manager = dialogs[#dialogs]
+manager.onSelect(manager, 1)
+assert(dialogs[#dialogs].message:find("ai_model_protocol: ai_protocol_anthropic", 1, true))
+print("PASS editing and model details reflect both legacy and native protocol values")
+
+settings.showModelEditor(2)
+local nativeViews = layouts[#layouts]
+nativeViews.fetchButton.onClick()
+assert(discovery.protocol == "anthropic")
+nativeViews.protocolButton.onClick()
+protocolDialog = dialogs[#dialogs]
+assert(protocolDialog.checked == 2, "Native edit should preselect its current protocol")
+protocolDialog.onSelect(protocolDialog, 1)
+local shownBeforeResult = #dialogs
+discovery.callback(true, { "stale-claude" })
+assert(#dialogs == shownBeforeResult and nativeViews.modelInput.text == "claude-test")
+print("PASS model editor ignores discovery from a superseded protocol selection")
+
+for _, locale in ipairs({ "en", "zh" }) do
+  local strings = {}
+  assert(loadfile(assets .. "res/string/" .. locale .. ".lua", "t", strings))()
+  assert(strings.ai_model_protocol and strings.ai_invalid_api_url, "Missing localized protocol or URL text: " .. locale)
+  assert(strings.ai_protocol_chat == "Chat Completions" and strings.ai_protocol_responses == "Responses")
+  assert(strings.ai_protocol_anthropic == "Claude Messages" and strings.ai_protocol_gemini == "Gemini GenerateContent")
+end
+print("PASS both locales provide all four protocol labels")
 
 -- 验证 ChatUI showToolConfirm 对代码工具的长文本截断、等宽字体与 ScrollView 自定义视图
 env.res.string.ai_confirm_code = "%s"

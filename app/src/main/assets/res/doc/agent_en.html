@@ -21,8 +21,8 @@
         <li>A provider stores the API key and API URL, and can fetch the model list or account balance. Each model stores its own name, context window, and maximum output.</li>
         <li>Enter a task and send it.</li>
       </ol>
-      <p>Set the API URL to the provider's OpenAI-compatible base URL, such as <code>https://api.deepseek.com/v1</code>. Models use <code>/chat/completions</code> by default. Enable “Use Responses API” only when the provider explicitly supports it; requests will then use <code>/responses</code>. Do not put API keys in project files or Skill files.</p>
-      <p>Responses API model availability, parameters, and endpoint behavior depend on the provider. Compatible relays may expose the same route without supporting official output-state replay; after switching providers or protocols, the assistant uses portable tool-call history.</p>
+      <p>After adding a provider, select its supported request protocol in the model settings: Chat Completions (default), Responses, Claude Messages, or Gemini GenerateContent. Existing models keep their settings. Example API URLs: <code>https://api.deepseek.com/v1</code> for OpenAI-compatible requests, <code>https://api.anthropic.com</code> for native Claude, and <code>https://generativelanguage.googleapis.com</code> for native Gemini. For a relay, use its URL and model ID. Enter the API key in its own field.</p>
+      <p>The model editor can fetch model IDs using the selected protocol. Test Connection checks a short text request and its response format; coding tasks also require structured tool calling on the provider and model.</p>
 
       <h2>Task Description</h2>
       <p>Include the goal, file paths, constraints, and validation steps:</p>
@@ -141,7 +141,7 @@ Write the Skill rules and review steps here.</code></pre>
 
       <h2>Troubleshooting</h2>
       <h3>No response after sending</h3>
-      <p>Check the API key, API URL, model name, Chat Completions / Responses selection, and network connection. You can use the connection test in model settings. The coding Agent requires structured tool calling from both the model and provider; unsupported models may return an API error or provide text only.</p>
+      <p>Check the API key, API URL, model ID, request protocol, and network connection. You can use the connection test in AI settings. The coding Agent requires structured tool calling from both the model and provider; unsupported models may return an API error or provide text only.</p>
       <h3>Context compression did not change anything</h3>
       <p>Compression needs at least two separable groups of history. With very little conversation there is no older content to summarize.</p>
       <h3>File undo failed</h3>

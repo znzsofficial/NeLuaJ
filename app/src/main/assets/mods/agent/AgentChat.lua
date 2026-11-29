@@ -11,6 +11,7 @@ local ConversationStore = require("mods.agent.ConversationStore")
 local ContextManager = require("mods.agent.ContextManager")
 local OpenAIClient = require("mods.agent.OpenAIClient")
 local OpenAIProtocol = require("mods.agent.OpenAIProtocol")
+local ModelProtocol = require("mods.agent.ModelProtocol")
 local ToolExecutor = require("mods.agent.ToolExecutor")
 local TaskRuntime = require("mods.agent.TaskRuntime")
 local ToolRegistry = require("mods.agent.ToolRegistry")
@@ -1172,6 +1173,7 @@ _M.getCurrentModelIndex = ModelRegistry.getCurrentModelIndex
 _M.setCurrentModel = ModelRegistry.setCurrentModel
 _M.getCurrentModelName = ModelRegistry.getCurrentModelName
 _M.getCurrentModelConfig = ModelRegistry.getCurrentModelConfig
+_M.getProtocol = ModelRegistry.getProtocol
 _M.findModel = ModelRegistry.findModel
 _M.countModels = ModelRegistry.countModels
 _M.addModel = ModelRegistry.addModel
@@ -1206,18 +1208,27 @@ local function readHttp(code, body, onResult, accept)
   onResult(true, parsed)
 end
 
-function _M.fetchProviderModels(url, key, onResult)
+function _M.fetchProviderModels(url, key, onResult, protocol)
   url, key = trim(url), trim(key)
   if key == "" then onResult(false, "need_key") return end
   if url == "" then onResult(false, "need_url") return end
-  local endpoint = OpenAIProtocol.modelsEndpoint(url)
-  getHttpClient().get(endpoint, OpenAIProtocol.authHeaders(url, key), function(code, body)
-    readHttp(code, body, onResult, function(payload)
-      local ids = OpenAIProtocol.parseModelIds(payload)
-      if not ids or #ids == 0 then return nil end
-      return ids
+  local settled = false
+  local function finish(...)
+    if settled then return end
+    settled = true
+    onResult(...)
+  end
+  local started, err = pcall(function()
+    local endpoint = ModelProtocol.modelsEndpoint(url, protocol)
+    local headers = ModelProtocol.modelListHeaders(url, key, protocol)
+    getHttpClient().get(endpoint, headers, function(code, body)
+      readHttp(code, body, function(ok, value, detail)
+        if ok then finish(true, value)
+        else finish(false, value, detail and ModelProtocol.redactKey(detail, key)) end
+      end, function(payload) return ModelProtocol.parseModelIds(payload, protocol) end)
     end)
   end)
+  if not started then finish(false, "network", ModelProtocol.redactKey(err, key)) end
 end
 
 function _M.fetchBalance(url, key, onResult)
@@ -1413,9 +1424,10 @@ OpenAIClient.configure({
   getTemperature = getTemperature,
   getMaxTokens = getMaxTokens,
   getRetryCount = getRetryCount,
-  useResponses = function()
+  getProtocol = ModelRegistry.getProtocol,
+  getProviderId = function()
     local current = _M.getCurrentModelConfig()
-    return current and current.responses == true
+    return current and current.providerId
   end,
   getHttpClient = getHttpClient,
   getBuiltinTools = function() return _M.TOOLS end,
@@ -1423,20 +1435,11 @@ OpenAIClient.configure({
   normalizeToolName = function(name) return ToolExecutor.normalizeToolName(name) end,
   estimateRequestUsage = function(body)
     local used = 0
-    for _, item in ipairs(body.messages or {}) do
-      used = used + ContextManager.estimateTokens(json.encode(item))
-    end
-    if body.instructions and body.instructions ~= "" then
-      used = used + ContextManager.estimateTokens(tostring(body.instructions))
-    end
-    for _, item in ipairs(body.input or {}) do
-      used = used + ContextManager.estimateTokens(json.encode(item))
-    end
-    for _, item in ipairs(body.tools or {}) do
-      used = used + ContextManager.estimateTokens(json.encode(item))
-    end
-    for _, item in ipairs(body.functions or {}) do
-      used = used + ContextManager.estimateTokens(json.encode(item))
+    for _, field in ipairs({"system", "instructions", "systemInstruction", "messages", "input", "contents", "tools", "functions"}) do
+      local value = body[field]
+      if value ~= nil then
+        used = used + ContextManager.estimateTokens(type(value) == "table" and json.encode(value) or value)
+      end
     end
     return {
       used = used,

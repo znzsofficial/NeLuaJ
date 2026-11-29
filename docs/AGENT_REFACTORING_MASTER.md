@@ -48,6 +48,7 @@
   O(1) 指栈查找，不是整个 Markdown 渲染的复杂度。
 - 请求层保留续写上下文、过滤内部字段，并对工具参数做 JSON 对象校验。
   混合 legacy function 与现代工具历史也经过字段白名单，task_info 等内部字段不直接发送。
+  模型可显式选择 Chat Completions、Responses、Claude Messages 或 Gemini GenerateContent；工具权限与执行仍由原有 Agent 管理。
   模型/中转站的实机兼容性仍须分别验证。
 
 ## 验证边界

@@ -1,5 +1,5 @@
---- 供应商 / 模型 / AI 设置的对话框集合：从 ChatUI 原样抽出（零行为改动）。
---- 依赖方向：本模块只 require AgentChat / MCPClient，不引用 ChatUI；
+--- 供应商 / 模型 / AI 设置的对话框集合。
+--- 本模块不引用 ChatUI；
 --- 模型标签刷新经 configure 注入回调。宿主装配处：
 ---   local SettingsUi = require("mods.agent.SettingsUi")
 ---   SettingsUi.configure({ updateModelLabel = ... })
@@ -8,7 +8,9 @@ local _M = {}
 local AgentChat = require("mods.agent.AgentChat")
 local MCPClient = require("mods.agent.MCPClient")
 local Contracts = require("mods.agent.Contracts")
+local ModelRegistry = require("mods.agent.ModelRegistry")
 
+local URI = luajava.bindClass("java.net.URI")
 local ColorStateList = luajava.bindClass("android.content.res.ColorStateList")
 local MaterialAlertDialogBuilder = luajava.bindClass("com.google.android.material.dialog.MaterialAlertDialogBuilder")
 local MaterialButton = luajava.bindClass("com.google.android.material.button.MaterialButton")
@@ -36,6 +38,7 @@ local ColorOnErrorContainer = ColorUtil.error.onContainer
 local res = res
 local S = res.string
 local VISIBLE = 0
+local MODEL_PROTOCOLS = { "chat", "responses", "anthropic", "gemini" }
 
 local updateModelLabel = function() end
 
@@ -51,9 +54,28 @@ local function fieldText(view)
   return (view and view.text or ""):gsub("^%s*(.-)%s*$", "%1")
 end
 
+local function protocolLabel(protocol)
+  return S["ai_protocol_" .. protocol]
+end
+
+local function validatedProviderUrl(url)
+  if url == "" then return nil, "need_url" end
+  local ok, uri = pcall(function() return URI(url) end)
+  if not ok then return nil, "invalid_url" end
+  local scheme = tostring(uri.getScheme() or ""):lower()
+  local port = uri.getPort()
+  if (scheme ~= "http" and scheme ~= "https") or not uri.getHost() or uri.getRawFragment() or uri.getRawUserInfo()
+      or port == 0 or port > 65535 then
+    return nil, "invalid_url"
+  end
+  -- 保留输入的路径和查询参数；API 版本由模型协议处理。
+  return (url:gsub("^[^:]+", scheme))
+end
+
 local function fetchError(kind, detail)
   if kind == "need_key" then return S.ai_need_api_key end
   if kind == "need_url" then return S.ai_need_url end
+  if kind == "invalid_url" then return S.ai_invalid_api_url end
   if kind == "empty" then return S.ai_fetch_models_empty end
   if kind == "unsupported" then return S.ai_balance_unsupported end
   return tostring(detail or kind or "")
@@ -113,8 +135,8 @@ local function queryBalance(url, key, onDone)
   end)
 end
 
-local function fetchModels(url, key, onDone, onIds)
-  AgentChat.fetchProviderModels(url, key, function(ok, payload, detail)
+local function fetchModels(url, key, onDone, onIds, protocol)
+  local function complete(ok, payload, detail)
     if onDone then onDone() end
     if not isActivityAlive() then return end
     if not ok then
@@ -122,7 +144,17 @@ local function fetchModels(url, key, onDone, onIds)
       return
     end
     onIds(payload)
-  end)
+  end
+  if ModelRegistry.trim(key) == "" then
+    complete(false, "need_key")
+    return
+  end
+  local apiUrl, urlError = validatedProviderUrl(ModelRegistry.trim(url))
+  if not apiUrl then
+    complete(false, urlError)
+    return
+  end
+  AgentChat.fetchProviderModels(apiUrl, key, complete, protocol)
 end
 
 local function providerLabel(provider)
@@ -262,9 +294,9 @@ showProviderEditor = function(existing, onSaved)
   local function ensureProvider()
     local name = fieldText(dialogViews.nameInput)
     local key = fieldText(dialogViews.keyInput)
-    local url = fieldText(dialogViews.urlInput)
     if key == "" then print(S.ai_need_api_key) return nil end
-    if url == "" then print(S.ai_need_url) return nil end
+    local url, urlError = validatedProviderUrl(fieldText(dialogViews.urlInput))
+    if not url then print(fetchError(urlError)) return nil end
     if providerId then AgentChat.updateProvider(providerId, name, url, key)
     else
       local provider = AgentChat.addProvider(name, url, key)
@@ -307,6 +339,8 @@ showProviderEditor = function(existing, onSaved)
         button.setText(previous)
       end)
     end, function(ids)
+      if not providerDialog.isShowing() or url ~= fieldText(dialogViews.urlInput)
+          or key ~= fieldText(dialogViews.keyInput) then return end
       showFetchedModels(ids, ensureProvider)
     end)
   end
@@ -386,6 +420,7 @@ showModelEditor = function(existingIndex)
   end
   local selectedId = existing and existing.providerId or providers[1].id
   if not AgentChat.findProvider(selectedId) then selectedId = providers[1].id end
+  local selectedProtocol = ModelRegistry.protocolFor(existing)
   local inputLayout = {
     LinearLayout,
     orientation = "vertical",
@@ -413,6 +448,21 @@ showModelEditor = function(existingIndex)
       MaterialButton, id = "providerButton",
       textSize = "13sp",
       layout_width = "match", layout_marginTop = "8dp",
+      includeFontPadding = false,
+      BackgroundTintList = ColorStateList.valueOf(ColorSecondaryContainer),
+      textColor = ColorOnSecondaryContainer,
+    },
+    {
+      MaterialTextView,
+      text = S.ai_model_protocol,
+      textSize = "14sp", textStyle = "bold", textColor = ColorOnSurface,
+      layout_marginTop = "12dp",
+    },
+    {
+      MaterialButton, id = "protocolButton",
+      text = protocolLabel(selectedProtocol),
+      textSize = "13sp", allCaps = false,
+      layout_width = "match", minHeight = "48dp", layout_marginTop = "8dp",
       includeFontPadding = false,
       BackgroundTintList = ColorStateList.valueOf(ColorSecondaryContainer),
       textColor = ColorOnSecondaryContainer,
@@ -461,12 +511,6 @@ showModelEditor = function(existingIndex)
       layout_width = "match", layout_height = "wrap", minHeight = "44dp",
       textSize = "14sp", singleLine = true, inputType = 0x0002,
     },
-    {
-      Switch, id = "responsesSwitch",
-      text = S.ai_use_responses,
-      layout_width = "match", layout_height = "wrap",
-      layout_marginTop = "12dp",
-    },
   }
 
   local dialogViews = {}
@@ -493,7 +537,6 @@ showModelEditor = function(existingIndex)
       local model = fieldText(dialogViews.modelInput)
       local contextLength = fieldText(dialogViews.contextInput)
       local maxTokens = fieldText(dialogViews.maxTokensInput)
-      local responses = dialogViews.responsesSwitch.isChecked()
       if model == "" then
         print(S.ai_need_model)
         return -- 校验失败不关闭弹窗，保留草稿
@@ -504,10 +547,10 @@ showModelEditor = function(existingIndex)
       end
       if name == "" then name = model end
       if existingIndex then
-        AgentChat.updateModel(existingIndex, name, selectedId, model, responses, contextLength, maxTokens)
+        AgentChat.updateModel(existingIndex, name, selectedId, model, selectedProtocol, contextLength, maxTokens)
         AgentChat.setCurrentModel(existingIndex)
       else
-        local newIndex = AgentChat.addModel(name, selectedId, model, responses, contextLength, maxTokens)
+        local newIndex = AgentChat.addModel(name, selectedId, model, selectedProtocol, contextLength, maxTokens)
         AgentChat.setCurrentModel(newIndex)
       end
       updateModelLabel()
@@ -538,22 +581,43 @@ showModelEditor = function(existingIndex)
       .setNegativeButton(S.ai_cancel, nil)
       .show()
   end
+  dialogViews.protocolButton.onClick = function()
+    local labels, checked = {}, 0
+    for index, protocol in ipairs(MODEL_PROTOCOLS) do
+      labels[index] = protocolLabel(protocol)
+      if protocol == selectedProtocol then checked = index - 1 end
+    end
+    MaterialAlertDialogBuilder(activity)
+      .setTitle(S.ai_model_protocol)
+      .setSingleChoiceItems(labels, checked, function(dialog, which)
+        selectedProtocol = MODEL_PROTOCOLS[which + 1]
+        dialogViews.protocolButton.setText(protocolLabel(selectedProtocol))
+        dialog.dismiss()
+      end)
+      .setNegativeButton(S.ai_cancel, nil)
+      .show()
+  end
   dialogViews.fetchButton.onClick = function()
-    local provider = AgentChat.findProvider(selectedId)
+    local providerId, protocol = selectedId, selectedProtocol
+    local provider = AgentChat.findProvider(providerId)
     if not provider then
       print(S.ai_need_provider)
       return
     end
+    local url, key = provider.url, provider.key
     local button = dialogViews.fetchButton
     local previous = button.text
     button.setEnabled(false)
     button.setText(S.ai_fetching)
-    fetchModels(provider.url, provider.key, function()
+    fetchModels(url, key, function()
       pcall(function()
         button.setEnabled(true)
         button.setText(previous)
       end)
     end, function(ids)
+      if not modelDialog.isShowing() or providerId ~= selectedId or protocol ~= selectedProtocol then return end
+      local currentProvider = AgentChat.findProvider(providerId)
+      if not currentProvider or currentProvider.url ~= url or currentProvider.key ~= key then return end
       MaterialAlertDialogBuilder(activity)
         .setTitle(S.ai_pick_model)
         .setItems(ids, function(_, which)
@@ -564,13 +628,12 @@ showModelEditor = function(existingIndex)
         end)
         .setNegativeButton(S.ai_cancel, nil)
         .show()
-    end)
+    end, protocol)
   end
   dialogViews.nameInput.setText(existing and existing.name or "")
   dialogViews.modelInput.setText(existing and existing.model or "")
   dialogViews.contextInput.setText(tostring(existing and existing.contextLength or 1024576))
   dialogViews.maxTokensInput.setText(tostring(existing and existing.maxTokens or 65536))
-  dialogViews.responsesSwitch.setChecked(existing and existing.responses == true)
   refreshProviderButton()
 end
 
@@ -595,6 +658,7 @@ showModelManager = function()
         .setTitle(m.name)
         .setMessage(S.ai_provider .. ": " .. providerLabel(provider) .. "\n"
           .. S.ai_model .. ": " .. m.model .. "\n"
+          .. S.ai_model_protocol .. ": " .. protocolLabel(ModelRegistry.protocolFor(m)) .. "\n"
           .. S.ai_context_len .. ": " .. tostring(m.contextLength or 1024576) .. "\n"
           .. S.ai_max_tokens .. ": " .. tostring(m.maxTokens or 65536))
         .setPositiveButton(S.ai_edit, function()

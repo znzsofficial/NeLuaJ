@@ -1,6 +1,6 @@
 # 内置 AI Agent
 
-NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。当前实现同时支持 OpenAI 兼容的 Chat Completions 和 Responses 流式接口，具备工程文件工具、隔离 Lua 沙盒、公开网页读取、MCP 工具、本地 Skill、上下文压缩和文件变更撤销能力；回合状态机（`AgentTurn`）驱动工具循环（默认不限轮数，设置项 `ai_max_rounds` 可封顶），只读工具批量并行，`run_subtask` 可派生隔离子代理，`update_todos` 维护任务计划，`run_project` / `build_project` 覆盖运行与打包交接。
+NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。模型可选 Chat Completions、Responses、Claude Messages 和 Gemini GenerateContent 流式接口。回合状态机（`AgentTurn`）驱动工程文件工具、隔离 Lua 沙盒、MCP 工具和运行／打包交接，也支持只读工具并行、子代理、上下文压缩和文件变更撤销。工具循环默认不限轮数，可通过 `ai_max_rounds` 配置上限。
 
 本文描述当前代码行为，不是历史重构计划；文件存在不代表 Android 集成已经验收。维护约束和验证分层见 [MAINTENANCE.md](./MAINTENANCE.md)。下文 `mods/`、`res/` 相对 `app/src/main/assets/`，`com/` 相对 `app/src/main/java/`。用户可见说明位于：
 
@@ -45,7 +45,9 @@ NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。当前实现�
 | `mods/agent/SubagentRunner.lua` | `run_subtask` 隔离子代理执行：独立上下文、进度实时上报、取消传播、结果截断 |
 | `mods/agent/TodoManager.lua` | `update_todos` 任务计划：校验、归一化、持久化到会话与提示词注入 |
 | `mods/agent/ContextManager.lua` | token 粗略估算、上下文预算、工具调用链成组裁剪、自动和手动摘要压缩 |
+| `mods/agent/ModelProtocol.lua` | 按模型选择协议、准备端点和认证头、回放作用域、连接检查与模型发现 |
 | `mods/agent/OpenAIProtocol.lua` | Chat Completions / Responses 请求编码、端点和服务商适配、历史修复、结构化工具调用解析 |
+| `mods/agent/AnthropicProtocol.lua` / `mods/agent/GeminiProtocol.lua` / `mods/agent/NativeProtocolSupport.lua` | Claude 和 Gemini 原生请求、工具声明和结果映射、已配对工具组与厂商续接历史 |
 | `mods/agent/OpenAIClient.lua` | 单次模型请求生命周期、流式回调、自动重试、错误分类和取消 |
 | `mods/agent/ToolExecutor.lua` | 工具名规范化、参数冻结、后台调度、项目作用域检查、并行安全判定、批准策略、MCP 路由和取消 |
 | `mods/agent/TaskRegistry.lua` / `mods/agent/TaskRuntime.lua` | 任务身份、等待/执行状态、期限、父子关联、有界诊断及主线程定时器适配；详见 [TOOL_TASKS.md](./TOOL_TASKS.md) |
@@ -74,8 +76,10 @@ NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。当前实现�
 
 | 文件 | 职责 |
 |------|------|
-| `com/nekolaska/ai/AiHttpClient.kt` | 模型 HTTP/SSE 传输，解析 Chat 和 Responses 流式事件并回调 Lua UI |
+| `com/nekolaska/ai/AiHttpClient.kt` | 模型 HTTP/SSE 传输、单请求取消、响应读取和 Lua UI 回调 |
+| `com/nekolaska/ai/OpenAIStream.kt` | Chat／Responses 流事件与完整 JSON 解码、工具调用组装及结束状态校验 |
 | `com/nekolaska/ai/ResponsesStreamState.kt` | 关联 Responses 输出项、function call、参数增量和完整输出 |
+| `com/nekolaska/ai/NativeModelStream.kt` / `com/nekolaska/ai/AnthropicStreamState.kt` / `com/nekolaska/ai/GeminiStreamState.kt` | 原生 SSE 及完整 JSON 响应，组装文字、思考块、参数和完整工具调用 |
 | `com/nekolaska/ai/AgentFetch.kt` | `fetch_url` 的只读公网 HTTPS 传输和重定向校验 |
 | `com/nekolaska/ai/MarkdownTagHandler.kt` | `HtmlCompat.fromHtml` 的表格与分隔线 TagHandler，供 Markdown.lua 使用 |
 | `com/nekolaska/mcp/McpHttpClient.kt` | MCP Streamable HTTP、旧版 HTTP+SSE、请求取消和 URL 校验 |
@@ -90,8 +94,8 @@ NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。当前实现�
 2. `AgentChat.buildContext()` 为本次请求临时加入当前文件、项目路径、选中代码、最多 5000 字符的编辑器内容、可见编译错误和工程顶层文件名。该副本不会写入会话历史。
 3. `ContextManager` 加入当前系统提示词，并按模型上下文窗口构建请求历史。`assistant.tool_calls` 与紧随其后的 `tool` 结果作为不可拆分单元裁剪。
 4. 历史超预算时，较早内容通过禁用工具的摘要请求压缩，默认走辅助模型（未配置则回退当前主模型）；失败时回退到最近历史裁剪。
-5. `OpenAIProtocol` 合并内置工具和当前已缓存的 MCP 工具，设置 `tool_choice = "auto"`，并编码为 Chat Completions 或 Responses 请求。
-6. `AiHttpClient` 在后台读取 SSE，在主线程增量更新 UI，并汇总文本、reasoning、结构化工具调用、Responses 原始输出和 incomplete 状态。
+5. `ModelProtocol` 选择模型配置的协议，按相应 wire format 编码历史及当前内置/MCP 工具。
+6. `AiHttpClient` 在后台读取流，主线程增量更新 UI，并汇总文本、推理、结构化工具调用、可回放输出和 incomplete 状态。
 7. 模型返回工具调用后，assistant 消息先持久化。`AgentTurn` 按 `ToolRegistry` 的只读/并行元数据和执行器批准结果形成批次，包含符合条件的文件读取、发现、语法检查、布局查询/检查与环境工具。串行结果逐项落盘；并行批收集后按原调用顺序统一落盘，停止时为未完成项补齐结果。
 8. 工具结果全部完成后发起下一轮模型请求。工具循环默认没有硬上限（由用户停止或模型结束调用）；可在设置中配置每回合工具轮数上限（`ai_max_rounds`），超出后回合结束并提示，子代理轮次同用此上限。
 9. 最终文本、停止状态、不完整状态、工具后空响应和请求错误都会保存到会话，以支持重开面板、继续或恢复操作。
@@ -117,20 +121,36 @@ NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。当前实现�
 每个模型配置包含：
 
 ```text
-name, url, key, model, responses, contextLength, maxTokens
+name, url, key, model, protocol, contextLength, maxTokens
 ```
 
-- `responses = false` 使用流式 `/chat/completions`。
-- `responses = true` 使用流式 `/responses`。
-- API 地址可以填写根地址或完整终端地址；端点归一化会保留 query string，并处理普通 OpenAI 兼容地址、Azure OpenAI 和 DeepSeek Responses 地址差异。
-- Azure OpenAI 和 Xiaomi MiMo（按量付费与 Token Plan）使用 `api-key` 请求头，其他端点使用 Bearer token。MiMo 的 Chat Completions 请求使用 `max_completion_tokens`，并在后续轮次保留 `reasoning_content`。Token Plan 地址包括 `token-plan-cn`、`token-plan-sgp` 和 `token-plan-ams`。MiMo 没有公开的余额接口。
+- 在**模型配置 → 请求协议**选择以下格式。同一个中转地址可以配不同协议的模型；选择依据是服务商实际开放的接口。
+
+| 请求协议 | 典型地址与请求 | 工具结果续接 |
+| --- | --- | --- |
+| Chat Completions（`chat`） | `https://api.deepseek.com/v1` → `/v1/chat/completions` | `tool_call_id` 关联 `tool_calls` |
+| Responses（`responses`） | `https://api.openai.com/v1` → `/v1/responses` | `function_call_output.call_id` 关联 `function_call.call_id` |
+| Claude Messages（`anthropic`） | `https://api.anthropic.com` → `/v1/messages`；`x-api-key`、`anthropic-version` | user `tool_result` 按 `tool_use_id` 配对，保留适用的思考块和签名 |
+| Gemini GenerateContent（`gemini`） | `https://generativelanguage.googleapis.com` → `/v1beta/models/{model}:streamGenerateContent?alt=sse`；`x-goog-api-key` | user `functionResponse` 对应 `functionCall`，保留 Gemini 原始 `thoughtSignature` 及位置 |
+
+- 旧 `responses=true` 映射到 Responses，其他旧配置映射到 Chat；供应商、模型、上下文和最大输出设置继续保留。标题生成、摘要和轻量子代理按所选辅助模型协议发送。
+- API 地址支持相应的基础路径或完整终端地址，并保留中转子路径及其他 query；Gemini 由客户端设置流式 `alt`，Key 随请求头发送。模型编辑页按选定协议获取模型列表；供应商批量导入沿用 OpenAI 兼容模型列表。
+- New API 中转请填写它实际开放的入口和模型 ID。如使用 Chat／Responses，常见入口为 `https://relay.example/v1`；使用 Gemini 原生路由时，按中转支持的版本填写 `/v1beta` 或 `/v1`，也可为不同协议建独立供应商条目。
+- 连接测试使用选定协议发送短文本并校验结果格式，HTTP 200 的登录页/错误页不会通过。流式工具往返另有离线回归；不同模型及中转渠道需实际支持结构化工具调用。
+- 携带 Claude 或 Gemini 原生鉴权头的模型请求不自动跟随重定向。服务返回 HTTP 3xx 时，在供应商设置中填写最终 API 地址。
+- Claude 和 Gemini 的原生鉴权请求不会自动跟随重定向。遇到 HTTP 3xx 时，填写服务商提供的最终地址。
+- OpenAI 兼容协议通常使用 Bearer token。Azure OpenAI 和 Xiaomi MiMo（按量付费与 Token Plan）改用 `api-key` 请求头。MiMo 的 Chat Completions 请求使用 `max_completion_tokens`，并在后续轮次保留 `reasoning_content`。Token Plan 地址包括 `token-plan-cn`、`token-plan-sgp` 和 `token-plan-ams`。MiMo 没有公开的余额接口。
 - 当前协议适配对名称以 `gpt-5`、`gpt-6`、`o1`、`o3`、`o4` 开头的模型省略 `temperature`（包括中转站）；xAI 的 Grok 4、Grok 3 Mini、Grok Code 也有相应处理。这是实现规则，不保证所有网关接受相同参数。
 - Grok Responses 使用 `https://api.x.ai/v1/responses`。请求带 `include: ["reasoning.encrypted_content"]`，并把完整 output 回放给同一 origin。流式解析同时接收 `response.reasoning_text.delta` 和 `response.reasoning_summary_text.delta`。
 - Chat 模式兼容 `tool_calls`、单个 `tool_call`、旧 `function_call`、部分中转服务的 completed message，以及 `reasoning` / `reasoning_content`。
 - Responses 模式处理 `response.*` 事件、输出文本、reasoning、function call 参数增量、不完整响应和完整 output 序列。
 - 原生 Responses output 只对已知严格端点保存，并且只回放给产生它的同一规范化 origin；切换协议或服务商时使用可移植的 function call 历史。
+- Claude/Gemini 的原生续接块绑定协议、端点（含查询参数）、模型和供应商凭据；会话仅存作用域摘要，不存查询参数或凭据原文。切换时旧工具结果作为带标记的文本保留。流未完成、参数不完整、Gemini 3 缺少所需签名或用户停止时不执行这些工具；已收到的部分文本可保留。Gemini 工具声明使用通用 Schema 子集，超出该子集的 MCP 工具可能不会提供给模型。
+- 结构化工具仍由内置 Agent 执行。服务商托管的网页搜索／URL 上下文能力与请求协议分开，当前不随协议自动启用。
 - 适配层还包含 Kimi Chat reasoning 保留、DeepSeek 旧会话 reasoning 回退、GLM `tool_stream` 和 DashScope Qwen function output 配对规则。
 - 如果模型只用普通文本声称要调用工具，却没有返回结构化 tool call，本轮会报错停止，避免把未执行操作当作已完成。
+
+四协议多轮工具回归借鉴了 [newapi-special-test 的往返场景](https://github.com/CookSleep/newapi-special-test/blob/2a96138b5aa459f5660278023aab8ceab0a3bef9/assets/js/script.js)，请求与流式解析按厂商协议独立实现。桌面夹具不覆盖实际网关的路由、模型限制或 Android 真机行为。
 
 ## 配置与持久化键
 
@@ -139,13 +159,13 @@ name, url, key, model, responses, contextLength, maxTokens
 | 键 | 默认 | 当前用途 |
 |----|------|----------|
 | `ai_providers` | `""` | 供应商 JSON 列表。每项含 `id`、`name`、`url`、`key`。旧模型上的地址和 Key 会按二者相同合并迁移到这里 |
-| `ai_models` | `""` | 模型 JSON 列表。每项含 `name`、`providerId`、`model`、`responses`、`contextLength`、`maxTokens`；为空时尝试迁移旧单模型配置 |
+| `ai_models` | `""` | 模型 JSON 列表。每项含 `name`、`providerId`、`model`、`protocol`、兼容字段 `responses`、`contextLength`、`maxTokens`；为空时尝试迁移旧单模型配置 |
 | `ai_model_index` | `"0"` | 当前模型索引；有模型时会归一化到有效的 1 起索引 |
 | `ai_api_key` | `""` | 旧版单模型凭据迁移源；正常请求从当前模型所属供应商读取 Key |
 | `ai_api_url` | `https://api.deepseek.com/v1` | 旧版单模型地址迁移源；正常请求从当前模型所属供应商读取地址 |
 | `ai_model` | `deepseek-v4-flash` | 旧版单模型 ID 迁移源；正常请求直接读取当前 `ai_models` 项 |
-| `ai_context_length` | `30000` | 旧配置迁移和缺省回退；当前值保存在模型对象中 |
-| `ai_max_tokens` | `4096` | 旧配置迁移和缺省回退；当前值保存在模型对象中 |
+| `ai_context_length` | `1024576` | 旧配置迁移和缺省回退；当前值保存在模型对象中 |
+| `ai_max_tokens` | `65536` | 旧配置迁移和缺省回退；当前值保存在模型对象中 |
 | `ai_temperature` | `0.7` | 全局采样温度，限制为 0–2 |
 | `ai_retry_count` | `2` | 自动重试次数，限制为 0–5 |
 | `ai_system_prompt` | `""` | 追加到内置提示词后的用户附加指令，不会替换内置规则 |
@@ -154,7 +174,7 @@ name, url, key, model, responses, contextLength, maxTokens
 | `ai_auto_approve_network` | `"1"` | 网络工具自动批准，默认开启 |
 | `ai_allow_selfsigned` | `"0"` | 仅模型 API 流量允许自签名证书并关闭主机名校验 |
 | `ai_mcp_servers` | 首次写入预设 | MCP 服务器 JSON；默认预设 `context7` 和 `deepwiki` |
-| `ai_aux_provider_id` / `ai_aux_model_id` | `""` | 辅助模型（标题生成、上下文压缩、轻量子代理）按 provider + model 身份持久化；模型列表重排不影响指向，模型被删除时自动清除 |
+| `ai_aux_provider_id` / `ai_aux_model_id` / `ai_aux_protocol` | `""` | 辅助模型（标题生成、上下文压缩、轻量子代理）按供应商、模型和协议定位；旧选择首次读取时补齐协议，重排不改变选择 |
 | `ai_max_rounds` | `"0"` | 每回合工具轮数上限；`0` = 不限制（默认）。仅计数自动工具续环，用户发送新消息即重置；超出后回合结束并提示，子代理轮次同用此上限 |
 | `ai_conversations` | SharedData 旧键（迁移源，完整提交后清除） | 迁移日志固定 ID，所有记录与索引成功提交后才清旧源；失败保留旧源并允许重试。记录存于 `<agents 根>/kv/conversations/`；`_index.json` 保存元数据，每条记录含 `usage`、`todos`、`seq` |
 | `ai_current_conv_by_project` | `{}` | 工程 → 会话 ID 映射；会话列表与恢复按工程读取 |
@@ -330,7 +350,7 @@ frontmatter 支持 `name`、`description`、`triggers`、`keywords`。匹配使�
 - 会话按记录存于 `<agents 根>/kv/conversations/`（LuaKV：每会话一个记录文件。设备上由 `LuaFileUtil.replaceText` 在同目录 fsync 后原子替换；桌面测试退回 tmp + `.bak` 换名）。`_index.json` 保存元数据索引，每条包含 `projectPath`；会话列表和当前选择按工程过滤。
 - `loadIndex(force)` 正常读取磁盘索引，不加载消息正文；返回 `rows, error`，调用方必须区分失败与空列表。首次旧数据迁移不属于零正文读取路径。SharedData 旧源只在记录与索引完整提交后清除，部分失败保留日志与源数据；损坏索引不作为可覆盖的空数据集。
 - 工程改名通过 `ProjectPersistence` 关联会话与 Agent 根存储，原数据/日志保留；旧 ChangeSet 绝对路径不自动改写。占用门禁、显式恢复与限制见 [HOME.md](./HOME.md)。
-- 会话保存用户/assistant/tool 消息、结构化工具调用和结果、reasoning、Responses 原始 output/origin、continuation state 和请求错误。
+- 会话保存用户/assistant/tool 消息、结构化工具调用和结果、reasoning、原生续接所需的 `response_output`/`response_origin`、continuation state 和请求错误。
 - 新会话默认以首条用户消息去换行后的前 30 个字符命名；首轮问答完成后由辅助模型异步生成简短标题（不超过 16 字、与对话同语言）替换默认名，生成失败时保留默认名。
 - 重开会话时按记录的 `skills` 名单恢复激活技能（`SkillManager.findByName` 重查正文；同名技能内容已变更则为新内容，找不到则不恢复）。后续发送仍按消息重新匹配。
 - 关闭 BottomSheet 不取消任务。流式状态和工具链保存在 Activity/进程内存中，没有通用的跨重启任务续跑队列；文件事务另有进程级调度与持久化恢复，见 [FILE_MUTATIONS.md](./FILE_MUTATIONS.md)。

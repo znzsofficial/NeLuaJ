@@ -21,8 +21,8 @@
         <li>供应商保存 API Key 和 API 地址，并可拉取模型列表、查询余额。模型单独填写名称、上下文窗口和最大输出。</li>
         <li>在输入框中输入任务并发送。</li>
       </ol>
-      <p>API 地址填写服务商的 OpenAI 兼容根地址，例如 <code>https://api.deepseek.com/v1</code>。默认使用 <code>/chat/completions</code>；服务商明确支持 Responses API 时，可在模型配置中开启“使用 Responses API”，请求将改用 <code>/responses</code>。API Key 不应写入工程文件或 Skill 文件。</p>
-      <p>Responses API 的可用模型、参数和地址由服务商决定。中转服务即使提供同名接口，也可能不支持官方输出状态回放；切换服务商或协议后，助手会使用可移植的工具调用历史。</p>
+      <p>添加供应商后，在模型配置的“请求协议”选择服务商实际开放的接口：Chat Completions（默认）、Responses、Claude Messages 或 Gemini GenerateContent。现有模型保留之前的选项。OpenAI 兼容地址例如 <code>https://api.deepseek.com/v1</code>；原生 Claude 可用 <code>https://api.anthropic.com</code>，原生 Gemini 可用 <code>https://generativelanguage.googleapis.com</code>。使用中转时填写其地址及对应模型名；API Key 单独配置。</p>
+      <p>在模型编辑页可按所选协议获取模型列表。使用“测试连接”检查短文本请求和响应格式；编码任务还需要服务商和模型支持结构化工具调用。</p>
 
       <h2>任务描述</h2>
       <p>建议在任务中说明目标、文件路径、限制条件和验证方式：</p>
@@ -140,7 +140,7 @@ triggers: lua, review, 检查
 
       <h2>常见问题</h2>
       <h3>发送后没有回复</h3>
-      <p>检查 API Key、API 地址、模型名称、Chat Completions / Responses 选择和网络连接。也可以在模型设置中使用连接测试。编码 Agent 需要模型和服务商支持结构化工具调用；不支持工具的模型可能返回接口错误或只能提供普通文本。</p>
+      <p>检查 API Key、API 地址、模型名称、“请求协议”和网络连接。也可以在 AI 设置中使用连接测试。编码 Agent 需要模型和服务商支持结构化工具调用；不支持工具的模型可能返回接口错误或只能提供普通文本。</p>
       <h3>压缩上下文没有变化</h3>
       <p>压缩需要至少两组可分离的历史消息。消息很少时没有可总结的旧内容，助手会提示无需压缩。</p>
       <h3>文件撤销失败</h3>

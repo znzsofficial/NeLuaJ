@@ -497,6 +497,7 @@ function _M.createMessageView(role, content, stateMessage, opts)
       local continueBtn = createContinueButton()
       continueBtn.setOnClickListener(function()
         if AgentTurn.isActive() then return end
+        if AgentTurn.hasPendingFileResult() then print(S.ai_file_result_pending) return end
         local parent = continueBtn.getParent()
         if parent then parent.removeView(marker); parent.removeView(continueBtn) end
         AgentTurn.bumpGeneration()
