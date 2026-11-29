@@ -52,7 +52,7 @@ Explain the changes and check related call sites.</code></pre>
       </ul>
       <p>Project-local reads, listings, searches and layout_check can be auto-approved; external paths need confirmation. layout_describe and compile-only syntax checks do not execute user code. The bundled-document exemption applies only to read_file/read_files. File auto-approval is limited by project policy; create_file overwriting an existing target still confirms. Sandbox auto-run is on by default, but confirmation is still required until the prerequisite sandbox documentation has been read in this process.</p>
       <p>Write operations (create or overwrite file, apply patch, replace text, append content) automatically pre-check <code>.lua</code> files for syntax: when the check fails, nothing is written (the file keeps its original content) and the syntax error, including its location, is returned to the assistant so it can fix and retry. Non-Lua files are not pre-checked.</p>
-      <p>Network auto-approval is on by default. Sandbox networking must satisfy auto-run, prerequisite-document and network policies. Disabling network auto-approval makes fetch_url and sandbox network access confirm individually. <strong>MCP tools currently execute automatically, regardless of this switch or the project's host allowlist.</strong> Model API traffic, user-started connection tests and tool discovery are also outside this approval switch.</p>
+      <p>Network auto-approval is on by default. Sandbox networking must satisfy auto-run, prerequisite-document and network policies. Disabling network auto-approval makes fetch_url and sandbox network access confirm individually. Manage MCP tools under “MCP Servers → Project access.” Allowed MCP tools run without individual confirmation. Model requests, connection tests, and discovery are outside this switch.</p>
       <p>The “Project policy” section in Settings can tighten authorization per project: enabling “Restrict auto-approval for this project” makes every file operation in that project ask for confirmation even when global auto-approval is on; filling in the “Network host allowlist” restricts auto-approved network requests to those hosts (subdomains included), while an empty list follows the global setting. Project policy can only tighten, never expand, global authorization; MCP tool confirmation is unaffected by the allowlist.</p>
 
       <h2>Running Lua Code</h2>
@@ -66,15 +66,15 @@ Explain the changes and check related call sites.</code></pre>
       <h2>Command Menu</h2>
       <p>The command button beside the input field provides:</p>
       <ul>
-        <li><strong>Compress context</strong>: summarize older conversation messages while keeping recent messages.</li>
+        <li><strong>Compress context</strong>: save a summary checkpoint for older turns. You can still read and export every original message.</li>
         <li><strong>Undo / redo conversation turn</strong>: change chat history without executing tools again.</li>
         <li><strong>Undo / redo file change</strong>: restore the latest Agent file transaction.</li>
         <li><strong>Switch conversation</strong>: conversations are isolated by project.</li>
         <li><strong>Settings</strong>: change sampling temperature, retries, the auxiliary model, safety options, additional instructions, and MCP servers. Additional instructions do not replace built-in safety or tool rules.</li>
       </ul>
       <p>File undo checks the file fingerprint and refuses to overwrite externally modified content.</p>
-      <p>After the first exchange completes, the assistant generates a short conversation title with the “auxiliary model” (falling back to the current model when unset), replacing the default first-message name; failures retry automatically at the next turn end. The context indicator in the panel also shows the conversation's cumulative request count and estimated input usage (main requests only — a cost reference, never a limit).</p>
-      <p>Over-budget history is summarized through the auxiliary model, falling back to the current model. Ordinary history compression can be persisted; request-only copies containing editor context are not written back as conversation history. Manual compression updates history. Failures may fall back to trimming older message groups.</p>
+      <p>After the first exchange, the assistant generates a title using the auxiliary model (or the current model). The context indicator estimates the encoded request, including system instructions and tool definitions. Provider-reported input counts appear separately when available.</p>
+      <p>Near the context limit, the assistant can summarize older turns with the auxiliary model while retaining the latest user goal and active tool batch. Editor context stays in the request copy. If the provider explicitly rejects a request for exceeding its context limit, the assistant can rebuild it once without running completed tools again.</p>
       <p>Context and maximum output belong to each model configuration. Maximum output accepts 256–1048576 and cannot exceed the context window minus 500; actual limits depend on the model/provider. Switching models switches these settings, and legacy global values migrate to existing models.</p>
 
       <h2>Project Memory</h2>
@@ -86,9 +86,9 @@ Explain the changes and check related call sites.</code></pre>
       <p>Add HTTP-based MCP servers in Settings. The assistant prefers current stateless Streamable HTTP and supports older session-based Streamable HTTP and legacy HTTP+SSE. It does not support <code>stdio</code> servers or launch local commands.</p>
       <ul>
         <li>Use HTTPS. Plain HTTP is restricted to localhost; embedded URL credentials are rejected.</li>
-        <li><strong>MCP tools act on external systems and currently run without per-call confirmation.</strong> The network auto-approval setting and project host allowlist do not restrict them.</li>
-        <li>Do not connect untrusted servers or expose API keys in server settings.</li>
-        <li>If a server is unavailable, disable or remove it and refresh the tool list.</li>
+        <li>Each row shows the server's protocol, connection state, catalog age, tool count, and error code. Test or refresh one server at a time.</li>
+        <li>Use “Project access” to allow or disable a server or individual tools in the current project. Allowed MCP tools act on external systems without individual confirmation; the network auto-approval switch and host allowlist are separate.</li>
+        <li>Enter server credentials in the headers field. If a server becomes unavailable, you can disable it for this project and keep using the others.</li>
       </ul>
 
       <h2>Local Skills</h2>

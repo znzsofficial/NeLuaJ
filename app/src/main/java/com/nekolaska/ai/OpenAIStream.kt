@@ -69,20 +69,16 @@ private fun jsonObject(raw: String): JSONObject? {
     return try {
         val parser = JSONTokener(text)
         val value = parser.nextValue()
-        if (value is JSONObject && parser.nextClean() == '\u0000') value else null
+        if (value is JSONObject && parser.nextClean() == '\u0000') {
+            check(isStrictModelJson(text, objectOnly = true)) { "Invalid OpenAI response JSON" }
+            value
+        } else null
     } catch (_: JSONException) {
         null
     }
 }
 
 private fun JSONObject.string(key: String): String? = opt(key) as? String
-
-private fun JSONObject.arguments(): String? = when (val value = opt("arguments")) {
-    is String -> value
-    is JSONObject -> value.toString()
-    null, JSONObject.NULL -> null
-    else -> value.toString() // Invalid shapes fail validation as a whole batch.
-}
 
 private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onText: (String) -> Unit) {
     private data class ChatCall(
@@ -102,6 +98,7 @@ private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onTe
     private var selected = protocol.takeUnless { it == OpenAIStreamProtocol.AUTO }
     private var sawChatChoice = false
     private var chatFinishReason: String? = null
+    private var usage: JSONObject? = null
     private var incomplete = false
     var terminal = false
         private set
@@ -131,9 +128,11 @@ private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onTe
         val objectType = json.string("object")
         val responseDocument = objectType == "response" ||
             (document && json.optJSONArray("output") != null && json.string("status") != null)
+        val choices = json.optJSONArray("choices")
         val packet = when {
             event.startsWith("response.") || responseDocument -> OpenAIStreamProtocol.RESPONSES
-            json.optJSONArray("choices")?.length()?.let { it > 0 } == true -> OpenAIStreamProtocol.CHAT
+            choices != null && (choices.length() > 0 ||
+                (selected == OpenAIStreamProtocol.CHAT && json.optJSONObject("usage") != null)) -> OpenAIStreamProtocol.CHAT
             else -> return
         }
         // Legacy autodetection locks to the first data-bearing wire format;
@@ -149,14 +148,24 @@ private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onTe
 
     private fun fail(json: JSONObject): Nothing {
         val error = json.optJSONObject("error")
-        throw IllegalStateException(error?.string("message") ?: json.string("error") ?: json.string("message")
-            ?: "OpenAI stream request failed")
+        val message = error?.string("message") ?: json.string("error") ?: json.string("message")
+        throw ModelStreamError(message ?: "OpenAI stream request failed", json)
     }
 
     private fun JSONObject.hasTools() = has("tool_calls") || has("tool_call") || has("function_call") ||
         has("name") || has("arguments")
 
+    private fun JSONObject.arguments(): String? {
+        val value = opt("arguments")
+        if (value == null || value === JSONObject.NULL) return null
+        if (value is String) return value
+        if (value is JSONObject) return value.toString()
+        incomplete = true
+        return null
+    }
+
     private fun acceptChat(packet: JSONObject, document: Boolean) {
+        packet.optJSONObject("usage")?.let { usage = it }
         val choice = packet.optJSONArray("choices")?.optJSONObject(0) ?: return
         sawChatChoice = true
         val delta = choice.optJSONObject("delta")?.takeUnless { it.length() == 0 }
@@ -272,6 +281,7 @@ private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onTe
 
     private fun finishResponses(response: JSONObject, status: String?) {
         if (status == "failed" || !response.isNull("error")) fail(response)
+        response.optJSONObject("usage")?.let { usage = it }
         authoritativeOutput = response.optJSONArray("output")
         authoritativeOutput?.let { replaceText(responseText(it)) }
         if (status == null || status == "queued" || status == "in_progress") return
@@ -299,12 +309,12 @@ private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onTe
             // Some relays send message snapshots without text deltas.
             appendText(responseText(JSONArray(responses.responseOutput().map(::JSONObject))))
         }
-        fun partial() = NativeModelResponse(text.toString(), incomplete = true, reasoning = reasoning.toString())
+        fun partial() = NativeModelResponse(text.toString(), incomplete = true, reasoning = reasoning.toString(), usage = usage)
         if (!terminal || incomplete) return partial()
         val calls = JSONArray()
         val ids = mutableSetOf<String>()
         fun addCall(id: String, name: String, args: String, itemId: String? = null, legacy: Boolean = false): Boolean {
-            if (id.isBlank() || name.isBlank() || jsonObject(args) == null || !ids.add(id)) return false
+            if (id.isBlank() || name.isBlank() || parseToolInput(args) == null || !ids.add(id)) return false
             calls.put(JSONObject().put("id", id).put("name", name).put("arguments", args).apply {
                 itemId?.let { put("item_id", it) }
                 if (legacy) put("legacy_function_call", true)
@@ -348,7 +358,8 @@ private class OpenAIStreamState(protocol: OpenAIStreamProtocol, private val onTe
                 output = JSONArray(items)
             }
         }
-        return NativeModelResponse(text.toString(), calls, output?.takeIf { it.length() > 0 }, reasoning = reasoning.toString())
+        return NativeModelResponse(text.toString(), calls, output?.takeIf { it.length() > 0 },
+            reasoning = reasoning.toString(), usage = usage)
     }
 
     companion object {

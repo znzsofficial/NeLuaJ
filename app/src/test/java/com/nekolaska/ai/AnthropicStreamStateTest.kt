@@ -97,6 +97,23 @@ class AnthropicStreamStateTest {
     }
 
     @Test
+    fun streamKeepsRawNumericKeysAndMergesStartAndDeltaUsage() {
+        val state = AnthropicStreamState {}
+        state.event("""{"type":"message_start","message":{"role":"assistant","usage":{"input_tokens":11,"cache_read_input_tokens":8,"output_tokens":1}}}""")
+        val raw = """ { "1": null, "2": "two" } """
+        state.addTool(0, raw)
+        state.event("""{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":9}}""")
+        state.event("""{"type":"message_stop"}""")
+
+        val result = state.finish()
+        assertFalse(result.incomplete)
+        assertEquals(raw, result.toolCalls.getJSONObject(0).getString("arguments"))
+        assertEquals(11, result.usage!!.getInt("input_tokens"))
+        assertEquals(8, result.usage.getInt("cache_read_input_tokens"))
+        assertEquals(9, result.usage.getInt("output_tokens"))
+    }
+
+    @Test
     fun aClosedToolDoesNotRunBeforeTheMessageStops() {
         val state = AnthropicStreamState {}
         state.start()

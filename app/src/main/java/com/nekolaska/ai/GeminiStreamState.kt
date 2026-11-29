@@ -14,6 +14,7 @@ internal class GeminiStreamState(private val onText: (String) -> Unit) : NativeM
     private var finishReason: String? = null
     private var invalidOutput = false
     private var pendingCall: PartialCall? = null
+    private val usage = JSONObject()
 
     override val terminal: Boolean
         get() = finishReason in supportedFinishReasons
@@ -22,15 +23,22 @@ internal class GeminiStreamState(private val onText: (String) -> Unit) : NativeM
         if ((event.has("error") && !event.isNull("error")) || event.opt("type") == "error") {
             val detail = event.optJSONObject("error")?.optString("message")
                 ?: (event.opt("error") as? String) ?: event.optString("message")
-            throw IllegalStateException(detail.ifBlank { "Gemini returned an error" })
+            throw ModelStreamError(detail.ifBlank { "Gemini returned an error" }, event)
         }
         val feedback = event.optJSONObject("promptFeedback")
         val blocked = feedback?.optString("blockReason").orEmpty()
         if (blocked.isNotEmpty() && blocked != "BLOCK_REASON_UNSPECIFIED") {
             throw IllegalStateException("Gemini blocked the prompt: $blocked")
         }
+        val counts = event.optJSONObject("usageMetadata")
+        if (counts != null) {
+            for (field in counts.keys()) {
+                val count = counts.opt(field) as? Number ?: continue
+                if (count.toDouble().isFinite()) usage.put(field, count)
+            }
+        }
         if (event.isNull("candidates")) {
-            check(feedback != null || event.optJSONObject("usageMetadata") != null ||
+            check(feedback != null || counts != null ||
                 event.opt("modelVersion") is String || event.opt("responseId") is String) {
                 "Expected a Gemini GenerateContent response"
             }
@@ -183,6 +191,7 @@ internal class GeminiStreamState(private val onText: (String) -> Unit) : NativeM
             replayOutput = replay.takeIf { !incomplete && it.length() > 0 },
             incomplete = incomplete,
             reasoning = reasoning.toString().ifEmpty { null },
+            usage = usage.takeIf { it.length() > 0 },
         )
     }
 

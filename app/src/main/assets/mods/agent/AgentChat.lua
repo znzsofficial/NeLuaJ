@@ -8,6 +8,7 @@ local FileMutationService = require("mods.files.FileMutationService")
 local ProjectContext = require("mods.project.ProjectContext")
 local AgentStorage = require("mods.agent.AgentStorage")
 local ConversationStore = require("mods.agent.ConversationStore")
+local CompactionCheckpoint = require("mods.agent.CompactionCheckpoint")
 local ContextManager = require("mods.agent.ContextManager")
 local OpenAIClient = require("mods.agent.OpenAIClient")
 local OpenAIProtocol = require("mods.agent.OpenAIProtocol")
@@ -226,22 +227,6 @@ local function projectRootPath()
   return normalizePath(root .. "/" .. name)
 end
 
--- 目标是否与项目根目录重合，或为项目根目录的上级目录（删它会连带删掉项目）
-local function isProjectRootOrAncestor(path)
-  local normalized = normalizePath(path)
-  local root = projectRootPath()
-  if root == "" then
-    root = normalizePath(Bean and Bean.Path and Bean.Path.this_dir or activity.getLuaDir())
-  end
-  if normalized == "" or root == "" then return false end
-  if normalized == root then return true end
-  return root:sub(1, #normalized + 1) == normalized .. "/"
-end
-
--- ─── 补丁引擎 ──
--- SEARCH/REPLACE 与 Unified Diff 的解析、宽松匹配、应用算法已抽到 mods/agent/PatchEngine.lua（纯算法，含独立单元测试）。
--- 调用点一律走 PatchEngine 导出；对外保留 _M.applyPatch 转发。
-
 --- 文件大小格式化
 local function formatSize(n)
   if not n then return "" end
@@ -270,14 +255,28 @@ local function resolveReadablePath(pathArg)
   return path
 end
 
---- 读取单个文件内容（含候选路径解析、大小限制、行号分页），返回 (内容字符串, 错误信息)
-local function readFileContent(pathArg, offsetArg, maxArg)
+local mutationEngine
+local function fileMutationEngine()
+  mutationEngine = mutationEngine or luajava.kotlinObject("com.nekolaska.io.FileMutationEngine")
+  return mutationEngine
+end
+
+--- 读取文件和可选版本证据；版本必须与此次返回内容来自同一份原生快照。
+local function readFileContent(pathArg, offsetArg, maxArg, scopePath)
   local path = resolveReadablePath(pathArg)
-  local ok, content = pcall(function()
+  local ok, content, readFact = pcall(function()
     if file.exists(path) then
       local infoOk2, info2 = pcall(function() return file.info(path) end)
       if infoOk2 and info2 and info2.size and info2.size > 4 * 1024 * 1024 then
         return "<文件过大（" .. formatSize(info2.size) .. "），请用 offset/max 参数分段读取>"
+      end
+      if type(scopePath) == "string" and scopePath:sub(1, 1) == "/"
+          and path:sub(1, #scopePath + 1) == scopePath .. "/" and file.type(path) == "file"
+          and infoOk2 and info2 and info2.size and info2.size <= 1536 * 1024 then
+        local observed, snap = pcall(function() return json.decode(tostring(fileMutationEngine().observe(path))) end)
+        if observed and type(snap) == "table" and snap.kind == "file" and type(snap.text) == "string" then
+          return snap.text, { scopeId = scopePath, path = path, version = snap.version, kind = "file" }
+        end
       end
       return file.readall(path)
     end
@@ -311,107 +310,39 @@ local function readFileContent(pathArg, offsetArg, maxArg)
   if #numbered > maxChars then
     numbered = numbered:sub(1, maxChars) .. "\n...(已截断，用 offset 继续读取)"
   end
-  return numbered .. "\n---\n共 " .. totalLines .. " 行，当前显示从第 " .. offset .. " 行起"
+  return numbered .. "\n---\n共 " .. totalLines .. " 行，当前显示从第 " .. offset .. " 行起", nil, readFact
 end
 
---- .lua 文件写入前的语法守门：err 非 nil 且 checked 为 true 表示确认是编译错误并已拦截；
---- nil/false 表示未拦截（非 Lua 文件、空内容、检查器不可用或结果不属于编译错误，均放行）。
+--- 文件变更和打包预检共用的 Lua 语法守门，只返回已确认的编译错误。
 --- LuaJ 编译错误的文本恒含 "syntax error"（已实测）；沙盒启动失败、超时、超过 128 KiB
 --- 等基础设施故障的文本不含它，一律放行——绝不让校验本身阻塞写入。
 local function luaSyntaxGuard(path, content)
-  if type(path) ~= "string" or path:sub(-4):lower() ~= ".lua" then return nil, false end
-  if type(content) ~= "string" or content == "" then return nil, false end
+  if type(path) ~= "string" or path:sub(-4):lower() ~= ".lua" then return nil end
+  if type(content) ~= "string" or content == "" then return nil end
   local okBind, LuaSandbox = pcall(function()
     return luajava.bindClass("com.androlua.LuaSandbox")
   end)
-  if not okBind then return nil, false end
+  if not okBind then return nil end
   local okSyntax, syntaxErr = pcall(function()
     return LuaSandbox.checkSyntax(content)
   end)
-  if not okSyntax then return nil, false end
-  if type(syntaxErr) == "string" and syntaxErr:find("syntax error", 1, true) then
-    return syntaxErr, true
+  if okSyntax and type(syntaxErr) == "string" and syntaxErr:find("syntax error", 1, true) then
+    return syntaxErr
   end
-  return nil, false
+  return nil
 end
 
--- ─── 工具执行（不含确认，确认在 ChatUI 层做）──
+-- ─── 平台工具（确认在 ChatUI 层，文件变更由 FileMutationService 处理）──
 
 local platformHandlers = {}
 local function registerTool(name, handler)
   ToolRegistry.register(platformHandlers, name, handler)
 end
 
-registerTool("create_file", function(args)
-    local path = resolvePath(args.path)
-    local content = args.content or ""
-    local syntaxErr, syntaxChecked = luaSyntaxGuard(path, content)
-    if syntaxErr then
-      return "文件未创建（写入被 Lua 语法检查拦截）\n路径: " .. path
-        .. "\n语法错误:\n" .. syntaxErr
-        .. "\n请修复语法后重新调用。", false
-    end
-    local ok, result, writeError = pcall(function() return file.save(path, content) end)
-    if ok and result == true then
-      if syntaxChecked then
-        return "文件已创建: " .. path .. "\nLua 语法检查通过", true
-      end
-      return "文件已创建: " .. path, true
-    else
-      return "创建文件失败\n路径: " .. path .. "\n原因: " .. tostring(writeError or result), false
-    end
-
-end)
-
-registerTool("create_folder", function(args)
-    local path = resolvePath(args.path)
-    local ok, result = pcall(function() return file.mkdir(path) end)
-    local dirOk, isDir = pcall(function() return luajava.bindClass("java.io.File")(path).isDirectory() end)
-    if ok and (result == true or (dirOk and isDir)) then
-      return "文件夹已创建: " .. path, true
-    else
-      return "创建文件夹失败\n路径: " .. path .. "\n原因: " .. tostring(result), false
-    end
-
-end)
-
-registerTool("delete_file", function(args)
-    local path = resolvePath(args.path)
-    if isProjectRootOrAncestor(path) then
-      return "出于安全原因，禁止删除项目根目录或其上级目录: " .. args.path
-    end
-    local ok, result = pcall(function()
-      local LuaFileUtil = luajava.kotlinObject("com.nekolaska.io.LuaFileUtil")
-      return LuaFileUtil.remove(path)
-    end)
-    if ok and result == true then
-      return "文件已删除: " .. path, true
-    else
-      return "删除文件失败\n路径: " .. path .. "\n原因: " .. tostring(result), false
-    end
-
-end)
-
-registerTool("delete_folder", function(args)
-    local path = resolvePath(args.path)
-    if isProjectRootOrAncestor(path) then
-      return "出于安全原因，禁止删除项目根目录或其上级目录: " .. args.path
-    end
-    local ok, result = pcall(function()
-      local LuaFileUtil = luajava.kotlinObject("com.nekolaska.io.LuaFileUtil")
-      return LuaFileUtil.removeTree(path)
-    end)
-    if ok and result == true then
-      return "文件夹已删除: " .. path, true
-    else
-      return "删除文件夹失败\n路径: " .. path .. "\n原因: " .. tostring(result), false
-    end
-
-end)
-
 registerTool("read_file", function(args)
-    local content, err = readFileContent(args.path, args.offset, args.max)
+    local content, err, readFact = readFileContent(args.path, args.offset, args.max, args.__agent_scope)
     if not content then return err end
+    if readFact then return content, true, nil, readFact end
     return content
 
 end)
@@ -849,166 +780,6 @@ registerTool("fetch_url", function(args)
 
 end)
 
-registerTool("apply_patch", function(args)
-    local path = resolvePath(args.path)
-    local patch = args.patch or ""
-    local original = ""
-    local readOk, readResult = pcall(function() return file.readall(path) end)
-    if not readOk then
-      return "读取文件失败\n路径: " .. path .. "\n原因: " .. tostring(readResult), false
-    end
-    if not readResult then
-      return "文件不存在或为空: " .. path, false
-    end
-    original = readResult
-
-    local newContent, countOrErr, locations = PatchEngine.applyPatch(original, patch)
-    if not newContent then
-      return "补丁应用失败\n文件: " .. path .. "\n原因: " .. tostring(countOrErr), false
-    end
-
-    local syntaxErr, syntaxChecked = luaSyntaxGuard(path, newContent)
-    if syntaxErr then
-      return "补丁未应用（写入被 Lua 语法检查拦截，文件保持原样）\n文件: " .. path
-        .. "\n语法错误:\n" .. syntaxErr
-        .. "\n请修正补丁后重试。", false
-    end
-
-    local writeOk, writeResult, writeError = pcall(function() return file.save(path, newContent) end)
-    if not writeOk or writeResult ~= true then
-      return "补丁写入失败\n文件: " .. path .. "\n原因: " .. tostring(writeError or writeResult), false
-    end
-    local count = type(countOrErr) == "number" and countOrErr or 1
-    local locText = PatchEngine.formatPatchLocations(locations)
-    local syntaxNote = syntaxChecked and "\nLua 语法检查通过" or ""
-    if locText ~= "" then
-      return "补丁已应用（" .. count .. " 处修改）\n位置: " .. locText .. syntaxNote, true
-    end
-    return "补丁已应用（" .. count .. " 处修改）" .. syntaxNote, true
-
-end)
-
-registerTool("replace_in_file", function(args)
-    local path = resolvePath(args.path)
-    local old = args.old or ""
-    local new = args.new or ""
-    if old == "" then
-      return "replace_in_file 需要 old 参数（要替换的文本）"
-    end
-    local readOk, original = pcall(function() return file.readall(path) end)
-    if not readOk then
-      return "读取文件失败\n路径: " .. path .. "\n原因: " .. tostring(original), false
-    end
-    if not original then
-      return "文件不存在或为空: " .. path, false
-    end
-    local maxCount = tonumber(args.count) or 0
-    local newContent, replaced = PatchEngine.plainReplace(original, old, new, maxCount)
-    if replaced == 0 then
-      -- 字面量未命中时回退到忽略空白差异的整行替换
-      local okFuzzy, cnt = PatchEngine.fuzzyLineReplace(original, old, new, maxCount)
-      if okFuzzy then newContent, replaced = okFuzzy, cnt end
-    end
-    if replaced == 0 then
-      return "未找到要替换的文本: " .. old, false
-    end
-    local syntaxErr, syntaxChecked = luaSyntaxGuard(path, newContent)
-    if syntaxErr then
-      return "替换未应用（写入被 Lua 语法检查拦截，文件保持原样）\n文件: " .. path
-        .. "\n语法错误:\n" .. syntaxErr
-        .. "\n请修正替换内容后重试。", false
-    end
-    local writeOk, writeResult, writeError = pcall(function() return file.save(path, newContent) end)
-    if not writeOk or writeResult ~= true then
-      return "替换写入失败\n文件: " .. path .. "\n原因: " .. tostring(writeError or writeResult), false
-    end
-    if syntaxChecked then
-      return "已替换 " .. replaced .. " 处: " .. path .. "\nLua 语法检查通过", true
-    end
-    return "已替换 " .. replaced .. " 处: " .. path, true
-
-end)
-
-registerTool("append_file", function(args)
-    local path = resolvePath(args.path)
-    if not args.path or args.path == "" then
-      return "append_file 需要 path 参数"
-    end
-    -- 追加后整体做语法守门：先取出已有内容，与追加内容拼接检查
-    local existing = ""
-    local readOk, readError = pcall(function()
-      if not file.exists(path) then return end
-      local current = file.readall(path)
-      if current == nil then error("无法读取已有文件") end
-      existing = current
-    end)
-    if not readOk then
-      return "追加失败\n路径: " .. path .. "\n原因: " .. tostring(readError), false
-    end
-    local combined = existing .. tostring(args.content or "")
-    local syntaxErr, syntaxChecked = luaSyntaxGuard(path, combined)
-    if syntaxErr then
-      return "追加未执行（写入被 Lua 语法检查拦截，文件保持原样）\n路径: " .. path
-        .. "\n语法错误:\n" .. syntaxErr
-        .. "\n请修正追加内容后重试。", false
-    end
-    local ok, result, writeError = pcall(function() return file.save(path, combined) end)
-    if ok and result == true then
-      if syntaxChecked then
-        return "已追加到文件: " .. path .. "\nLua 语法检查通过", true
-      end
-      return "已追加到文件: " .. path, true
-    else
-      return "追加失败\n路径: " .. path .. "\n原因: " .. tostring(writeError or result), false
-    end
-
-end)
-
-registerTool("rename_file", function(args)
-    local src = resolvePath(args.path)
-    local dst = resolvePath(args.new_path)
-    if not args.path or args.path == "" then
-      return "rename_file 需要 path 参数（原路径）"
-    end
-    if not args.new_path or args.new_path == "" then
-      return "rename_file 需要 new_path 参数（新路径）"
-    end
-    if isProjectRootOrAncestor(src) then
-      return "出于安全原因，禁止移动项目根目录或其上级目录"
-    end
-    -- 关闭绕过口：把任意文件改名为 .lua 也必须过语法守门
-    local dstType = type(dst) == "string" and dst:sub(-4):lower() or ""
-    if dstType == ".lua" and file.exists(src) then
-      local readOk, content = pcall(function() return file.readall(src) end)
-      if readOk and type(content) == "string" then
-        local syntaxErr = luaSyntaxGuard(dst, content)
-        if syntaxErr then
-          return "重命名未执行（目标为 .lua 且存在语法错误）\n原路径: " .. src
-            .. "\n目标: " .. dst
-            .. "\n语法错误:\n" .. syntaxErr
-            .. "\n请先修正内容或改用其他扩展名。", false
-        end
-      end
-    end
-    local ok, err = pcall(function()
-      local File = luajava.bindClass("java.io.File")
-      local f = File(src)
-      if not f.exists() then
-        error("原路径不存在: " .. src)
-      end
-      local moved, moveErr = file.renameexclusive(src, dst)
-      if moved ~= true then
-        error(moveErr or "重命名/移动失败（目标已存在或跨存储设备）")
-      end
-    end)
-    if ok then
-      return "已重命名/移动: " .. src .. " → " .. dst, true
-    else
-      return "重命名失败\n原路径: " .. src .. "\n目标: " .. dst .. "\n原因: " .. tostring(err), false
-    end
-
-end)
-
 registerTool("run_subtask", function(args)
     return SubagentRunner.run(args.task, args.lightweight == true, args.__task_context)
 
@@ -1046,34 +817,10 @@ end)
 
 local executeBuiltinTool = ToolRegistry.bind(platformHandlers)
 
-local function changeSetFileType(path)
+local function getPathType(path)
   local ok, kind = pcall(function() return file.type(path) end)
   if not ok then return nil, tostring(kind) end
   return kind, nil
-end
-
-local function changeSetListFiles(path)
-  local out = {}
-  local ok, entries = pcall(function() return file.list(path) end)
-  if not ok or type(entries) ~= "table" then return nil end
-  for _, name in ipairs(entries) do
-    if name ~= "." and name ~= ".." then out[#out + 1] = path .. "/" .. name end
-  end
-  return out
-end
-
-local function changeSetRemove(path)
-  local kind, typeErr = changeSetFileType(path)
-  if typeErr then return false, typeErr end
-  if not kind then return true end
-  local ok, result = pcall(function()
-    if kind == "dir" then
-      return luajava.kotlinObject("com.nekolaska.io.LuaFileUtil").removeTree(path)
-    else
-      return luajava.kotlinObject("com.nekolaska.io.LuaFileUtil").remove(path)
-    end
-  end)
-  return ok and result == true, result
 end
 
 AgentStorage.configure(
@@ -1086,53 +833,8 @@ function _M.syncAgentProjectScope()
   AgentStorage.configureCurrent(path, Bean and Bean.Path and Bean.Path.agent_root_dir)
   ConversationStore.invalidate()
   _M.configureSkills()
-  -- Legacy adapter retained for an explicit, validated migration only.
-  local function configureLegacyHistory()
-  ChangeSet.configure({
-    resolve = resolvePath,
-    type = changeSetFileType,
-    listFiles = changeSetListFiles,
-    read = function(p) local ok, c = pcall(function() return file.readall(p) end); return ok and c or nil end,
-    readBinary = function(p) return file.readbinary(p) end,
-    writeBinary = function(p, c) return file.savebinary(p, c) end,
-    write = function(p, c) local ok, result = pcall(function() return file.save(p, c or "") end); return ok and result == true end,
-    ensureParent = function(p) pcall(function() local F = luajava.bindClass("java.io.File"); local parent = F(p).getParentFile(); if parent then parent.mkdirs() end end) end,
-    loadState = function()
-      local stored = AgentStorage.read("changesets.json")
-      if stored and stored ~= "" then return stored end
-      local legacy = this.getSharedData("ai_changesets", "")
-      if legacy ~= "" and AgentStorage.write("changesets.json", legacy) then this.setSharedData("ai_changesets", "") end
-      return legacy
-    end,
-    saveState = function(encoded)
-      local saved = AgentStorage.write("changesets.json", encoded or "")
-      if saved then this.setSharedData("ai_changesets", "") end
-      return saved
-    end,
-    scope = function() return normalizePath(Bean and Bean.Path and Bean.Path.this_dir or activity.getLuaDir()) end,
-    mkdir = function(p) local ok, result = pcall(function() return file.mkdir(p) end); return ok and (result == true or changeSetFileType(p) == "dir") end,
-    remove = changeSetRemove,
-    isTracked = function(n)
-      local entry = ToolRegistry.get(n)
-      return entry ~= nil and (entry.approval == "project_write" or entry.approval == "create_file")
-    end,
-    resultSucceeded = function(r)
-      local t = tostring(r or "")
-      return t:find("文件已创建:", 1, true) == 1
-        or t:find("文件夹已创建:", 1, true) == 1
-        or t:find("文件已删除:", 1, true) == 1
-        or t:find("文件夹已删除:", 1, true) == 1
-        or t:find("补丁已应用", 1, true) == 1
-        or t:find("已替换 ", 1, true) == 1
-        or t:find("已追加到文件:", 1, true) == 1
-        or t:find("已重命名/移动:", 1, true) == 1
-    end,
-  })
-  end
   FileMutationService.reconcilePending()
 end
-
--- ─── 判断工具是否需要用户确认 ──
 
 -- ─── 配置与模型注册表 ──
 -- 供应商/模型 CRUD、当前模型解析、配置读取与旧版迁移已抽到
@@ -1317,6 +1019,16 @@ function _M.saveConversation(id, messages, updates)
   return ConversationStore.save(id, messages, currentProjectPath(), updates)
 end
 
+function _M.captureCheckpointBasis(id, path, messages)
+  if path ~= currentProjectPath() then return nil end
+  return ConversationStore.captureCheckpointBasis(id, path, messages)
+end
+
+function _M.saveCheckpoint(id, path, candidate, basis, messages)
+  if path ~= currentProjectPath() then return false, "project_changed" end
+  return ConversationStore.saveCheckpoint(id, path, candidate, basis, messages)
+end
+
 function _M.clearConversation(id)
   return ConversationStore.clear(id, currentProjectPath())
 end
@@ -1411,7 +1123,7 @@ ContextManager.configure({
   getMaxTokens = getMaxTokens,
   sendStream = function(messages, callbacks)
     callbacks = callbacks or {}
-    if callbacks.modelOverride == nil then
+    if not callbacks.requestSnapshot and callbacks.modelOverride == nil then
       callbacks.modelOverride = ModelRegistry.getAuxModelConfig()
     end
     return _M.sendStream(messages, callbacks)
@@ -1422,6 +1134,7 @@ OpenAIClient.configure({
   getApiUrl = getApiUrl,
   getModel = getModel,
   getTemperature = getTemperature,
+  getContextLength = getContextLength,
   getMaxTokens = getMaxTokens,
   getRetryCount = getRetryCount,
   getProtocol = ModelRegistry.getProtocol,
@@ -1431,22 +1144,162 @@ OpenAIClient.configure({
   end,
   getHttpClient = getHttpClient,
   getBuiltinTools = function() return _M.TOOLS end,
-  getMcpTools = function() return MCPClient.getCachedOpenAiTools() end,
+  getMcpTools = function() return MCPClient.getToolSnapshot(currentProjectPath()).tools end,
   normalizeToolName = function(name) return ToolExecutor.normalizeToolName(name) end,
-  estimateRequestUsage = function(body)
-    local used = 0
-    for _, field in ipairs({"system", "instructions", "systemInstruction", "messages", "input", "contents", "tools", "functions"}) do
-      local value = body[field]
-      if value ~= nil then
-        used = used + ContextManager.estimateTokens(type(value) == "table" and json.encode(value) or value)
+  estimateTokens = ContextManager.estimateTokens,
+})
+
+function _M.captureContextOptions(projectPath, checkpoint, systemPrompt)
+  projectPath = projectPath or currentProjectPath()
+  local scope = ProjectContext.snapshot()
+  -- Freeze local configuration before waiting for remote discovery.
+  local request = OpenAIClient.captureRequest({ mcpTools = {} })
+  local auxiliary = ModelRegistry.getAuxModelConfig()
+  local summaryLimit = math.min(1200, tonumber(auxiliary and auxiliary.maxTokens) or getMaxTokens())
+  local summary = OpenAIClient.captureRequest({ modelOverride = auxiliary, disableTools = true, maxTokens = summaryLimit })
+  local options = {
+    systemPrompt = systemPrompt or _M.getSystemPrompt(),
+    checkpoint = checkpoint,
+    factScope = scope.projectRoot == projectPath and scope or nil,
+    requestSnapshot = request,
+    estimate = function(messages) return OpenAIClient.estimateRequestUsage(messages, request) end,
+    summaryOptions = {
+      requestSnapshot = summary,
+      maxTokens = summaryLimit,
+      estimate = function(messages) return OpenAIClient.estimateRequestUsage(messages, summary) end,
+    },
+  }
+  options.loadMcpSnapshot = function(onReady)
+    if request.mcpSnapshot then onReady(request.mcpSnapshot); return end
+    return MCPClient.getToolSnapshotAsync(projectPath, onReady)
+  end
+  options.validateToolSnapshot = function()
+    return (not options.isScopeCurrent or options.isScopeCurrent()) and currentProjectPath() == projectPath
+      and request.mcpSnapshot and MCPClient.isToolSnapshotCurrent(request.mcpSnapshot)
+  end
+  return options
+end
+
+local function withVerifiedFileFacts(history, checkpoint, scope, onDone)
+  local verified = {}
+  for key, value in pairs(checkpoint) do verified[key] = value end
+  verified.facts = nil
+  local facts = scope and CompactionCheckpoint.fileCandidates(history, checkpoint.through, scope.scopePath) or {}
+  if #facts == 0 or not ProjectContext.isCurrent(scope) then onDone(verified); return end
+  local paths = {}
+  for i, fact in ipairs(facts) do paths[i] = fact.path end
+  local storage = AgentStorage.capture(scope.scopePath, scope.agentRoot).storageDir
+  local finished, job, cancelTimer
+  local function finish(observed)
+    if finished then return end
+    finished = true
+    if cancelTimer then cancelTimer() end
+    if type(observed) == "table" and ProjectContext.isCurrent(scope) then
+      verified.facts = {}
+      for _, fact in ipairs(facts) do
+        local actual = observed[fact.path]
+        if actual and actual.version == fact.version and actual.kind == fact.state then
+          verified.facts[#verified.facts + 1] = fact
+        end
       end
     end
-    return {
-      used = used,
-      budget = math.max(2000, getContextLength() - getMaxTokens() - 200),
-    }
-  end,
-})
+    onDone(verified)
+  end
+  local function cancel()
+    if job then pcall(function() job.cancel() end) end
+  end
+  local scheduled, timer = pcall(TaskRuntime.scheduleTimeout, 1500, function() finish(); cancel() end)
+  if not scheduled then finish(); return end
+  cancelTimer = timer
+  local launched, handle = pcall(xTask, function()
+    local engine = fileMutationEngine()
+    local token = tostring(engine.tryAcquire("context-file-versions"))
+    if token == "" then return end
+    local ok, value = pcall(function()
+      return json.decode(tostring(engine.observeFileVersions(token, storage, scope.scopePath, json.encode(paths))))
+    end)
+    engine.release(token)
+    if ok then return value end
+  end, finish, "io")
+  if launched then job = handle else finish() end
+  return { cancel = function()
+    if finished then return end
+    finished = true
+    cancelTimer()
+    cancel()
+  end }
+end
+
+function _M.buildCompressedApiMessages(history, onResult, force, options)
+  if not options then return ContextManager.buildCompressedApiMessages(history, onResult, force) end
+  local prepared = {}
+  for key, value in pairs(options) do prepared[key] = value end
+  local pending, finished
+  local function finish(...)
+    if finished then return end
+    finished = true
+    pending = nil
+    onResult(...)
+  end
+  local function run(start, done)
+    local stage = {}
+    pending = stage
+    stage.handle = start(function(...)
+      if pending ~= stage then return end
+      pending = nil
+      if not pcall(done, ...) then finish(nil, false, nil, "prepare_failed") end
+    end)
+  end
+  local function build(checkpoint)
+    if (options.isScopeCurrent and not options.isScopeCurrent())
+        or (options.factScope and not ProjectContext.isCurrent(options.factScope)) then
+      finish(nil, false, nil, "context_changed")
+      return
+    end
+    local function checkpointCurrent()
+      return not checkpoint or not options.isCheckpointCurrent or options.isCheckpointCurrent(checkpoint.revision)
+    end
+    if not checkpointCurrent() then
+      finish(nil, false, nil, "context_changed")
+      return
+    end
+    local function deliver(messages, compressed, candidate, err)
+      if not checkpointCurrent() then finish(nil, false, nil, "context_changed")
+      else finish(messages, compressed, candidate, err) end
+    end
+    prepared.checkpoint = checkpoint
+    run(function(done)
+      return ContextManager.buildCompressedApiMessages(history, done, force, prepared)
+    end, function(messages, compressed, candidate, err)
+      if candidate then
+        run(function(done) return withVerifiedFileFacts(history, candidate, options.factScope, done) end,
+          function(verified) deliver(messages, compressed, verified, err) end)
+      else
+        deliver(messages, compressed, nil, err)
+      end
+    end)
+  end
+  run(options.loadMcpSnapshot, function(catalog)
+    local request = options.requestSnapshot
+    if not request.mcpSnapshot then
+      for _, tool in ipairs(OpenAIProtocol.configuredTools({}, { builtinTools = catalog.tools })) do
+        request.tools[#request.tools + 1] = tool
+      end
+      request.mcpSnapshot = catalog
+      options.mcpSnapshot = catalog
+    end
+    if options.checkpoint then
+      run(function(done) return withVerifiedFileFacts(history, options.checkpoint, options.factScope, done) end, build)
+    else
+      build(nil)
+    end
+  end)
+  return { cancel = function()
+    local stage = pending
+    pending, finished = nil, true
+    if stage and stage.handle then pcall(function() stage.handle.cancel() end) end
+  end }
+end
 -- ─── 项目审批策略（policy.json，只可收紧全局开关）──
 
 local POLICY_FILE = "policy.json"
@@ -1599,18 +1452,20 @@ ToolExecutor.configure({
     return ok and normalizePath(value) or normalizePath(resolvePath(path))
   end,
   getProjectDir = function() return ProjectContext.snapshot().scopePath end,
-  getPathType = changeSetFileType,
+  getPathType = getPathType,
   getSharedData = function(key, defaultValue) return this.getSharedData(key, defaultValue) end,
-  findMcpServer = function(namespace) return MCPClient.findServer(namespace) end,
-  resolveMcpTool = function(name) return MCPClient.resolveToolRoute(name) end,
-  callMcpToolAsync = function(server, tool, args, callback)
-    return MCPClient.callToolAsync(server, tool, args, callback)
+  resolveMcpTool = function(name, path, snapshot)
+    local current = currentProjectPath()
+    if path and path ~= current then return nil end
+    return MCPClient.resolveToolRoute(name, current, snapshot)
   end,
-  callMcpTool = function(server, tool, args)
-    return MCPClient.callTool(server, tool, args)
+  callMcpToolAsync = function(server, tool, args, callback, options)
+    if options then options.projectPath = options.projectPath or currentProjectPath() end
+    return MCPClient.callToolAsync(server, tool, args, callback, options)
   end,
-  cancelMcpCalls = function()
-    if MCPClient.cancelPending then MCPClient.cancelPending() end
+  callMcpTool = function(server, tool, args, options)
+    if options then options.projectPath = options.projectPath or currentProjectPath() end
+    return MCPClient.callTool(server, tool, args, nil, options)
   end,
   cancelSandbox = function()
     local okBind, LuaSandbox = pcall(function()
@@ -1665,7 +1520,6 @@ _M.getLegacyFileHistory = FileMutationService.getLegacyHistory
 _M.clearFileChanges = function() return false, "持久文件历史只能通过验证迁移处理" end
 _M.applyPatch = PatchEngine.applyPatch
 _M.buildApiMessages = ContextManager.buildApiMessages
-_M.buildCompressedApiMessages = ContextManager.buildCompressedApiMessages
 _M.estimateContextUsage = ContextManager.estimateContextUsage
 _M.estimateApiMessagesUsage = ContextManager.estimateApiMessagesUsage
 

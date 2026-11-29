@@ -15,9 +15,14 @@ class McpProtocolAdapter(private val backend: Backend) {
         fun readResource(uri: String): JSONObject
     }
 
-    data class Reply(val status: Int, val body: JSONObject?)
+    data class Reply(val status: Int, val body: JSONObject?, val initialized: Boolean = false)
 
-    fun handle(body: String, protocolVersion: String?): Reply {
+    private data class RequestKey(val sessionId: String, val id: Any)
+
+    fun handle(body: String, protocolVersion: String?): Reply = handle(body, protocolVersion, null)
+
+    /** The HTTP host verifies the session ID before passing it here. */
+    internal fun handle(body: String, protocolVersion: String?, sessionId: String?): Reply {
         val message = try {
             val parser = JSONTokener(body)
             val value = parser.nextValue()
@@ -25,8 +30,9 @@ class McpProtocolAdapter(private val backend: Backend) {
             value as? JSONObject ?: return error(null, -32600, "Batch and non-object messages are not supported", 400)
         } catch (_: Exception) { return error(null, -32700, "Parse error", 400) }
         val id = message.opt("id")
+        val requestId = normalizeId(id)
         if (message.opt("jsonrpc") != "2.0" ||
-            (message.has("id") && !validId(id))) {
+            (message.has("id") && requestId == null)) {
             return error(null, -32600, "Invalid request", 400)
         }
         val method = message.opt("method") as? String
@@ -36,15 +42,17 @@ class McpProtocolAdapter(private val backend: Backend) {
             return error(id, -32600, "MCP-Protocol-Version must be $VERSION", 400)
         }
         if (message.has("params") && message.opt("params") !is JSONObject) {
-            return if (id == null) Reply(400, null) else error(id, -32602, "Invalid params")
+            return if (requestId == null) Reply(400, null) else error(id, -32602, "Invalid params")
         }
         // Never execute request methods presented as notifications.
-        if (id == null) {
+        if (requestId == null) {
             if (method == "notifications/cancelled") {
-                val requestId = message.optJSONObject("params")?.opt("requestId")
-                if (!validId(requestId)) return Reply(400, null)
-                try { backend.cancel(requestId!!) }
-                catch (_: Exception) { return Reply(500, null) }
+                val cancelledId = normalizeId(message.optJSONObject("params")?.opt("requestId"))
+                    ?: return Reply(400, null)
+                if (sessionId != null) {
+                    try { backend.cancel(RequestKey(sessionId, cancelledId)) }
+                    catch (_: Exception) { return Reply(500, null) }
+                }
             }
             return Reply(202, null)
         }
@@ -69,7 +77,9 @@ class McpProtocolAdapter(private val backend: Backend) {
                     val tools = backend.tools()
                     if ((0 until tools.length()).none { tools.getJSONObject(it).optString("name") == name })
                         return error(id, -32602, "Unknown tool")
-                    try { backend.callWithRequestId(id, name, params.optJSONObject("arguments") ?: JSONObject()) }
+                    // A legacy request has no session identity to share with another HTTP request.
+                    val key = if (sessionId == null) Any() else RequestKey(sessionId, requestId)
+                    try { backend.callWithRequestId(key, name, params.optJSONObject("arguments") ?: JSONObject()) }
                     catch (_: Exception) {
                         JSONObject().put("isError", true).put("content", JSONArray().put(
                             JSONObject().put("type", "text").put("text", "Tool execution failed; query durable result before retrying a mutation.")))
@@ -80,13 +90,18 @@ class McpProtocolAdapter(private val backend: Backend) {
                 "resources/read" -> backend.readResource(requiredString(params, "uri"))
                 else -> return error(id, -32601, "Method not found")
             }
-            Reply(200, JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result))
+            Reply(200, JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result),
+                initialized = method == "initialize")
         } catch (_: IllegalArgumentException) { error(id, -32602, "Invalid params") }
         catch (_: Exception) { error(id, -32603, "Internal error") }
     }
 
     private fun noCursor(params: JSONObject) { require(!params.has("cursor")) }
-    private fun validId(value: Any?): Boolean = value is String || value is Int || value is Long
+    private fun normalizeId(value: Any?): Any? = when (value) {
+        is Int -> value.toLong()
+        is Long, is String -> value
+        else -> null
+    }
     private fun requiredString(params: JSONObject, key: String): String {
         val value = params.opt(key)
         require(value is String && value.isNotBlank())

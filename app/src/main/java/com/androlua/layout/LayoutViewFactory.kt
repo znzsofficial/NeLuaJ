@@ -54,12 +54,13 @@ internal class LayoutViewFactory(
         val context = contextForTheme(spec.themeRes)
         val luaCtx = if (context === initialContext) luaValueContext else context.toLuaInstance()
         val clazz = viewClass.asJavaClassOrNull()
-        val failures = ArrayList<String>(4)
+        var failures: MutableList<String>? = null
 
         fun attempt(label: String, block: () -> LuaValue): LuaValue? =
             runCatching(block)
                 .onFailure { e ->
-                    failures += "$label -> ${e.message ?: e.javaClass.simpleName}"
+                    val details = failures ?: ArrayList<String>(4).also { failures = it }
+                    details += "$label -> ${e.message ?: e.javaClass.simpleName}"
                 }
                 .getOrNull()
 
@@ -96,7 +97,7 @@ internal class LayoutViewFactory(
             "loadlayout 构造 View 失败 $idHint$viewClass\n" +
                 "theme=${layout["theme"]}, style=${layout["style"]}, " +
                 "styleAttr=${layout["styleAttr"]}, styleRes=${layout["styleRes"]}\n" +
-                "失败原因: ${failures.joinToString("; ").ifEmpty { "unknown" }}"
+                "失败原因: ${failures?.joinToString("; ") ?: "unknown"}"
         )
     }
 
@@ -248,25 +249,12 @@ internal class LayoutViewFactory(
 
         val resources = initialContext.resources
         val packageName = initialContext.packageName
-        val normalized = when {
-            ref.startsWith("?attr/") -> ref.removePrefix("?attr/")
-            ref.startsWith("?android:attr/") -> "android:${ref.removePrefix("?android:attr/")}"
-            ref.startsWith("?") -> ref.removePrefix("?")
-            ref.startsWith("@") -> ref.removePrefix("@")
-            else -> ref
-        }
-
-        val parts = normalized.split('/', limit = 2)
-        val (typeName, entryName) = if (parts.size == 2) {
-            parts[0] to parts[1]
-        } else {
-            val defaultType = if (kind == ResourceKind.ATTR) "attr" else "style"
-            defaultType to normalized
-        }
-
-        val isAndroid = typeName.startsWith("android:")
-        val cleanType = typeName.removePrefix("android:")
-        val cleanName = entryName.removePrefix("android:")
+        val qualified = if (ref.startsWith('?') || ref.startsWith('@')) ref.substring(1) else ref
+        val isAndroid = qualified.startsWith("android:")
+        val normalized = qualified.removePrefix("android:")
+        val defaultType = if (kind == ResourceKind.ATTR) "attr" else "style"
+        val cleanType = normalized.substringBefore('/', defaultType)
+        val cleanName = normalized.substringAfter('/', normalized).removePrefix("android:")
         val resolved = resources.getIdentifier(
             cleanName, cleanType, if (isAndroid) "android" else packageName
         )

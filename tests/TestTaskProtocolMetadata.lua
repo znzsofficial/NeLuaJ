@@ -26,4 +26,12 @@ body=protocol.buildRequest(cfg,history,{builtinTools={}})
 for _,item in ipairs(body.input) do
   assert(item.task_info==nil and item.file_result==nil and item.tool_ok==nil and item.child_file_results==nil)
 end
+local orphan = {role='tool',tool_call_id='earlier-call',content='retained old evidence'}
+local legacyResult = {role='function',name='read_file',content='legacy unpaired evidence'}
+body=protocol.buildRequest(cfg,{history[1],orphan,legacyResult,history[4],history[5]},{builtinTools={}})
+assert(body.input[2].role=='user' and body.input[2].content:find(orphan.content,1,true))
+assert(body.input[3].role=='user' and body.input[3].content:find(legacyResult.content,1,true))
+assert(body.input[4].type=='function_call' and body.input[5].type=='function_call_output')
+assert(body.input[5].call_id=='modern' and orphan.role=='tool' and legacyResult.role=='function')
+print('PASS Responses keeps unmatched historical results as evidence without emitting an unpaired tool output')
 print('ALL-PASS task metadata stays local across mixed legacy, modern and Responses history')

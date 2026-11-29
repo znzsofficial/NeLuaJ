@@ -38,6 +38,7 @@ for _, path in ipairs({
   "activities/home/HomeActivity.lua", "activities/main/CreateProject.lua",
   "activities/main/MainActivity.lua", "activities/main/TabletMode.lua", "res/layout/new_project.lua",
   "activities/projectcreate/Preview.lua", "activities/projectcreate/CreateProjectActivity.lua",
+  "mods/mcp/ServerUi.lua", "mods/mcp/ProjectPickerUi.lua",
 }) do
   local text = read(path)
   for key in text:gmatch("res%.string%.([%a_][%w_]*)") do

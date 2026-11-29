@@ -17,7 +17,12 @@ import kotlin.concurrent.thread
 
 class McpClientCancellationTest {
     /** Hold response bodies open so cancellation must interrupt real socket IO. */
-    private class Peer(private val sse: Boolean = false, delayEndpoint: Boolean = false) : Closeable {
+    private class Peer(
+        private val sse: Boolean = false,
+        delayEndpoint: Boolean = false,
+        private val beforeEndpoint: String = "",
+        private val postResponse: String = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+    ) : Closeable {
         private val server = ServerSocket(0)
         private val sockets = java.util.concurrent.CopyOnWriteArrayList<Socket>()
         val arrived = CountDownLatch(if (sse) 1 else 2)
@@ -45,12 +50,12 @@ class McpClientCancellationTest {
                                 if (sse) {
                                     endpointRelease.await(5, TimeUnit.SECONDS)
                                     out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
-                                        "Content-Length: 100000\r\n\r\nevent: endpoint\ndata: /messages\n\n").toByteArray())
+                                        "Content-Length: 100000\r\n\r\n${beforeEndpoint}event: endpoint\ndata: /messages\n\n").toByteArray())
                                     out.flush()
                                 }
                                 release.await(5, TimeUnit.SECONDS)
                                 if (!sse) {
-                                    out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".toByteArray())
+                                    out.write(postResponse.toByteArray())
                                     out.flush()
                                 }
                             }
@@ -64,6 +69,39 @@ class McpClientCancellationTest {
             endpointRelease.countDown()
             server.close()
             sockets.forEach { runCatching { it.close() } }
+        }
+    }
+
+    @Test fun legacySseCountsOnlyToolListChangedNotifications() {
+        val frames = listOf(
+            """{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}""",
+            """{"jsonrpc":"2.0","id":5,"method":"notifications/tools/list_changed"}""",
+            """{"jsonrpc":"1.0","method":"notifications/tools/list_changed"}""",
+            """{"jsonrpc":"2.0","method":"notifications/resources/list_changed"}""",
+        ).joinToString("") { "data: $it\n\n" }
+        Peer(sse = true, beforeEndpoint = frames).use { peer ->
+            val client = McpHttpClient()
+            try {
+                val connection = client.openSse(peer.url, emptyMap())
+                assertNotNull(connection.awaitEndpoint(2000))
+                assertEquals(1L, connection.getToolsListRevision())
+            } finally { client.cancelAll() }
+        }
+    }
+
+    @Test fun retryAfterDoesNotReplayAnMcpPost() {
+        val requests = AtomicInteger()
+        Peer(postResponse = "HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nConnection: close\r\nContent-Length: 0\r\n\r\n").use { peer ->
+            peer.release.countDown()
+            val http = OkHttpClient.Builder().addNetworkInterceptor { chain ->
+                requests.incrementAndGet()
+                chain.proceed(chain.request())
+            }.build()
+            val client = McpHttpClient(http)
+            try {
+                assertEquals(503, client.postJson(peer.url, "{}", emptyMap(), -1).code())
+                assertEquals(1, requests.get())
+            } finally { client.cancelAll() }
         }
     }
 

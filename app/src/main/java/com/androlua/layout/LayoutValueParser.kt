@@ -135,6 +135,18 @@ internal class LayoutValueParser(
         }
     }
 
+    fun toTextSizePx(value: LuaValue): Float {
+        if (value.isnumber()) {
+            return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, value.todouble().toFloat(), dm)
+        }
+        if (!value.isstring()) throw LuaError("textSize 需要 number 或尺寸字符串")
+        val text = value.asString().trim()
+        val pixels = (toValue(text, "textSize") as? Number)?.toFloat()
+            ?: throw LuaError("无法解析 textSize: $text")
+        return if (text.toFloatOrNull() == null) pixels
+        else TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, pixels, dm)
+    }
+
     fun toIntValue(value: LuaValue, attr: String? = null): Int {
         return when {
             value.isnumber() -> value.toint()

@@ -220,7 +220,7 @@ internal object LayoutEnums {
     private val collapseMode = mapOf("pin" to 1, "parallax" to 2)
 
     fun enumMapForAttr(attr: String): Map<String, Int>? = when (attr) {
-        "gravity", "layout_gravity" -> gravity
+        "gravity", "layout_gravity", "layout_anchorGravity" -> gravity
         "inputType" -> inputType
         "imeOptions" -> imeOptions
         "visibility" -> visibility

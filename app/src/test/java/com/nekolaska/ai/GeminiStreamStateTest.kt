@@ -75,7 +75,8 @@ class GeminiStreamStateTest {
             {"candidates":[{"index":0,"content":{"parts":[{"text":" second"}]} }]}
         """.trimIndent()))
         state.accept(JSONObject("""
-            {"candidates":[{"content":{"parts":[{"thoughtSignature":"last-part"}]},"finishReason":"STOP"}]}
+            {"candidates":[{"content":{"parts":[{"thoughtSignature":"last-part"}]},"finishReason":"STOP"}],
+             "usageMetadata":{"candidatesTokenCount":5}}
         """.trimIndent()))
 
         val response = state.finish()
@@ -83,6 +84,8 @@ class GeminiStreamStateTest {
         assertFalse(response.incomplete)
         assertEquals(listOf("First", " second"), chunks)
         assertEquals("First second", response.text)
+        assertEquals(9, response.usage!!.getInt("promptTokenCount"))
+        assertEquals(5, response.usage.getInt("candidatesTokenCount"))
         val replay = response.replayOutput!!
         assertEquals(3, replay.length())
         assertFalse(replay.getJSONObject(1).has("thoughtSignature"))

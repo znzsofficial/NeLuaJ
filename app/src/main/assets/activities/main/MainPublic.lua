@@ -7,6 +7,8 @@ import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 local BottomSheetDialog = bindClass "com.google.android.material.bottomsheet.BottomSheetDialog"
 local BottomSheetBehavior = bindClass "com.google.android.material.bottomsheet.BottomSheetBehavior"
 local TabUtil = require "mods.utils.TabUtil"
+local BrowserFileOps = require "mods.files.BrowserFileOps"
+local ProjectContext = require "mods.project.ProjectContext"
 import "mods.utils.EditorUtil"
 import "mods.utils.PathManager"
 local res = res
@@ -98,11 +100,55 @@ function _M.snack(arg)
     end
 end
 
-function _M.deleteFile(path)
-    LuaFileUtil.removeTree(path)
+function _M.closeRemovedTabs(paths)
+    if #paths == 0 then return end
+    local current = EditorUtil.currentFile()
+    for _, path in ipairs(paths) do
+        if ProjectContext.contains(current, path) then
+            -- Close the old binding before TabLayout selects another tab and tries to save it.
+            EditorUtil.enterEmptyState()
+            break
+        end
+    end
+    for _, path in ipairs(paths) do TabUtil.removeUnder(path) end
+
+    local project = Bean.Project and Bean.Project.this_project
+    if type(project) == "string" and project ~= "" then
+        local root = Bean.Path.app_root_pro_dir .. "/" .. project
+        for _, path in ipairs(paths) do
+            if ProjectContext.contains(root, path) and not File(root).exists() then
+                Bean.Project.this_project = ""
+                activity.setTitle("NeLuaJ+")
+                break
+            end
+        end
+    end
+end
+
+function _M.deleteFiles(paths)
+    local removed, failed = BrowserFileOps.withWriteToken("browser-delete", function()
+        return BrowserFileOps.delete(paths, LuaFileUtil)
+    end)
+    if not removed then
+        local message = failed == "busy" and res.string.file_ops_busy
+            or string.format(res.string.media_delete_result or "Deleted %d · failed %d", 0, #paths)
+        _M.snack(message)
+        return false
+    end
+    _M.closeRemovedTabs(removed)
     -- Rebuild on the normal refresh path so a pending directory scan cannot
     -- interleave an item-range update with a complete dataset replacement.
     MainActivity.RecyclerView.update()
+    if failed > 0 then
+        _M.snack(string.format(res.string.media_delete_result or "Deleted %d · failed %d", #removed, failed))
+    else
+        _M.snack(string.format(res.string.media_deleted_n or "Deleted %d items", #removed))
+    end
+    return failed == 0
+end
+
+function _M.deleteFile(path)
+    return _M.deleteFiles({ path })
 end
 
 local function nameResult(result)
@@ -139,7 +185,6 @@ function _M.fileMenu(path, name)
                 .setTitle(name)
                 .setMessage(res.string.sure_to_delete)
                 .setPositiveButton(android.R.string.ok, function()
-            TabUtil.remove(path)
             _M.deleteFile(path)
         end)
                 .setNegativeButton(android.R.string.cancel, nil)
@@ -297,7 +342,6 @@ function _M.projectMenu(path, name)
         end,
         delete = function(projectPath)
             _M.deleteFile(projectPath)
-            TabUtil.checkAll()
         end,
     })
 end
@@ -329,7 +373,6 @@ function _M.dirMenu(path, name)
                 .setMessage(res.string.sure_to_delete)
                 .setPositiveButton(android.R.string.ok, function()
             _M.deleteFile(path)
-            TabUtil.checkAll()
         end)
                 .setNegativeButton(android.R.string.cancel, nil)
                 .show();

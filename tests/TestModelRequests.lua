@@ -1,11 +1,32 @@
 -- Exercise the model client and serializers together without provider keys or network.
-local values, nextToken = {}, 0
+local values, nextToken, wireFixture = {}, 0, false
+local function encodeFixture(value)
+  if type(value) == "string" then
+    return '"' .. value:gsub('[%z\1-\31\\"]', function(char)
+      return string.format("\\u%04x", char:byte())
+    end) .. '"'
+  end
+  if type(value) ~= "table" then return tostring(value) end
+  local members = {}
+  if #value > 0 then
+    for index, item in ipairs(value) do members[index] = encodeFixture(item) end
+    return "[" .. table.concat(members, ",") .. "]"
+  end
+  for key, item in pairs(value) do members[#members + 1] = encodeFixture(tostring(key)) .. ":" .. encodeFixture(item) end
+  table.sort(members)
+  return "{" .. table.concat(members, ",") .. "}"
+end
 json = {
   encode = function(value)
-    nextToken = nextToken + 1
-    local token = "fixture:" .. nextToken
-    values[token] = value
-    return token
+    local payload
+    if wireFixture then
+      payload = encodeFixture(value)
+    else
+      nextToken = nextToken + 1
+      payload = "fixture:" .. nextToken
+    end
+    values[payload] = value
+    return payload
   end,
   decode = function(value)
     if value == "{}" then return {} end
@@ -19,7 +40,7 @@ local requests, probe = {}, nil
 local http = {
   openModelStream = function(url, body, headers, protocol, onChunk, complete)
     requests[#requests + 1] = { url = url, body = json.decode(body), headers = headers,
-      protocol = protocol, onChunk = onChunk, complete = complete }
+      encoded = body, protocol = protocol, onChunk = onChunk, complete = complete }
     return { cancel = function() end }
   end,
   postJson = function(url, body, headers, complete)
@@ -179,6 +200,158 @@ assert(ModelProtocol.parseModelIds(apiError, "anthropic") == nil)
 assert(ModelProtocol.parseModelIds(apiError, "chat") == nil)
 assert(ModelProtocol.parseModelIds(compatibleCatalog, "gemini")[1] == "relay-model")
 assert(ModelProtocol.parseModelIds(json.encode({ data={ status="not-a-model" } }), "gemini") == nil)
+
+local originalCfg, originalProtocol, originalProvider, originalUrl = cfg, protocol, providerId, apiUrl
+cfg = {}
+for name, getter in pairs(originalCfg) do cfg[name] = getter end
+client.configure(cfg)
+wireFixture = true
+cfg.getContextLength = function() return 701 end
+cfg.estimateTokens = function(encoded) return #encoded end
+cfg.getModel = function() return protocol == "chat" and "gpt-5-mini" or "test-model" end
+local function mcpTool(name, schema)
+  return { type = "function", ["function"] = { name = name, parameters = { type = "object", properties = { item = schema } } } }
+end
+local supported, unsupported = "mcp__a__supported", "mcp__a__unsupported"
+local mcpTools = { mcpTool(supported, { type = "string", description = "frozen schema" }),
+  mcpTool(unsupported, { type = { "string", "null" } }) }
+local opaque = {}
+local history = {{role="system",content="Budget input"}, {role="user",content="你好, hello"}}
+local usageByProtocol = {
+  chat = { prompt_tokens = 18, completion_tokens = 4 },
+  responses = { input_tokens = 18, output_tokens = 4 },
+  anthropic = { input_tokens = 18, output_tokens = 4, cache_creation_input_tokens = 5, cache_read_input_tokens = 7 },
+  gemini = { promptTokenCount = 18, candidatesTokenCount = 4, cachedContentTokenCount = 7 },
+}
+local numericKeyArguments = ' {"1":"one","2":null} '
+-- The Java-to-Lua JSON bridge can project numeric object keys as Lua indices.
+values[numericKeyArguments] = { "one", "projected" }
+for _, fixture in ipairs(fixtures) do
+  protocol, providerId, apiUrl = fixture.protocol, "estimate-provider", fixture.root
+  local snapshot = client.captureRequest({ mcpTools = mcpTools, maxTokens = 700, mcpSnapshot = opaque })
+  local usage = assert(client.estimateRequestUsage(history, snapshot))
+  local withoutTools = assert(client.estimateRequestUsage(history, client.captureRequest({ disableTools = true, maxTokens = 701 })))
+  assert(snapshot.mcpSnapshot == opaque and usage.protocol == protocol)
+  assert(usage.contextLength == 701 and usage.maxTokens == 700 and usage.budget == 1 and usage.used > withoutTools.used)
+  assert(usage.advertisedTools.read_file and usage.advertisedTools[supported])
+  assert((usage.advertisedTools[unsupported] == true) == (protocol ~= "gemini"))
+  assert(next(withoutTools.advertisedTools) == nil and withoutTools.budget == 0)
+  local prepared, emitted, reported
+  client.sendStream(history, { requestSnapshot = snapshot, disableTools = true, maxTokens = 1, onError = error,
+    onPrepared = function(value)
+      prepared = value
+      assert(value.advertisedTools[supported])
+      value.advertisedTools[supported] = false
+    end,
+    onUsage = function(value) reported = value end,
+    onToolCalls = function(calls, _, _, _, _, names)
+      assert(calls[1].name == supported and calls[1].arguments == numericKeyArguments)
+      emitted = names
+    end,
+  })
+  local request = requests[#requests]
+  local actualMax = request.body.max_output_tokens or request.body.max_completion_tokens or request.body.max_tokens
+    or (request.body.generationConfig and request.body.generationConfig.maxOutputTokens)
+  assert(actualMax == 700 and prepared.used == #request.encoded and prepared.used == usage.used and prepared.budget == usage.budget)
+  local raw = fixture.raw and fixture.raw("call_numeric")
+  request.complete("", json.encode({{id="call_numeric",name=supported,arguments=numericKeyArguments}}), false, false,
+    raw and json.encode(raw), nil, json.encode(usageByProtocol[protocol]))
+  assert(emitted and emitted[supported] and emitted.read_file and emitted[unsupported] == usage.advertisedTools[unsupported])
+  assert(reported and reported.protocol == protocol and reported.input_tokens == 18
+    and reported.output_tokens == 4 and reported.used == nil)
+  if protocol == "anthropic" then assert(reported.cache_creation_input_tokens == 5 and reported.cache_read_input_tokens == 7) end
+  if protocol == "gemini" then assert(reported.cache_read_input_tokens == 7) end
+  print("PASS request budget, wire declarations and provider usage: " .. protocol)
+end
+assert(ModelProtocol.parseUsage(json.encode({ unrelated = 1 }), "responses") == nil)
+
+protocol, apiUrl = "chat", "https://relay.example/v1"
+local legacy = {{role="user",content="Read"},
+  {role="assistant",legacy_function_call=true,tool_calls={{id="legacy",["function"]={name="read_file",arguments="{}"}}}},
+  {role="tool",tool_call_id="legacy",content="done"}}
+local legacyUsage = assert(client.estimateRequestUsage(legacy, client.captureRequest()))
+assert(legacyUsage.advertisedTools.read_file)
+
+local TaskRuntime = require("mods.agent.TaskRuntime")
+local originalSchedule = TaskRuntime.scheduleTimeout
+local scheduledRetry
+TaskRuntime.scheduleTimeout = function(_, action)
+  assert(not scheduledRetry)
+  scheduledRetry = action
+  return function() end
+end
+local override = { protocol="chat", model="frozen-model", providerId="frozen-provider", url="https://api.openai.com/v1",
+  key="frozen-key", contextLength=400, maxTokens=399 }
+cfg.getRetryCount = function() return 1 end
+local snapshot = client.captureRequest({ modelOverride = override, builtinTools = mcpTools, mcpTools = {
+  mcpTool("mcp__replacement_must_not_add", { type = "string" }),
+} })
+override.model, override.providerId, override.key, override.contextLength = "changed", "changed", "changed", 500
+mcpTools[1]["function"].parameters.properties.item.description = "changed schema"
+mcpTools[1]["function"].name = "changed name"
+client.configure(setmetatable({}, { __index = function() error("read live config after capture") end }))
+local frozenUsage = assert(client.estimateRequestUsage(history, snapshot))
+assert(frozenUsage.budget == 1 and frozenUsage.advertisedTools[supported] and not frozenUsage.advertisedTools.read_file)
+assert(not frozenUsage.advertisedTools.mcp__replacement_must_not_add and snapshot.providerId == "frozen-provider")
+local frozenDone
+client.sendStream(history, { requestSnapshot = snapshot, onError = error, onDone = function(text) frozenDone = text end })
+local frozenRequest = requests[#requests]
+assert(frozenRequest.url == "https://api.openai.com/v1/chat/completions" and frozenRequest.headers.Authorization == "Bearer frozen-key")
+assert(frozenRequest.body.model == "frozen-model" and frozenRequest.body.max_tokens == 399 and frozenRequest.body.temperature == 0.7)
+assert(contains(frozenRequest.body, "frozen schema") and not contains(frozenRequest.body, "changed schema"))
+frozenRequest.complete("HTTP 503", nil, true)
+assert(scheduledRetry)
+scheduledRetry()
+local retry = requests[#requests]
+assert(retry ~= frozenRequest and retry.encoded == frozenRequest.encoded)
+retry.complete("done", nil, false)
+assert(frozenDone == "done")
+scheduledRetry = nil
+client.configure(cfg)
+
+local errors = 0
+local function reject(text, detail, metadata, overflow)
+  local count = #requests
+  client.sendStream(history, { onRetry = function() error("rejection unexpectedly retried") end, onError = function(message, info)
+    errors = errors + 1
+    assert(message:find(text, 1, true) and not message:find(apiKey, 1, true))
+    if overflow then assert(info and info.code == "context_overflow") else assert(info == nil) end
+  end })
+  requests[#requests].complete(text, detail, true, nil, nil, nil, metadata)
+  assert(#requests == count + 1 and scheduledRetry == nil)
+end
+reject("HTTP 400", json.encode({error={code="context_length_exceeded", message=apiKey}}), nil, true)
+reject("ERROR: provider rejected context", nil, json.encode({type="context_window_exceeded"}), true)
+assert(errors == 2)
+reject("ERROR: provider rejected input", nil,
+  json.encode({type="invalid_request_error",message="prompt is too long: 2,001 tokens > 2,000 maximum"}), true)
+assert(not ModelProtocol.isContextOverflow("ERROR: provider rejected input", nil,
+  json.encode({type="invalid_request_error",message="Invalid tool schema"})))
+reject("HTTP 413", "Request entity too large", nil, false)
+reject("HTTP 401", "Context window exceeded", nil, false)
+reject("HTTP 422", json.encode({error={message="Invalid tool schema"}, other="context window exceeded"}), nil, false)
+reject("HTTP 400", json.encode({error={message="Invalid field 'context length exceeded'"}}), nil, false)
+reject("HTTP 413", "Context length exceeded: request is too large for the model", nil, true)
+reject("HTTP 400", json.encode({error={message="The input token count (2000) exceeds the maximum number of tokens allowed (1000)."}}), nil, true)
+reject("HTTP 422", json.encode({type="error",error={type="invalid_request_error",message="prompt is too long: 2,001 tokens > 2,000 maximum"}}), nil, true)
+assert(errors == 10)
+TaskRuntime.scheduleTimeout = originalSchedule
+
+local assistantAnswer, invalidArguments
+client.sendStream(history, { onError = error, onDone = function(text) assistantAnswer = text end })
+requests[#requests].complete("ERROR: context window exceeded", nil, false)
+assert(assistantAnswer == "ERROR: context window exceeded")
+client.sendStream(history, { onToolCalls = function() error("invalid arguments dispatched") end,
+  onError = function(message) invalidArguments = message end })
+requests[#requests].complete("", json.encode({{name=supported,arguments="[]"}}), false)
+assert(invalidArguments)
+cfg.getContextLength, cfg.getMaxTokens = nil, nil
+local defaults = client.captureRequest({ disableTools = true })
+assert(defaults.contextLength == 1024576 and defaults.maxTokens == 65536)
+cfg, protocol, providerId, apiUrl = originalCfg, originalProtocol, originalProvider, originalUrl
+client.configure(cfg)
+wireFixture = false
+print("PASS frozen routing, retry and tool schemas; reliable overflow classification; raw arguments")
 
 local ContextManager = require("mods.agent.ContextManager")
 ContextManager.configure({ getContextLength=function() return 5000 end, getMaxTokens=function() return 500 end,

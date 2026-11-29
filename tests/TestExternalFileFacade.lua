@@ -2,9 +2,15 @@ package.path=(ASSETS or 'app/src/main/assets/')..'?.lua;'..package.path
 local Facade=require('mods.files.ExternalFileFacade')
 local function check(n,v) assert(v,n); print('PASS '..n) end
 local lock,seq,writes,valid,acks=nil,0,0,true,0
+local pendingChecks,historyLoads,historyEntries=0,0,0
 local disk={['/p/a']={kind='file',version='v1',text='hello'}}
-local reservations,results={},{}
+local reservations,results,acknowledged={},{},{}
+local localPending
 local last
+for i=1,32 do
+  local id='old-'..i
+  results[id]={transactionId=id,scopeId='/p',outcome='rejected'}
+end
 local function fingerprint(v)
   if type(v)~='table' then return type(v)..':'..tostring(v) end
   local keys,out={},{}
@@ -17,8 +23,19 @@ local backend={
   tryAcquire=function() if lock then return '' end; lock='token'; return lock end,
   release=function(t) assert(t==lock); lock=nil end,
   observe=function(p) return disk[p] or {kind='missing',version='missing'} end,
-  recover=function() local all={}; for _,r in pairs(results) do all[#all+1]=r end; return {recovered=true,results=all} end,
-  listResults=function() local all={}; for _,r in pairs(results) do all[#all+1]=r end; return all end,
+  recover=function(t) assert(t==lock); return {recovered=true,results={}} end,
+  recoverPending=function(t,dir,scope)
+    assert(t==lock and dir=='/storage' and scope=='/p')
+    pendingChecks=pendingChecks+1
+    return localPending or {recovered=true,results={}}
+  end,
+  listResults=function()
+    assert(not lock)
+    historyLoads=historyLoads+1
+    local all={}; for _,r in pairs(results) do all[#all+1]=r end
+    historyEntries=historyEntries+#all
+    return all
+  end,
   beginExternal=function(t,dir,scope,id,request)
     assert(t==lock and dir=='/storage' and scope=='/p')
     local old=reservations[id]
@@ -56,7 +73,8 @@ local options={scope={scopePath='/p'},storageDir='/storage',backend=backend,
   resolve=function(p) if p=='link' then error('symlink outside root') end; return '/p/'..p end,
   authorized=function() return valid end,
   validate=function(p,c) if c=='broken' then return 'syntax error' end end,
-  acknowledge=function() acks=acks+1; return true end,
+  isAcknowledged=function(_,id) assert(not lock); return acknowledged[id] end,
+  acknowledge=function(_,id) acks=acks+1; acknowledged[id]=true; return true end,
 }
 local f=Facade.new(options)
 check('recover fixed storage',f.recover().recovered)
@@ -66,9 +84,20 @@ check('fixed scope and native token',r.outcome=='committed' and last.operation.c
 check('headless does not acknowledge',acks==0)
 local same=f.execute('append_file',{requestId='a',path='a',content='!',expectedVersion='v1'})
 check('in-process retry reuses pending notification',same.transactionId==r.transactionId and writes==1)
-options.scope.scopePath='/p'; local retry=Facade.new(options); retry.recover()
+options.scope.scopePath='/p'; local retry=Facade.new(options)
 local again=retry.execute('append_file',{requestId='a',path='a',content='!',expectedVersion='v1'})
 check('persistent retry does not append twice',again.transactionId==r.transactionId and writes==1)
+check('one pending check per acquired request, zero lists or historical entries even after restart',
+  pendingChecks==3 and historyLoads==0 and historyEntries==0)
+localPending={recovered=false,error={code='RECOVERY_REQUIRED',message='local write is still pending'}}
+local checksBefore=pendingChecks
+local unrelated=f.execute('create_file',{requestId='would-be-new',path='b',content='new'})
+check('fresh check blocks a later local interruption before reservation',unrelated.error.code=='recovery_required'
+  and pendingChecks==checksBefore+1 and not reservations['would-be-new'] and not lock)
+lock='local-writer'
+local busy=f.execute('create_file',{requestId='would-be-new',path='b',content='new'})
+check('busy global token prevents recovery or write',busy.error.code=='busy' and pendingChecks==checksBefore+1 and writes==1)
+lock,localPending=nil,nil
 local bad=retry.execute('append_file',{requestId='a',path='a',content='?',expectedVersion='v1'})
 check('request content mismatch rejected',bad.error.code=='REQUEST_ID_REUSED' and writes==1)
 bad=f.execute('append_file',{requestId='stale',path='a',content='!',expectedVersion='old'})
@@ -94,8 +123,14 @@ valid=true
 local finished=0
 local previousAcks=acks
 f.attachEditor({prepareRecovery=function() return {} end,finish=function() finished=finished+1; return true end})
-f.reconcile()
-check('headless effects reconcile after attaching editor',finished==2 and acks==previousAcks+2)
+local report=f.reconcile()
+check('headless effects reconcile after attaching editor',report.recovered and finished==2 and acks==previousAcks+2)
+check('explicit editor reconciliation lists the history once',historyLoads==1 and historyEntries==#report.results and historyEntries>32)
+local alreadySynced=Facade.new(options)
+alreadySynced.attachEditor({prepareRecovery=function() error('already acknowledged') end,finish=function() finished=finished+1; return true end})
+local acknowledgedRetry=alreadySynced.execute('append_file',{requestId='a',path='a',content='!',expectedVersion='v1'})
+check('restarted host checks persistent ack only for the retried transaction',acknowledgedRetry.transactionId==r.transactionId
+  and finished==2 and acks==previousAcks+2 and historyLoads==1 and #(acknowledgedRetry.warnings or {})==0)
 local cancelled=false
 local cancelConfig={}
 for k,v in pairs(options) do cancelConfig[k]=v end
@@ -106,6 +141,17 @@ cancelConfig.prepare=function(_,_,token) assert(token==lock); return {} end
 cancelConfig.finish=function() assert(not lock); cancelFinishes=cancelFinishes+1; return true end
 local cancelling=Facade.new(cancelConfig)
 cancelling.recover()
+local recoverPendingNative=backend.recoverPending
+backend.recoverPending=function(...)
+  local report=recoverPendingNative(...)
+  cancelled=true
+  return report
+end
+local cancelledRecovery=cancelling.execute('append_file',{requestId='cancel-during-recovery',path='a',content='!',expectedVersion='v1'})
+check('cancel while recovering older work stops the new reservation',cancelledRecovery.error.code=='scope_stale'
+  and not reservations['cancel-during-recovery'] and not lock)
+backend.recoverPending=recoverPendingNative
+cancelled=false
 local executeNative=backend.execute
 backend.execute=function(...)
   local result=executeNative(...)
@@ -129,7 +175,9 @@ check('history preparation error prevents execution',failedHistory.error.code=='
 -- out. Retrying the same request must capture fresh recovery state, not republish.
 local retryOptions={}
 for k,v in pairs(options) do retryOptions[k]=v end
-retryOptions.isAcknowledged=function() return true end -- Ignore unrelated earlier results.
+-- Ignore unrelated results during the explicit Activity replay below.
+local timeoutTx
+retryOptions.isAcknowledged=function(_,id) return id~=timeoutTx or acknowledged[id] end
 local recoveredSnapshots, syncAttempts, consumed = 0, 0, {}
 retryOptions.prepare=function() return 'initial-snapshot' end
 retryOptions.prepareRecovery=function()
@@ -148,6 +196,7 @@ healing.recover()
 local retryArgs={requestId='finish-timeout',path='a',content='!',expectedVersion='v1'}
 local writesBefore, acksBefore=writes,acks
 local timed=healing.execute('append_file',retryArgs)
+timeoutTx=timed.transactionId
 check('finish timeout preserves committed result and defers ack',timed.outcome=='committed' and syncAttempts==1 and acks==acksBefore)
 healing.reconcile()
 check('notification retry recaptures consumed opaque snapshot',recoveredSnapshots==1 and syncAttempts==2 and acks==acksBefore)
@@ -155,5 +204,37 @@ local healed=healing.execute('append_file',retryArgs)
 check('same request retries pending sync with fresh recovery snapshot',healed.transactionId==timed.transactionId and syncAttempts==3 and recoveredSnapshots==2 and acks==acksBefore+1)
 healing.execute('append_file',retryArgs)
 check('synced request retry never republishes or resynchronizes',writes==writesBefore+1 and syncAttempts==3 and acks==acksBefore+1)
+
+local finishingPartial=Facade.new(options)
+local recoveredOutcome
+finishingPartial.attachEditor({prepare=function() return {} end,prepareRecovery=function() return {} end,
+  finish=function(_,_,_,result) recoveredOutcome=result.outcome; return true end})
+local partialArgs={requestId='partial-from-publication',path='a',content='!',expectedVersion='v1'}
+backend.execute=function(...)
+  local result=executeNative(...)
+  result.outcome='partial'; result.commitState='COMMITTED'; result.warnings={'projection interrupted'}
+  return result
+end
+acksBefore=acks
+local partial=finishingPartial.execute('append_file',partialArgs)
+check('partial result is delivered but never acknowledged',partial.outcome=='partial' and recoveredOutcome=='partial' and acks==acksBefore)
+backend.execute=executeNative
+results[partial.transactionId]={transactionId=partial.transactionId,scopeId='/p',outcome='committed',commitState='COMMITTED',changes=partial.changes}
+check('targeted result lookup sees settlement by another writer',finishingPartial.getResult(partial.transactionId).outcome=='committed')
+writesBefore=writes
+local settled=finishingPartial.execute('append_file',partialArgs)
+check('same request uses the newly settled result and fresh UI without a write or replay scan',settled.outcome=='committed'
+  and settled.transactionId==partial.transactionId and recoveredOutcome=='committed' and writes==writesBefore and acks==acksBefore+1 and historyLoads==2)
+
+disk['/p/folder']={kind='dir',version='directory-version'}
+local deleteArgs={requestId='delete-folder',path='folder',expectedVersion='directory-version'}
+local beforeDelete=writes
+local deleted=f.execute('delete_path',deleteArgs)
+check('public delete operation accepts a directory',deleted.outcome=='committed' and last.operation.kind=='delete' and writes==beforeDelete+1)
+disk['/p/folder']=nil
+local removedAgain=Facade.new(options)
+removedAgain.recover()
+local deletion=removedAgain.execute('delete_path',deleteArgs)
+check('directory deletion retry returns the same transaction after the path is gone',deletion.transactionId==deleted.transactionId and writes==beforeDelete+1)
 check('no chat modules loaded',not package.loaded['mods.project.ProjectContext'] and not package.loaded['mods.agent.AgentStorage'])
 print('ALL-PASS TestExternalFileFacade')

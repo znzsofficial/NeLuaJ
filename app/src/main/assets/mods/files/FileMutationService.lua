@@ -56,6 +56,15 @@ local function new(options)
     if cfg.fixedScope and cfg.notificationAuthorized then return cfg.notificationAuthorized(h.scope)==true end
     return current(h)
   end
+  local function keepWarnings(previous, result)
+    if previous==result or not previous.warnings then return end
+    result.warnings=result.warnings or {}
+    local seen={}
+    for _,warning in ipairs(result.warnings) do seen[warning]=true end
+    for _,warning in ipairs(previous.warnings) do
+      if not seen[warning] then result.warnings[#result.warnings+1]=warning; seen[warning]=true end
+    end
+  end
   local function notify(h)
     if not h.result then return end
     if not onMain() then return end
@@ -63,6 +72,16 @@ local function new(options)
       if not h.notified then
         h.notified=true
         if h.callback then pcall(h.callback,formatted(h.result)) end
+      end
+    end
+    local id=h.result.transactionId
+    local key=id and h.storageDir and h.storageDir..'\n'..id
+    if h.externalRetry and h.result.outcome=='committed' and key and not replayed[key] and cfg.isAcknowledged then
+      -- The Activity may already have replayed this result while the worker was detached.
+      local ok,acknowledged=pcall(cfg.isAcknowledged,h.storageDir,id)
+      if ok and acknowledged then
+        pending[h.id]=nil; replayed[key]=true
+        deliver(); return
       end
     end
     if h.suppressNotification then
@@ -84,7 +103,7 @@ local function new(options)
       h.scope=now; h.snapshot=nil; h.recovery=true
     end
     if changed and not h.snapshot and (cfg.prepare or cfg.fixedScope) then h.recovery=true end
-    if h.recovery and not h.snapshot then
+    if changed and h.recovery and not h.snapshot then
       if not notificationCurrent(h) then deliver(); return end
       if not cfg.prepareRecovery then deliver(); return end
       local ok,snapshot,err=pcall(cfg.prepareRecovery,h.result)
@@ -95,10 +114,14 @@ local function new(options)
       end
       h.snapshot=snapshot
     end
+    local editorFinished=false
     if not h.synced then
       local finish = cfg.finish
       local ok, synced, err = true, true, nil
-      if changed and finish and h.snapshot then ok, synced, err = pcall(finish, h.snapshot, h.editorName or h.name, h.args, h.result) end
+      if changed and finish and h.snapshot then
+        ok, synced, err = pcall(finish, h.snapshot, h.editorName or h.name, h.args, h.result)
+        editorFinished=true
+      end
       h.synced = ok and synced ~= false
       if h.result.commitState=='unknown' or h.result.outcome=='partial' then h.synced=false end
       if cfg.fixedScope and not h.synced then
@@ -115,9 +138,8 @@ local function new(options)
     deliver()
     if h.synced then
       pending[h.id] = nil
-      local id=h.result.transactionId
-      if id and h.storageDir then replayed[h.storageDir..'\n'..id]=true end
-      if id and h.storageDir and cfg.acknowledge and not h.ackScheduled then
+      if key then replayed[key]=true end
+      if key and cfg.acknowledge and not h.ackScheduled then
         h.ackScheduled=true
         local launched=pcall(schedule,function() return cfg.acknowledge(h.storageDir,id) end,function(ok)
           if ok~=true then h.ackScheduled=false; pending[h.id]=h end
@@ -125,6 +147,7 @@ local function new(options)
         if not launched then h.ackScheduled=false; pending[h.id]=h end
       end
     end
+    return editorFinished
   end
   local function release(h)
     if h.token then
@@ -194,17 +217,32 @@ local function new(options)
     return h
   end
   local function prepare(h)
+    if cfg.fixedScope and not current(h) then return failure(h,'scope_stale','工程授权已失效') end
     h.token = backend().tryAcquire(h.id)
     if h.token == nil or tostring(h.token)=='' then h.token=nil; return failure(h,'busy','另一个文件操作仍在完成') end
-    if not ready[h.storageDir] then return failure(h,'recovery_required','文件历史尚未恢复，请先执行 recover') end
-    if cfg.fixedScope and not current(h) then return failure(h,'scope_stale','工程授权已失效') end
     if cfg.fixedScope then
+      -- Read the shared journal under the same token used for reservation and publication.
+      -- Readiness in this Lua state cannot rule out an interrupted local write.
+      local ok, report=pcall(call,'recoverPending',h.token,h.storageDir,h.scope.scopePath)
+      if not current(h) then return failure(h,'scope_stale','工程授权已失效') end
+      if not ok then return failure(h,'recovery_required',report) end
+      if type(report)~='table' or report.recovered~=true or report.error then
+        local reason=type(report)=='table' and report.error and report.error.message
+        return failure(h,'recovery_required',reason or '文件历史尚未恢复，请先执行 recover')
+      end
       local reservation=call('beginExternal',h.token,h.storageDir,h.scope.scopePath,h.args.requestId,(cfg.json or json).encode(h.externalRequest))
       if reservation.result then
         pending[h.id]=nil
         h.id=reservation.result.transactionId or reservation.transactionId or h.id
-        if pending[h.id] or replayed[h.storageDir..'\n'..h.id] then
-          h.suppressNotification=true; h.replayPending=pending[h.id]
+        h.externalRetry=true
+        local live=pending[h.id]
+        if live and live.result and live.result.outcome=='partial' then
+          -- Recovery in this or another writer can supersede the pending observation.
+          keepWarnings(live.result,reservation.result)
+          live.result=reservation.result; live.synced=false
+        end
+        if live or replayed[h.storageDir..'\n'..h.id] then
+          h.suppressNotification=true; h.replayPending=live
         else pending[h.id]=h end
         return reservation.result
       end
@@ -215,6 +253,9 @@ local function new(options)
       pending[h.id]=h
       h.requestId=h.args.requestId
       h.externalReserved=true
+      if not current(h) then return failure(h,'scope_stale','工程授权已失效') end
+    elseif not ready[h.storageDir] then
+      return failure(h,'recovery_required','文件历史尚未恢复，请先执行 recover')
     end
     if h.name == 'undo' or h.name == 'redo' then
       h.head = call('peek',h.storageDir,h.name)
@@ -234,8 +275,10 @@ local function new(options)
   local function candidate(h)
     local a,n = h.args,h.name
     local entry=Registry.get(n)
-    if not entry or not entry.fileMutation then error('非文件变更工具: '..tostring(n)) end
-    local kind=entry.fileMutation
+    -- The wire operation deletes either kind. Keep the reservation name
+    -- independent of the current filesystem type, including on retry.
+    local kind=(cfg.fixedScope and n=='delete_path' and 'delete') or (entry and entry.fileMutation)
+    if not kind then error('非文件变更工具: '..tostring(n)) end
     local path=a.path
     local root=not cfg.fixedScope and cfg.resolve and cfg.resolve(h.scope.scopePath,h.scope) or h.scope.scopePath
     if (kind=='delete' or kind=='rename') and (path=='/' or path==root
@@ -354,8 +397,11 @@ local function new(options)
       assert(not storageDir, 'fixed scope results cannot be redirected')
       if not current({scope=cfg.fixedScope}) then return nil end
     end
-    if results[id] then return results[id].result end
-    return call('getResult',storageDir or storage(context()),id)
+    local cached=results[id] and results[id].result
+    if cached and (not cfg.fixedScope or cached.outcome~='partial') then return cached end
+    local result=call('getResult',storageDir or storage(context()),id)
+    if cached and result then keepWarnings(cached,result) end
+    return result or cached
   end
   function api.formatResult(result) return formatted(result) end
   function api.getLegacyHistory(scopePath) return legacyReports[scopePath or context().scopePath] end
@@ -369,9 +415,11 @@ local function new(options)
       if (a.replayOrder or math.huge)~=(b.replayOrder or math.huge) then return (a.replayOrder or math.huge)<(b.replayOrder or math.huge) end
       return tostring(a.id)<tostring(b.id)
     end)
-    for _,h in ipairs(batch) do notify(h) end
+    local editorFinished=false
+    for _,h in ipairs(batch) do editorFinished=notify(h) or editorFinished end
+    return editorFinished
   end
-  function api.recover(capturedScope, capturedStorage)
+  local function recover(capturedScope, capturedStorage, replay)
     if cfg.fixedScope then
       assert(not capturedScope and not capturedStorage, 'fixed scope recovery cannot be redirected')
       if not current({scope=cfg.fixedScope}) then return {recovered=false,error={code='scope_stale'}} end
@@ -389,13 +437,12 @@ local function new(options)
     end)
     pcall(function() backend().release(token) end)
     if not ok or type(r)~='table' then return {ok=false,error={code='recovery_required',message=tostring(r)}} end
-    if cfg.loadResults then
+    local replayError
+    if replay and cfg.loadResults then
       local loaded,all=pcall(cfg.loadResults,dir,s.scopePath)
       if not loaded or type(all)~='table' then
-        ready[dir]=nil
-        return {recovered=false,error={code='replay_load_failed',message=tostring(all)}}
-      end
-      r.results=all
+        replayError={code='replay_load_failed',message=tostring(all)}
+      else r.results=all end
     end
     for order,result in ipairs(r.results or {}) do
       local id=result.transactionId
@@ -407,10 +454,7 @@ local function new(options)
         end
       end
       if id and (not old or old.result.outcome=='partial') then
-        if old and old.result.warnings then
-          result.warnings=result.warnings or {}
-          for _,warning in ipairs(old.result.warnings) do result.warnings[#result.warnings+1]=warning end
-        end
+        if old then keepWarnings(old.result,result) end
         results[id]={result=result,storageDir=dir}
         if live then live.result=result; live.synced=false; results[live.id]=results[id] end
       end
@@ -435,16 +479,23 @@ local function new(options)
         end
       end
     end
-    if type(r)=='table' and r.recovered==true and not r.error then ready[dir]=true end
+    if r.recovered==true and not r.error then ready[dir]=true end
+    if replayError then return {recovered=false,error=replayError} end
     return r
   end
+  -- Reloading previously persisted UI effects is only needed during reconciliation.
+  function api.recover(capturedScope, capturedStorage) return recover(capturedScope,capturedStorage,false) end
   function api.reconcile(callback) return api.reconcilePending(callback) end
   function api.reconcilePending(callback)
     local scope=context()
     local dir=storage(scope)
-    return schedule(function() if cfg.fixedScope then return api.recover() end; return api.recover(scope,dir) end, function(report)
-      api.drainNotifications()
-      if callback then pcall(callback,report) end
+    return schedule(function()
+      if cfg.fixedScope then return recover(nil,nil,true) end
+      return recover(scope,dir,true)
+    end, function(report)
+      local editorFinished=api.drainNotifications()
+      if callback then pcall(callback,report,editorFinished) end
+      return report
     end)
   end
   return api

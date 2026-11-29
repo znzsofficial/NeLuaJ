@@ -17,7 +17,7 @@ class OpenAIStreamTest {
             """{"choices":[{"delta":{"content":"Checking."},"finish_reason":null}]}""",
             """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"{\"path\":"}}]}}]}""",
             """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"","arguments":"\"main.lua\"}"}}]}}]}""",
-            """{"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""",
+            """{"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":21,"completion_tokens":14}}""",
             """{"error":{"message":"Must not read beyond terminal"}}""",
         )
         val result = readOpenAIModelStream(source, OpenAIStreamProtocol.CHAT) { chunks += it }
@@ -27,6 +27,7 @@ class OpenAIStreamTest {
         assertEquals("read_file", call.getString("name"))
         assertEquals("call_a", call.getString("id"))
         assertEquals("main.lua", JSONObject(call.getString("arguments")).getString("path"))
+        assertEquals(21, result.usage!!.getInt("prompt_tokens"))
         assertTrue(source.readUtf8().contains("Must not read"))
     }
 
@@ -80,7 +81,7 @@ class OpenAIStreamTest {
         val source = events(
             """{"type":"response.output_text.delta","delta":"Re"}""",
             """{"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_stale","call_id":"call_stale","name":"old","arguments":"{}"}}""",
-            """{"type":"response.completed","response":{"status":"completed","output":[{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"},{"type":"message","content":[{"type":"output_text","text":"Ready"}]},{"type":"function_call","id":"fc_a","call_id":"call_a","name":"list_dir","arguments":"{}"}]}}""",
+            """{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":25,"output_tokens":5},"output":[{"type":"reasoning","id":"rs_1","encrypted_content":"opaque"},{"type":"message","content":[{"type":"output_text","text":"Ready"}]},{"type":"function_call","id":"fc_a","call_id":"call_a","name":"list_dir","arguments":"{}"}]}}""",
             """{"error":{"message":"Must not read beyond terminal"}}""",
         )
         val result = readOpenAIModelStream(source, OpenAIStreamProtocol.RESPONSES) {}
@@ -89,6 +90,7 @@ class OpenAIStreamTest {
         assertEquals(1, result.toolCalls.length())
         assertEquals("fc_a", result.toolCalls.getJSONObject(0).getString("item_id"))
         assertEquals("opaque", result.replayOutput!!.getJSONObject(0).getString("encrypted_content"))
+        assertEquals(25, result.usage!!.getInt("input_tokens"))
         assertTrue(source.readUtf8().contains("Must not read"))
     }
 
@@ -134,11 +136,50 @@ class OpenAIStreamTest {
         assertFalse(result.incomplete)
         assertEquals(1, result.toolCalls.length())
 
-        val failed = assertThrows(IllegalStateException::class.java) {
-            readOpenAIModelStream(events("""{"type":"response.failed","response":{"error":{"message":"Provider failed"}}}"""),
+        val failed = assertThrows(ModelStreamError::class.java) {
+            readOpenAIModelStream(events("""{"type":"response.failed","response":{"error":{"code":"context_length_exceeded","message":"Provider failed"}}}"""),
                 OpenAIStreamProtocol.RESPONSES) {}
         }
         assertEquals("Provider failed", failed.message)
+        val metadata = requireNotNull(failed.metadata)
+        assertEquals("context_length_exceeded", metadata.getString("code"))
+        assertEquals("Provider failed", metadata.getString("message"))
+    }
+
+    @Test
+    fun bothOpenAIProtocolsPreserveObjectArgumentsAndDropInvalidBatches() {
+        fun call(name: String, args: Any) = JSONObject().put("type", "function").put("id", "call_$name")
+            .put("function", JSONObject().put("name", name).put("arguments", args))
+        fun chat(vararg tools: JSONObject) = events(
+            """{"choices":[{"delta":{"tool_calls":[${tools.joinToString(",")}]},"finish_reason":"tool_calls"}]}""",
+        )
+        fun responses(vararg tools: JSONObject) = events(
+            """{"type":"response.completed","response":{"output":[${tools.joinToString(",")}]}}""",
+        )
+        fun item(name: String, args: Any) = JSONObject().put("type", "function_call").put("call_id", "call_$name")
+            .put("name", name).put("arguments", args)
+
+        val raw = """ { "1": "one", "2": null } """
+        val chatResult = readOpenAIModelStream(chat(call("mcp__numeric", raw)), OpenAIStreamProtocol.CHAT) {}
+        val responseResult = readOpenAIModelStream(responses(item("mcp__numeric", raw)), OpenAIStreamProtocol.RESPONSES) {}
+        for (result in listOf(chatResult, responseResult)) {
+            assertFalse(result.incomplete)
+            assertEquals(raw, result.toolCalls.getJSONObject(0).getString("arguments"))
+        }
+        for (args in listOf("[]", "{bad:1}", "{\"bad\":[1,]}", "{\"incomplete\":", "{}{}", 1)) {
+            assertIncomplete(chat(call("valid", "{}"), call("broken", args)), OpenAIStreamProtocol.CHAT, "")
+            assertIncomplete(responses(item("valid", "{}"), item("broken", args)), OpenAIStreamProtocol.RESPONSES, "")
+        }
+        assertIncomplete(events(
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"broken","arguments":"{\"items\":"}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":[]}}]}}]}""",
+            """{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}""",
+        ), OpenAIStreamProtocol.CHAT, "")
+        val invalidInline = """{"choices":[{"delta":{"tool_calls":[
+            {"index":0,"function":{"name":"broken","arguments":{"bad":[1,]}}}]},"finish_reason":"tool_calls"}]}"""
+        assertThrows(IllegalStateException::class.java) {
+            readOpenAIModelStream(events(invalidInline.replace("\n", "")), OpenAIStreamProtocol.CHAT) {}
+        }
     }
 
     @Test

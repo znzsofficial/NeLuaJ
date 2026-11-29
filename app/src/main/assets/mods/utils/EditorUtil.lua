@@ -81,28 +81,30 @@ function _M.listExternalDrafts(path)
     return list
 end
 
-local function preserveDraft(snapshot, target)
-    local text = tostring(mLuaEditor.getText().toString())
+--- getText() 返回的是文档对象，不是字符串。toString() 才是正文，并且不含内部 EOF。
+local function editorText(editor)
+    local text = editor.getText()
+    if text == nil then return "" end
+    return tostring(text.toString())
+end
+
+local function preserveDraft(target, replacementText)
+    local path, text = Session.current(), editorText(mLuaEditor)
     Session.observeText(text)
-    if text == snapshot.text then return true end
+    if text == replacementText or (loadedPath == path and text == loadedText) then return true end
     local ok, err = pcall(function()
         assert(#text <= 1024 * 1024, "草稿超过 1 MiB 上限")
         local list, used, slot, order = _M.listDrafts(), {}, nil, 0
         for _, item in ipairs(list) do used[item.slot] = true; order = math.max(order, item.order or 0) end
         for index = 1, 8 do if not used[index] then slot = index; break end end
         slot = slot or list[#list].slot
-        local draft = { path = target or Session.current(), originalPath = Session.current(), text = text, created = os.time(), order = order + 1,
+        local draft = { path = target or path, originalPath = path, text = text, created = os.time(), order = order + 1,
             documentId = Session.identity().documentId, diskVersion = diskVersion,
             cursor = mLuaEditor.getSelectionEnd() }
         if testStorage then assert(testStorage.writeDraft(slot, draft)); return end
-        local path = draftFile(slot)
-        local f = assert(io.open(path .. ".tmp", "wb"))
-        local written, reason = f:write(require("json").encode(draft))
-        local closed = f:close()
-        assert(written and closed, reason or "草稿写入失败")
-        assert(os.rename(path .. ".tmp", path))
+        assert(LuaFileUtil.replaceText(draftFile(slot), require("json").encode(draft)), "写入或同步草稿失败")
     end)
-    if not ok then return false, "强制刷新已继续，但手动输入草稿保存失败: " .. tostring(err) end
+    if not ok then return false, "手动输入草稿保存失败，已保留当前编辑器内容: " .. tostring(err) end
     return true
 end
 
@@ -110,7 +112,7 @@ function _M.restoreDraft(slot)
     local draft, err = _M.readDraft(slot)
     if not draft then return false, err or "草稿不存在" end
     if Session.current() ~= draft.path then return false, "请先打开草稿对应文件" end
-    local ok, warning = preserveDraft({ text = loadedText })
+    local ok, warning = preserveDraft(nil, draft.text)
     if not ok then return false, warning end
     local latest, readError = observe(draft.path)
     if not latest then return false, readError end
@@ -243,11 +245,17 @@ function _M.rebindPath(path)
     return true
 end
 
-local function quietSelect(tab)
-    if not tab then return end
+local function withQuietTabs(action, ...)
+    local wasQuiet = selectingQuietly
     selectingQuietly = true
-    pcall(function() tab.select() end)
-    selectingQuietly = false
+    local ok, err = pcall(action, ...)
+    selectingQuietly = wasQuiet
+    return ok, err
+end
+
+local function quietSelect(tab)
+    if not tab then return true end
+    return withQuietTabs(function() tab.select() end)
 end
 
 --- 读入编辑用文本。读失败时 LuaFileUtil.read 返回 ""，非空文件绝不当成空内容。
@@ -354,13 +362,6 @@ local function backupPrevious(path, disk)
     end)
 end
 
---- getText() 返回的是文档对象，不是字符串。toString() 才是正文，并且不含内部 EOF。
-local function editorText(editor)
-    local text = editor.getText()
-    if text == nil then return "" end
-    return tostring(text.toString())
-end
-
 local function noteEmptySave()
     pcall(function()
         local originTitle = this.supportActionBar.subtitle
@@ -437,8 +438,13 @@ function _M.prepareExternalWrite(path, token)
     return snapshot
 end
 
---- Reload without load()'s save/same-file shortcuts; AI may explicitly prefer disk content.
-function _M.finishExternalWrite(snapshot, target, force)
+local function ensureTab(path)
+    if not (TabUtil.Table[path] and TabUtil.Table[path].obj) then TabUtil.add(path, { select = false }) end
+    assert(TabUtil.Table[path] and TabUtil.Table[path].obj, "无法打开重命名后的标签页: " .. path)
+end
+
+--- Reload without load()'s save/same-file shortcuts; protect manual input before rebinding.
+function _M.finishExternalWrite(snapshot, target, force, expectedVersion)
     if not snapshot or not Session.isBinding(snapshot) then return true end
     if not force and editorText(mLuaEditor) ~= snapshot.text then
         return false, "AI 已修改磁盘文件，但编辑期间又有手动修改；已保留编辑器内容，请合并后再保存。"
@@ -446,22 +452,26 @@ function _M.finishExternalWrite(snapshot, target, force)
     target = target or snapshot.path
     local text, version = readFileForEdit(target)
     if text == nil then return false, "AI 已写入，但编辑器无法重新读取文件: " .. target end
-    local _, warning = preserveDraft(snapshot, target)
-    if target ~= snapshot.path and not TabUtil.Table[target] then
-        TabUtil.add(target, { select = false })
+    if expectedVersion and version ~= expectedVersion then
+        return false, "刷新前磁盘版本已变化，已保留编辑器内容: " .. target
+    end
+    local preserved, warning = preserveDraft(target, text)
+    if not preserved then return false, warning end
+    if target ~= snapshot.path then
+        local ready, reason = withQuietTabs(ensureTab, target)
+        if not ready then return false, tostring(reason) end
     end
     bindFile(target, text, version)
     Session.remember(target)
     if type(snapshot.cursor) == "number" then Session.setCursor(target, snapshot.cursor) end
     if target ~= snapshot.path then
-        selectingQuietly = true
-        local ok, err = pcall(TabUtil.remove, snapshot.path)
-        selectingQuietly = false
+        local ok, err = withQuietTabs(TabUtil.remove, snapshot.path)
         if not ok then return false, tostring(err) end
     end
-    quietSelect(TabUtil.Table[target] and TabUtil.Table[target].obj)
+    local selected, err = quietSelect(TabUtil.Table[target] and TabUtil.Table[target].obj)
+    if not selected then return false, tostring(err) end
     pcall(function() mLuaEditor.setSelection(snapshot.cursor or 0) end)
-    return true, warning
+    return true
 end
 
 local function within(path, root)
@@ -501,7 +511,6 @@ function _M.captureRecovery(effects)
     local current = Session.current()
     if current and current ~= "" then
         snapshot.editor = Session.identity(editorText(mLuaEditor))
-        snapshot.editor.text = loadedText
         snapshot.editor.cursor = mLuaEditor.getSelectionEnd()
     end
     return snapshot
@@ -518,7 +527,7 @@ function _M.finishFileOperation(snapshot, effects)
         for _, item in ipairs(effects.unknownPaths or {}) do
             unknown[#unknown + 1] = tostring(item.path or "?")
         end
-        recoveryWarning = "文件操作仅部分完成，已同步可确认的变更；请恢复文件历史后重新载入编辑器。"
+        recoveryWarning = "文件操作仅部分完成；请恢复文件历史后重新载入编辑器。"
         if #unknown > 0 then
             recoveryWarning = recoveryWarning .. " 无法确认的路径（保留当前内容）: " .. table.concat(unknown, ", ")
         end
@@ -527,86 +536,104 @@ function _M.finishFileOperation(snapshot, effects)
         if reason and recoveryWarning then return reason .. "\n" .. recoveryWarning end
         return reason or recoveryWarning
     end
+    local changes = effects.changes or {}
     local replayVersions = {}
     if snapshot.recovery then
-        for _, change in ipairs(effects.changes or {}) do
+        for _, change in ipairs(changes) do
             local ok, observed = pcall(function() return decode(storage().observe(change.path)) end)
             if not ok then return false, tostring(observed) end
-            replayVersions[change.path] = observed and observed.version == change.afterVersion
+            replayVersions[change] = observed and type(change.afterVersion) == "string"
+                and observed.version == change.afterVersion and observed.kind == change.afterKind
         end
     end
     local function confirmed(change)
         return (effects.outcome ~= "partial" or change.verified == true)
-            and (not snapshot.recovery or replayVersions[change.path])
+            and (not snapshot.recovery or replayVersions[change])
+    end
+    local function unknown(path)
+        for _, item in ipairs(effects.unknownPaths or {}) do
+            if item.path and within(path, canonical(item.path):gsub("/+$", "")) then return true end
+        end
     end
     local function affected(path)
+        if not path then return end
         local normalized = canonical(path)
-        for _, item in ipairs(effects.unknownPaths or {}) do
-            if item.path and within(normalized, canonical(item.path):gsub("/+$", "")) then return end
-        end
-        for _, change in ipairs(effects.changes or {}) do
-            local source = change.path
-            if confirmed(change) and source and within(normalized, canonical(source):gsub("/+$", "")) then
+        if unknown(normalized) then return end
+        for _, change in ipairs(changes) do
+            local source = change.path and canonical(change.path):gsub("/+$", "")
+            if confirmed(change) and source and within(normalized, source) then
                 if change.afterKind == "missing" then
                     if change.kind == "rename" then
-                        for _, other in ipairs(effects.changes) do
-                            if confirmed(other) and other.kind == "rename" and other.path ~= source
+                        for _, other in ipairs(changes) do
+                            if confirmed(other) and other.kind == "rename" and other.path and other ~= change
                                 and other.from == change.from and other.to == change.to
                                 and (other.afterKind == "file" or other.afterKind == "dir") then
-                                return canonical(other.path) .. normalized:sub(#canonical(source) + 1), "rename"
+                                local target = canonical(other.path) .. normalized:sub(#source + 1)
+                                if not unknown(target) and File(target).isFile() then return target, "rename", other end
                             end
                         end
+                        -- A missing source alone is not evidence that a rename can be shown as a deletion.
+                        return nil, "unconfirmed_rename"
                     end
                     return nil, "delete"
                 elseif change.afterKind == "file" or change.afterKind == "dir" then
-                    return path, "write"
+                    return path, "write", change
                 end
             end
         end
     end
-    local result, reason = true, nil
-    local current = Session.current()
-    if current then
-        local target, kind = affected(current)
-        if kind then
-            -- A->B->A is a new binding: reconcile it using its own cursor and
-            -- baseline, never apply the captured document's cursor to it.
-            local currentSnapshot = snapshot.editor
-            if not Session.isBinding(currentSnapshot) then
-                currentSnapshot = Session.identity(editorText(mLuaEditor))
-                currentSnapshot.text, currentSnapshot.cursor = loadedText, mLuaEditor.getSelectionEnd()
-            end
-            if kind == "delete" then
-                local _, warning = preserveDraft(currentSnapshot)
-                reason = warning
-                _M.enterEmptyState()
-            else
-                result, reason = _M.finishExternalWrite(currentSnapshot, target, true)
+    local function unconfirmedRename(path)
+        return withRecoveryWarning("无法确认重命名后的文件，已保留编辑器和标签页: " .. path)
+    end
+    -- Resolve every tab move before changing the buffer or removing any tab.
+    local tabChanges = {}
+    for _, item in ipairs(snapshot.tabs) do
+        if TabUtil.Table[item.path] == item.tab then
+            local target, kind = affected(item.path)
+            if kind == "unconfirmed_rename" then return false, unconfirmedRename(item.path) end
+            if kind == "delete" or (kind == "rename" and target ~= item.path) then
+                tabChanges[#tabChanges + 1] = {path = item.path, tab = item.tab, target = target}
             end
         end
     end
-    selectingQuietly = true
-    local ok, err = pcall(function()
-        for _, item in ipairs(snapshot.tabs) do
+    local current = Session.current()
+    local target, kind, publication = affected(current)
+    if not kind and #tabChanges == 0 then return true, recoveryWarning end
+    if kind == "unconfirmed_rename" then return false, unconfirmedRename(current) end
+    if kind == "delete" then
+        local preserved, warning = preserveDraft()
+        if not preserved then return false, withRecoveryWarning(warning) end
+        _M.enterEmptyState()
+    elseif kind then
+        -- A->B->A is a new binding and must keep its own cursor.
+        local currentSnapshot = snapshot.editor
+        if not Session.isBinding(currentSnapshot) then
+            currentSnapshot = Session.identity(editorText(mLuaEditor))
+            currentSnapshot.cursor = mLuaEditor.getSelectionEnd()
+        end
+        local expectedVersion = snapshot.recovery and publication.afterKind == "file" and publication.afterVersion or nil
+        local refreshed, reason = _M.finishExternalWrite(currentSnapshot, target, true, expectedVersion)
+        if not refreshed then return false, withRecoveryWarning(reason) end
+    end
+    local ok, err = withQuietTabs(function()
+        for _, item in ipairs(tabChanges) do
             if TabUtil.Table[item.path] == item.tab then
-                local target, kind = affected(item.path)
-                if kind == "rename" and target ~= item.path then
-                    if not TabUtil.Table[target] then TabUtil.add(target, { select = false }) end
+                local target = item.target
+                if target then
+                    ensureTab(target)
                     local cursor = Session.cursor(item.path)
                     if cursor and Session.current() ~= target then Session.setCursor(target, cursor) end
                     Session.remember(target)
-                    TabUtil.remove(item.path)
-                elseif kind == "delete" then
-                    TabUtil.remove(item.path)
                 end
+                TabUtil.remove(item.path)
             end
         end
     end)
-    selectingQuietly = false
     if not ok then return false, withRecoveryWarning(tostring(err)) end
-    local current = Session.current()
-    quietSelect(current and TabUtil.Table[current] and TabUtil.Table[current].obj)
-    return result, withRecoveryWarning(reason)
+    current = Session.current()
+    local selected, selectError = quietSelect(current and TabUtil.Table[current] and TabUtil.Table[current].obj)
+    if not selected then return false, withRecoveryWarning(tostring(selectError)) end
+    return true, recoveryWarning
 end
 
 function _M.reconcileExternal(...)

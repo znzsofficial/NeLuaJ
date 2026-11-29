@@ -40,6 +40,14 @@ class LayoutToolsTest {
         assertFalse("UNKNOWN_PARENT" in codes(check("return {TextView,layout_weight=1}", "LinearLayout")))
     }
 
+    @Test fun checksNativeDirectionAndPositionAttributesUsingTheirRealOwners() {
+        val known = check("return {AbsoluteLayout,layoutDirection='rtl',{TextView,layout_x='16dp',layout_y=0}}")
+        assertFalse(codes(known).toString(), known["hasErrors"].toboolean())
+        assertTrue(codes(known).toString(), known["complete"].toboolean())
+        assertTrue("WRONG_PARENT" in codes(check("return {LinearLayout,{TextView,layout_x=0}}")))
+        assertFalse(check("return {CoordinatorLayout,{View,layout_anchorGravity='bottom|end'}}")["hasErrors"].toboolean())
+    }
+
     @Test fun valuesAndUnitsAreValidatedPerProperty() {
         val report = check("return {LinearLayout,orientation='sideways',padding=16,{TextView,textSize=18,visibility='none'}}")
         assertEquals(2, codes(report).count { it == "INVALID_VALUE" })

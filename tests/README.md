@@ -22,10 +22,12 @@ Kotlin/Java 层承接运行时、平台传输、沙盒和布局分析等能力�
 `mods/agent/` 并非全部无平台依赖，TextUtil 实际位于 `mods/utils/TextUtil.lua`。
 UI 套件模拟视图/宿主接口，只验证其调用与装配，不验证 Android 渲染、权限或生命周期。
 
-文件操作卡死回归另包含 JVM `McpUiCallTest`（排队/运行中超时、取消、中断）、
-`FileMutationEngineTest`（编辑器令牌 pin 延迟释放与幂等关闭）、`McpServerTest`
-（连续 UI 等待超时后 HTTP 容量可用）。`TestExternalFileFacade` 验证同步快照消费后重捕获、
+文件操作回归包含 JVM `McpUiCallTest`（排队/运行中超时、取消、中断）、
+`FileMutationEngineTest`（编辑器令牌 pin 延迟释放与幂等关闭）、`ScopedFileMutationBackendTest`（目录身份与共享历史隔离）和 `McpServerTest`
+（同 ID 的不同会话、取消隔离、连接期限，以及 ASCII 成功与中文失败的定长 JSON 回包）。`TestExternalFileFacade` 验证同步快照消费后重捕获、
 同 requestId 重试同步及写入去重。运行 `:app:testDebugUnitTest` 与 Lua 全套；仍需真机验证 Activity 销毁与主线程拥塞。
+
+对外工具的 [McpProjectWorkflowTest](../app/src/test/java/com/nekolaska/mcp/server/McpProjectWorkflowTest.kt) 用同一跨文件夹具走真实桌面 loopback HTTP：路径搜索／整读和行号搜索／批量局部读取使用相同的小补丁和布局检查。统计工具往返和 UTF-8 响应体字节，另检验片段之外的变化会使旧版本写入失败。补丁使用真实 `PatchEngine` 与固定目录的原生事务，夹具不启动 Android Activity 或生产 Lua 宿主。
 
 ## 快速开始
 
@@ -110,24 +112,29 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestAgentUi | `mods/agent/ChatUI.lua`、`mods/agent/ConvUi.lua` | UI 装配、确认/设置对话框、会话切换（非 Android 渲染） |
 | TestMcpNotifications | `mods/agent/MCPProtocol.lua`、`mods/agent/McpHttpTransport.lua`、`mods/agent/McpSseTransport.lua` | 两种传输的通知与请求 ID 语义 |
 | TestMcpClientCancellation | `mods/agent/MCPClient.lua` | 工具调用级资源组、兄弟调用取消隔离、初始化中取消、同步/重入完成去重 |
+| TestMcpCatalog | `mods/agent/MCPClient.lua`、`mods/agent/McpSettings.lua`、`mods/agent/McpCatalog.lua`、`mods/agent/McpJson.lua` | 持久化失败、服务隔离、授权换代、分页、零 TTL/no-store、旧 SSE 通知、参数原文和副作用重试规则 |
 | TestTaskRegistry | `mods/agent/TaskRegistry.lua` | 任务身份、等待与执行状态分离、有界脱敏快照、事务关联、明确失败状态 |
 | TestTaskRuntime | `mods/agent/TaskRuntime.lua` | 主线程定时器代理身份、取消、主线程投递和诊断日志字段白名单 |
 | TestTaskProtocolMetadata | `mods/agent/OpenAIProtocol.lua` | legacy/现代混合历史与 Responses 请求中不泄露内部任务元数据 |
-| TestMcpEditorBridge | `mods/mcp/EditorBridge.lua` | 真实桥接模块的宿主替身测试：注册/恢复、快照隔离与有界保留、过期/重复完成拦截、异常响应 |
+| TestMcpEditorBridge | `mods/mcp/EditorBridge.lua` | 真实桥接模块的宿主替身测试：快照隔离、重建后用提交事实重新捕获、过期/重复完成拦截、草稿失败待同步 |
+| TestMcpServerUi | `mods/mcp/ServerUi.lua`、`mods/mcp/ProjectPickerUi.lua` | 同名项目搜索与回显、表单锁定、令牌复制、停止与迟到回调（非 Android 渲染） |
 | TestOpenAIClientCancellation | `mods/agent/OpenAIClient.lua` | 请求级取消、兄弟调用隔离、重试等待取消和迟到回调 |
 | TestModelRequests | `mods/agent/ModelProtocol.lua`、`mods/agent/OpenAIClient.lua` | 四种协议的模型请求、工具回传、连接验证、厂商续接作用域和不完整结果 |
 | TestAnthropicProtocol | `mods/agent/AnthropicProtocol.lua` | Claude 地址及模型发现、工具 schema、签名块与 `tool_result` 回放 |
 | TestGeminiProtocol | `mods/agent/GeminiProtocol.lua` | Gemini 地址及模型发现、同名工具配对、签名位置和协议切换 |
-| TestAgentTurn | `mods/agent/AgentTurn.lua`、`mods/agent/Contracts.lua` | 流式快照隔离、无渲染执行、停止与过期回调、AI 写入前保存及成功后仅刷新一次 |
+| TestAgentTurn | `mods/agent/AgentTurn.lua`、`mods/agent/Contracts.lua` | 流式快照、取消、文件事务回调、不可变的压缩基线、超限一次重建且不重跑工具 |
+| TestContextManager | `mods/agent/ContextManager.lua` | 工具 schema 与四协议估算入口、最新用户目标与工具组、辅助窗口限制和截断回退 |
+| TestCompactionCheckpoint | `mods/agent/ConversationStore.lua`、`mods/agent/CompactionCheckpoint.lua` | 保留原文、重载、编辑/删除/换工程、发布竞争、写入失败和文件事实校验 |
 | TestSessionState | `mods/agent/SessionState.lua` | 会话工作集、快照与撤销/恢复 |
-| TestChangeSet | `mods/agent/ChangeSet.lua`、`mods/agent/ToolExecutor.lua` | 新建/删除/重命名事务、二进制快照、回滚状态与历史持久化失败 |
+| TestChangeSet | `mods/agent/ChangeSet.lua` | 旧格式文本、二进制和目录快照的只读检查，以及损坏、跨工程与超限历史 |
 | TestFileMutationService | `mods/files/FileMutationService.lua` | 统一入口、固定作用域、版本候选、取消收尾、恢复重播与主线程通知；进程级队列路由及无 UI 回调时释放令牌 |
+| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 目标重名耗尽、剪切重试与部分失败、共享写入令牌、剪贴板和标签结果 |
 | TestExternalFileFacade | `mods/files/ExternalFileFacade.lua` | 固定授权工程、客户端版本前置条件、持久请求去重、无 UI 恢复和提交后取消通知 |
 | TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空 |
 | TestLayoutTools | `mods/agent/ToolSchemas.lua`、`mods/agent/ToolExecutor.lua`、`mods/agent/AgentChat.lua` | 布局工具 schema、策略和分发；不执行 Android 布局分析器 |
 | TestToolRegistry | `mods/agent/ToolRegistry.lua`、`mods/agent/ToolSchemas.lua` | 注册元数据、兼容 schema、执行器策略和双语标签 |
 | TestProjectContext | `mods/project/ProjectContext.lua`、`mods/utils/PathManager.lua` | 项目快照、路径与工程边界、过期归属；平台依赖用替身 |
-| TestLayoutPreview | `activities/layouthelper/LayoutHelperActivity$loadlayout.lua` | 布局助手调用生产加载器、节点映射与编辑装饰；不证明 Android 渲染 |
+| TestLayoutPreview | `activities/layouthelper/LayoutHelperActivity$loadlayout.lua`、`activities/layouthelper/LayoutHelperActivity$preview.lua` | 生产与显式旧版预览的共享准备、样式与资源、源表和节点绑定、失败编辑回滚；不证明 Android 渲染 |
 | TestHomeShell | `activities/home/HomeActivity.lua`、`res/layout/home_layout.lua` | 首页命名宿主、生命周期分发、帮助回收列表的恒定壳加载、页面销毁重建；Android 依赖用替身 |
 | TestHomeRows | `activities/home/HomeRows.lua` | 不变快照跳过绑定、行复用、连续区间通知与随机增删改重排回放；不代表帧率实测 |
 | TestHomeNavigation | `activities/home/HomeNavigation.lua` | 独立创建页结果与 pending 去重、保存确认失败重试、请求归属与销毁抑制 |
@@ -145,7 +152,7 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestHomeTranslations | `res/string/zh.lua`、`res/string/en.lua` | 双语键、格式参数与首页/编辑器资源引用 |
 | TestEditorLeave | `mods/editor/LeaveGuard.lua`、`activities/main/MainActivity.lua` | 保存失败阻止离开、重试、取消、明确放弃与过期确认 |
 | TestPendingNavigation | `mods/utils/ActivityUtil.lua` | 成功确认消费、失败保留、过期与替换请求 |
-| TestConversationRecovery | `mods/agent/ConversationStore.lua` | 迁移失败保源、元数据索引与读取错误 |
+| TestConversationRecovery | `mods/agent/ConversationStore.lua` | 迁移失败保源、索引和读取错误；普通保存和改标题只访问目标记录与索引，保留检查点及其他会话 |
 | TestProjectRename | `mods/project/ProjectPersistence.lua` | 工程改名的关联状态与失败恢复 |
 | TestSettingsAccessibility | `mods/settings/SettingsWiring.lua` | 设置开关与排序控件接线；不代替 TalkBack 实测 |
 | TestTabletMode | `activities/main/TabletMode.lua` | 可用宽度与有效分栏、窄窗回退、偏好保持 |

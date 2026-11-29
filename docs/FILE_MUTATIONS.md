@@ -35,15 +35,24 @@ releases the native token before dispatching the UI callback. Results are querya
 and replayed from durable storage; UI acknowledgments prevent repeated application.
 
 External MCP editor callbacks have a bounded wait. A queued callback is abandoned on
-timeout/cancellation and cannot execute later. An already-running prepare retains a
-native token pin until it exits: releasing the request's ownership cannot permit a
-second writer while that editor save still uses the token. Native publication itself
+timeout/cancellation; the UI thread rechecks both before taking a queued prepare. An
+already-running prepare retains a native token pin until it exits: releasing the
+request's ownership cannot permit a second writer while that editor save still uses
+the token. Native publication itself
 is not interrupted. Busy external mutation calls fail immediately instead of waiting
 on the shared Lua interpreter and consuming all HTTP workers.
 
 Failed external editor finishes discard their potentially consumed opaque snapshot.
 Both notification replay and an identical request-ID retry can capture fresh recovery
 state and finish the original pending synchronization without republishing the file.
+After an Activity is recreated in the same project, the editor can recapture once from
+the committed effects and verify their versions before applying them.
+
+Inbound mutation admission checks for pending publications under the request's own
+native token, before reserving a request ID. It does not enumerate past editor results.
+Identical retries use the transaction's durable result and acknowledgment. Journal
+metadata is still checked so an interrupted local write cannot be hidden by an MCP
+host's in-memory state. Editor resume schedules one recovery and notification replay.
 
 Fuzzy `replace_in_file` scans non-overlapping matches in the original text only. It
 never searches inserted replacement content, including when the replacement has the
@@ -53,16 +62,23 @@ matches, not repeated replacement until no match remains.
 ## Editor
 
 Editor saves use the same native coordinator and expected disk version. Each binding
-has a document identity and epoch. Successful AI writes force a disk reload of an
-affected current document; switching to another document never forces navigation back.
+has a document identity and epoch. Editor synchronization reloads an affected current
+document from disk; switching to another document never forces navigation back.
 Changes typed during the operation are saved to private `editor-drafts` before reload:
 eight slots, at most 1 MiB each. The File menu exposes restoration into the buffer,
-without automatically overwriting disk. Draft failures are surfaced as warnings.
+without automatically overwriting disk. If the draft cannot be saved, the editor keeps
+the current buffer and tab binding. A published disk result stays committed, with editor
+synchronization pending.
 
 Recovery captures UI state without saving stale buffers. Historical effects are
 checked against current versions before replay so an old delete/rename cannot act
 on a subsequently recreated document. Partial results apply only verified effects;
 unknown paths retain their buffer and remain recovery work.
+
+File-browser paste, cut and delete also hold the native writer token. Large manual
+operations keep their existing separate file operations rather than recording bounded
+Agent snapshots. Cut verifies the destination copy before removing the source;
+the editor updates tabs and displays counts from the actual operation results.
 
 ## Persistence and migration
 
@@ -72,6 +88,14 @@ unknown versions are never blindly overwritten. Publication and compensation are
 not a general multi-file atomic transaction. Directory replacement may expose an
 intermediate absence. Unsupported atomic moves fail rather than silently downgrading.
 Directory fsync capability is separately reported.
+
+The external MCP backend binds the transaction storage to the actual authorized project
+directory. It checks shared history and recovery paths against that root; out-of-scope
+records remain for local recovery. Replacing the authorized directory invalidates the
+grant. Editor saves performed with an inbound token use the same project boundary.
+The byte snapshot used by MCP reads and checks produces the same framed SHA-256 version
+as transaction snapshots. Line ranges, batch reads and output formats do not change the
+version; a change outside the returned range still invalidates it on write.
 
 Recovery uses persistent sequence ordering. Active recovery material is retained;
 completed journals no longer referenced by history are reduced to result tombstones.

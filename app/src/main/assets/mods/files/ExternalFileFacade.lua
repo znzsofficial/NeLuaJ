@@ -43,11 +43,7 @@ function M.new(options)
     return service.peek(direction)
   end
   function api.attachEditor(hooks) service.attachEditor(hooks) end
-  function api.reconcile()
-    local report=service.recover()
-    service.drainNotifications()
-    return report
-  end
+  function api.reconcile() return service.reconcilePending() end
   return api
 end
 return M

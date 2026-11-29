@@ -152,4 +152,13 @@ saveResult = "same"
 dialogs[1].setPositiveButtonCallback()
 assert(finished == 1 and saves == 2)
 print("PASS actual MainActivity menu/Back share guard; saved Back returns once; onPause is non-modal")
+
+local disposal = {}
+package.loaded["mods.mcp.EditorBridge"].unregister = function() disposal[#disposal + 1] = "detach editor" end
+package.loaded["mods.agent.ChatUI"].saveCurrentConversation = function() disposal[#disposal + 1] = "save conversation" end
+package.loaded["mods.agent.MCPClient"] = { shutdown = function() disposal[#disposal + 1] = "retire outbound" end }
+init.stopCheck = noop
+onDestroy()
+assert(table.concat(disposal, ",") == "detach editor,save conversation,retire outbound")
+print("PASS Activity teardown detaches the inbound editor bridge and retires only the outbound client")
 print("ALL-PASS")

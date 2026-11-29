@@ -27,7 +27,7 @@ internal class LayoutSrcLoader(
     private val context: Context,
     private val luaContext: LuaContext,
 ) {
-    private val imageLoader: ImageLoader = context.imageLoader
+    private val imageLoader: ImageLoader by lazy(LazyThreadSafetyMode.NONE) { context.imageLoader }
     private val fileCache = HashMap<String, Any>(16)
 
     fun apply(rawValue: LuaValue, hostView: View, viewLua: LuaValue) {

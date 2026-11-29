@@ -6,11 +6,11 @@
 ## 快速开始
 
 1. 打开 **首页 → 设置 → MCP 连接**。
-2. 选择允许 AI 助手访问的工程。
+2. 在「授权工程」点选工程；可按应用名、目录名或包名搜索。选中后面板显示应用名与完整目录。
 3. 选择权限：**只读**允许查看文件；**读写**还允许修改、删除文件和撤销操作，执行时不会逐次询问。
 4. 选择是否使用令牌验证，然后点击 **开启 MCP 服务**。
 
-「服务已开启」表示助手现在可以连接，不表示已有助手连上。查看「最近 5 次工具操作」可确认是否收到调用。手机切换工程不会改变已经授权的工程；更换工程或权限、切换令牌验证，需先停止服务。
+「服务已开启」表示助手现在可以连接。刷新「最近 5 次工具操作」，按工具名和时间核对本次调用。手机切换工程不会改变已经授权的工程；更换工程或权限、切换令牌验证，需先停止服务。
 
 ### 手机上的 AI 助手
 
@@ -27,7 +27,9 @@
 
 ### 电脑上的 AI 助手
 
-用 USB 连接手机，在手机上开启 USB 调试并允许这台电脑。只有一台设备时，在电脑运行：
+在电脑上通过 ADB 连接手机。可以用 USB 并授权 USB 调试，也可以在 Android 11 及以上使用无线调试。无线方式要求手机和电脑在同一 Wi-Fi：用手机显示的配对端口执行 `adb pair IP:配对端口`，输入配对码；如未自动连上，再使用无线调试主界面的连接端口执行 `adb connect IP:连接端口`。两种端口通常不同。
+
+只有一台已连接设备时，在电脑运行：
 
 ```sh
 adb forward tcp:8765 tcp:8765
@@ -41,7 +43,7 @@ adb -s SERIAL forward tcp:8765 tcp:8765
 
 使用同号端口：服务校验 Host，转发成其他电脑端口会被拒绝。配置连接后可通过 `adb -s SERIAL forward --remove tcp:8765` 取消转发。使用 Android SDK 的新版 platform-tools，避免 PATH 中旧 adb 反复重启服务。
 
-转发完成后，电脑上的助手也使用 `http://127.0.0.1:8765/mcp`。令牌填写方式与手机相同。
+转发完成后，电脑上的助手也使用 `http://127.0.0.1:8765/mcp`。开启服务后，面板的主操作是「复制 OpenCode V2 配置」，令牌填写方式与手机相同。「连接说明」可以随时打开。
 
 ### OpenCode V2 配置
 
@@ -73,39 +75,84 @@ adb -s SERIAL forward tcp:8765 tcp:8765
 - 关闭设置窗口不会停止服务；点击「停止 MCP 服务」才会关闭监听。
 - 停止后重新开启、更新或重启应用后，令牌会重新生成。开启验证时需重新复制令牌并更新助手设置。
 - 「更换令牌」会立即使旧令牌失效并断开现有连接。
+- 授权目录被移走或替换时，原连接失去工程授权。面板保留「停止 MCP 服务」供重新选择；更换令牌不会授权新目录。
 - 系统在后台关闭 NeLuaJ+ 后，需要重新打开应用并开启服务；目前不保证长期后台在线。
-- 连接失败时先确认服务已开启、地址及端口正确、客户端支持 Streamable HTTP；提示 401 时检查令牌。电脑连接还需确认 USB 调试授权和端口转发。
+- 连接失败时先确认服务已开启、地址及端口正确、客户端支持 Streamable HTTP；提示 401 时检查令牌。电脑连接还需确认 `adb devices` 显示手机在线，并已设置端口转发。
 
 ### 协议兼容性
 
 这是本机配对服务，不是 OAuth 服务。使用 `2025-11-25` 的 initialize 握手和 JSON 响应；不支持 2026-07-28、stdio 或旧版 HTTP+SSE。GET/SSE 返回 405。浏览器 Origin 默认全部拒绝，原生客户端无 Origin 可以连接。
 
+工具成功或失败均以 `application/json`、UTF-8 和明确的字节长度返回；失败保留 `isError` 和错误信息。
+
+初始化响应带 `Mcp-Session-Id`。客户端回传该头后，取消通知仅匹配同一会话的 JSON-RPC ID；监听重启后旧会话返回 404，客户端需要重新初始化。不回传会话头的旧客户端仍可正常调用工具和读取资源，其取消通知不会影响其他 HTTP 请求。文件事务的 `requestId` 与协议会话 ID 各自独立。
+
+### 工具失败后助手仍在等待
+
+先核对面板中**本次新增**的记录。最近操作保存的是服务端生成的工具结果，重开监听仍可能显示旧记录。鉴权、握手或 JSON-RPC 信封在工具执行前被拒绝时，通常不会新增记录。
+
+- 客户端收到完整的 HTTP `200` JSON 且响应 ID 对应原请求时，`result.isError: true` 表示该工具已返回失败。原因通常在 `structuredContent.error.code`，静态检查则看 `structuredContent.diagnostics`。工具返回后，助手也可能在等待后续模型回答；内置助手可按[工具与回合状态](./TOOL_TASKS.md#内置-agent-的工具与回合状态)区分。
+- 客户端只收到 EOF、响应不完整或超时，可对照服务端的 30 秒连接期限。期限从接受连接起算，到期关闭连接；正在执行的后端仍可生成工具结果并记入面板。写入结果未确认时，先按 `transactionId` 查询；需要重试时沿用原 `requestId` 与参数。
+
+排查时记录客户端名称、APK 构建时间、工具名与失败时间；能看到响应时，再记下 HTTP 状态、结果是否完整和稳定错误码。没有错误码时，工具名和时间也能用于对照。无需附令牌、句柄或工程内容。
+
 ## 工具
 
 先调用 `project_info` 取得不透明 `projectHandle`，其余工程操作必须携带它。路径为工程内相对路径；禁止绝对路径、父级穿越和符号链接。停止或轮换令牌使旧 handle 失效。
 
-- 只读：`server_info`、`project_info`、`list_files`、`read_file`、`search_files`、`get_transaction`、`get_history`。
+- 只读：`server_info`、`project_info`、`list_files`、`read_file`、`read_files`、`search_files`、`check_lua_syntax`、`layout_check`、`get_transaction`、`get_history`。
 - 读写授权另提供：`create_file`、`append_file`、`replace_in_file`、`apply_patch`、`create_directory`、`rename_path`、`delete_path`、`undo_file_change`、`redo_file_change`。
 - 文档资源：`neluaj://docs/agent` 和 `neluaj://docs/layout`。
 
-`read_file` 返回文本或 base64、kind 和 SHA-256 version。缺失路径也有 version，用于条件创建。目录读取只返回 kind/version；版本观察沿用原生快照预算。列表分页最多 200 项；单目录最多 2000 项。搜索为字面量匹配，最多扫描 2000 项/4 MiB 内容，返回 truncated。
+### 查找和读取代码
+
+- `search_files` 保留 `paths`、`nextOffset`、`visited` 和 `truncated`，按相对路径分页。文件名按字面量忽略大小写，`content: true` 还会区分大小写地搜索 UTF-8 内容。`matches` 与当前页 `paths` 一一对应；`filenameMatch` 表示文件名命中，`hits` 返回从 1 开始的命中行和短 `snippet`。跨行查询仍按原始换行精确匹配，报告起始行。
+- 搜索最多扫描 2000 项／4 MiB 内容，单文件最多 1.5 MiB；`truncated` 表示扫描不全。每个文件最多 5 条命中、每页最多 80 条，省略行时以 `hitsTruncated` 和页级 `matchesTruncated` 标记；长片段以 `hits[].truncated` 标记。缩小 `path` 或每页 `limit` 可以进一步定位命中。
+- `read_file` 未传选项时维持旧格式：文件返回整文件 `version`、`contentBase64`，合法 UTF-8 还返回 `text`。`format: "text"` 只返回文本，`"base64"` 只返回 Base64，`"both"` 请求旧格式。缺失路径和目录按旧格式返回 `path`、`kind`、`version`，缺失版本可用于条件创建。`list_files` 每页最多 200 项，单目录最多 2000 项。
+- `startLine`／`endLine` 为从 1 开始、包含两端的可选范围，省略一端时从首行开始或读到文件末尾。范围默认以文本返回，保留原换行，包含实际 `startLine`、`endLine` 和总 `lineCount`；起始行超过文件末尾时返回空文本和 `null` 范围。整个文件需是有效 UTF-8，最大 1.5 MiB。局部读取的 `version` 仍是整文件的 SHA-256 版本，可直接用于条件写入。
+- `read_files` 的 `files` 参数最多接收 8 个 `{path, startLine?, endLine?, format?}`，整个调用只传一次 `projectHandle`。默认文本，二进制可显式要求 `base64`。结果按输入顺序返回 `files`，失败项带 `error`，不影响其他项。成功条目的 JSON 合计最多 256 KiB；因该上限省略文件时返回 `RESPONSE_LIMIT`，并设 `truncated: true`。可以缩小相应行范围再读。
+
+跨文件修改时，先用 `search_files` 的 `hits[].line` 定位，再按需批量读取附近几行。例如 `read_files` 参数：
+
+```json
+{
+  "projectHandle": "<project_info 返回的句柄>",
+  "files": [
+    { "path": "main.lua", "startLine": 12, "endLine": 26 },
+    { "path": "res/layout/card.lua", "startLine": 4, "endLine": 18 }
+  ]
+}
+```
+
+### 静态检查
+
+`check_lua_syntax` 和 `layout_check` 都接受 `projectHandle`、`path`，读取授权工程内最多 128 KiB 的 UTF-8 文件。布局可选传 `parent`，用于检查根节点的父容器约束。两者返回 `path`、被检查的整文件 `version`、`hasErrors`、`complete` 和诊断；已确认的错误会设置工具结果的 `isError`。布局中的动态表达式会保留 `complete: false` 和对应诊断。检查使用 LuaJ++ 编译器和字面量布局分析，不执行源码或导入；运行、视觉验证和打包仍在 IDE 完成。
+
+### 文件变更
 
 写入必须传 `requestId` 和读取时的 `expectedVersion`；rename 另传 `expectedTargetVersion`；undo/redo 使用 `get_history` 的 `expectedHead`。创建不覆盖。Lua 内容做编译语法检查。
 
 同一 requestId 只能重试相同内容：native 在发布前持久 reservation 和规范请求摘要。已完成调用返回原事务结果；不同内容拒绝。未发布 reservation 被中断时返回明确 INTERRUPTED，不自动重做。journal/tombstone 为提交事实，补写结果不能覆盖它。断线不等于未写入，重连后查询事务或以相同 requestId/参数重试。
 
-取消 notification 仅阻止发布前执行；进入发布后完成事务与条件补偿，并同步编辑器。连接超时不直接中断发布线程。工具错误使用 `isError` 和 `structuredContent`，partial 不是成功。
+写入前在同一事务令牌下检查共享日志中的未完成操作，不全量读取历次编辑器同步结果。相同请求只读取原事务和其同步确认；编辑器恢复时单次安排历史补发。未完成的内部写入仍参与入站恢复判断。
 
-编辑器回调每次最多等待 5 秒：尚未执行的回调在超时/取消后不会再执行；已经开始的保存继续持有令牌引用直到退出，避免另一笔写入与它并发。准备阶段超时会拒绝本次修改；提交后的同步超时会保留提交结果并报告待重试的同步警告。并发修改占用同一个 Lua 执行器时立即返回 busy 错误，不排队耗尽 HTTP 工作线程。这里的时限限制编辑器等待，不强行中断已经开始的磁盘提交。
+`delete_path` 使用公开方法与原参数识别请求；目录删除后用相同参数重试仍返回原事务。`get_history`、事务查询和恢复都复核记录的路径是否属于同一个实际授权目录。越界历史留给内置 Agent 处理，入站服务不代为操作。
 
-同步失败后丢弃可能已被消费的编辑器快照；通知重播或相同 requestId/参数重试时重新捕获恢复状态，只重试同步、不重复修改文件。
+带会话的取消通知可停止搜索及批量读取。写入取消仅阻止发布前执行；进入发布后完成事务与条件补偿，并同步编辑器。连接超时不直接中断发布线程。工具错误使用 `isError` 和 `structuredContent`，文件事务的 `partial` 仍按失败返回。
+
+编辑器回调每次最多等待 5 秒：主线程在准备保存前再次检查取消和截止时间；已经开始的保存继续持有令牌引用直到退出，避免另一笔写入与它并发。准备阶段超时会拒绝本次修改；提交后的同步超时会保留提交结果并报告待重试的同步警告。并发修改占用同一个 Lua 执行器时立即返回 busy 错误，不排队耗尽 HTTP 工作线程。这里的时限限制编辑器等待，不强行中断已经开始的磁盘提交。
+
+同步失败后丢弃可能已被消费的编辑器快照；通知重播或相同 requestId/参数重试时重新捕获恢复状态，只重试同步、不重复修改文件。编辑器还有手动输入但草稿未成功保存时，不刷新或清空缓冲区；已发布的磁盘结果保留，编辑器同步待重试。
 
 ## 实现与生命周期
 
 - `com/nekolaska/mcp/server/McpServerHost.kt`：NanoHTTPD 2.3.1，loopback、Bearer/Host/Origin 校验、1 MiB 请求体、4 并发连接、30 秒连接 deadline，不使用上传临时文件。
 - `McpProtocolAdapter.kt`：JSON-RPC 方法、版本及取消适配。
 - `McpRuntime.kt`：进程内用户启动会话、凭据与授权，关闭界面不会停止监听；无常驻前台服务，系统回收进程后需要重新开启。
-- `McpProjectRegistry.kt` / `McpProjectBackend.kt`：固定授权、相对路径、读取预算、显式工具白名单。
+- `mods/mcp/ServerUi.lua` / `mods/mcp/ProjectPickerUi.lua`：Material 3 连接面板和可搜索的工程选择器。项目列表复用首页扫描数据；点选仅更新面板里的授权草稿。
+- `McpProjectRegistry.kt` / `McpProjectBackend.kt`：固定目录身份、相对路径、读取预算、显式工具白名单。
+- [McpProjectSearch.kt](../app/src/main/java/com/nekolaska/mcp/server/McpProjectSearch.kt) / [McpProjectChecks.kt](../app/src/main/java/com/nekolaska/mcp/server/McpProjectChecks.kt)：有界搜索、LuaJ++ 语法与布局诊断。
+- `com/nekolaska/io/ScopedFileMutationBackend.kt`：将事务存储和实际工程目录绑定，复核历史、恢复及发布路径；编辑器保存继续使用共享事务令牌。
 - `McpMutationHost.kt`：独立 Lua Globals、实际 AgentStorage alias 解析、主线程桥接。
 - `mods/files/ExternalFileFacade.lua`：复用 FileMutationService/PatchEngine/FileMutationEngine；无聊天 Activity、Bean 或 xTask 依赖。
 - `mods/mcp/EditorBridge.lua`：UI 局部快照、弱 Activity 注册、resume 重播。编辑器准备复用 native token；UI 等待不持 native monitor。
@@ -120,12 +167,24 @@ SDK 选型：官方 Kotlin SDK 的 Ktor JVM 示例没有 Android server 兼容�
 
 ## 验证记录与剩余边界
 
+### 最新桌面回归（2026-11-29）
+
+针对手机本地 Agent 在工具失败后继续等待的报告，统一了 JSON 回包的编码、媒体类型和 `Content-Length`。23 项入站 JVM／loopback 回归及 Debug 构建通过，覆盖中文失败、请求接受 gzip、保留 JSON-RPC ID 和 `isError`。已在最新本地 Release 的 DEX 中核对该修正，构建标识见[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)。
+
+追加的桌面对照使用真实 `McpHttpClient` 和 `McpServerHost`：同一会话完成 37 次工具调用，其中 24 次失败均收到完整结果，随后仍可读取。另用桌面任务调度桩验证内置执行器收到中文失败后只完成一次；缩短连接期限的夹具则确认连接可在后端生成失败前关闭。这些结果限定于桌面，手机端的实际客户端及触发条件尚待确认。
+
+维护收口阶段通过 59 套 Lua、272 项 JVM 和 Debug 构建。入站夹具中已有 32 条旧结果时，一次新写入和两次同 ID 重试不调用 `listResults`；原生仍检查共享日志，保证能识别内置写入留下的未完成事务。该阶段尚未在手机复验。
+
+搜索、读取与静态检查阶段：258 项 JVM 测试和 Debug 构建通过，版本码仍为 `71`。同一个双文件桌面 loopback 夹具中，旧路径搜索＋逐文件整读需 5 次工具调用、响应体 94,810 字节；行号搜索＋批量局部读取需 4 次、4,680 字节。两边使用同一补丁和布局检查，计数不含连接与额外冲突回归；该回归确认片段之外的变更同样使旧版本写入失败。
+
+此前的可靠性阶段通过 58 套 Lua、236 项 JVM 测试、文档清单与 Debug 构建。桌面夹具覆盖工程身份替换、共享历史路径隔离、取消会话隔离、目录删除重试、排队保存取消、草稿失败保留输入和 Activity 重建后的重新捕获。
+
+用户在连接面板改版前反馈当时测试正常。最新的工具、UI、授权与编辑器同步改动尚未真机复验；先验证新的跨文件流程、断线重连、切文件时的草稿保护、授权目录失效和已提交结果的编辑器回显。早期真机结果见下方。
+
 ### 桌面回归（2026-11-10）
 
 编辑器等待超时、排队回调失效、运行中 token pin 延迟释放、同步快照重新捕获，以及连续等待超时后 HTTP 容量可用的回归通过。
 本轮 Lua 全套、全部 JVM 单元测试与 Debug 构建通过，未重新进行设备验收。
-
-2026-11-29 的[模型协议基线](./AGENT_REFACTORING_MASTER.md#下一轮接续)再次通过桌面回归；对外服务的协议与授权边界维持原状，设备验收仍按下方记录与待验项推进。
 
 ### 首版设备记录（2026-11-06）
 

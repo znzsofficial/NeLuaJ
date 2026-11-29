@@ -1,58 +1,40 @@
 package com.nekolaska.mcp.server
 
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import com.nekolaska.io.AuthorizedProjectDirectory
+import com.nekolaska.io.ScopedFileMutationBackend
 import java.nio.file.Path
 import java.nio.file.Paths
 import java.util.UUID
 
 /** One explicitly authorized project per activation. Navigation is not authorization. */
-class McpProjectRegistry(val projectRoot: String, val writable: Boolean) {
+class McpProjectRegistry private constructor(private val directory: AuthorizedProjectDirectory, val writable: Boolean) {
+    constructor(projectRoot: String, writable: Boolean) : this(AuthorizedProjectDirectory(projectRoot), writable)
+
     val handle: String = UUID.randomUUID().toString()
-    private val root: Path
-    @Volatile private var active = true
+    val projectRoot: String get() = directory.scopeId
 
-    init {
-        val supplied = Paths.get(projectRoot)
-        require(supplied.isAbsolute && supplied.none { it.toString() == ".." }) { "Absolute project root required" }
-        var checked = supplied.normalize()
-        if (System.getProperty("java.vm.name", "").contains("Dalvik", true)) {
-            val alias = listOf(Paths.get("/sdcard"), Paths.get("/storage/emulated/0"))
-                .firstOrNull { checked.startsWith(it) }
-            if (alias != null) checked = alias.toRealPath().resolve(alias.relativize(checked))
-        }
-        var current = checked.root
-        for (part in checked) {
-            current = current.resolve(part)
-            require(!Files.isSymbolicLink(current)) { "Symbolic links are not authorized" }
-        }
-        require(checked.parent != null && Files.isDirectory(checked, NOFOLLOW_LINKS)) { "Project directory required" }
-        root = checked
-    }
+    fun isActive(): Boolean = directory.isActive()
+    fun revoke() = directory.revoke()
 
-    fun isActive() = active
-    fun revoke() { active = false }
+    fun renewAuthorization(): McpProjectRegistry? = directory.renew()?.let { McpProjectRegistry(it, writable) }
+
+    fun fileBackend(storageDir: String): ScopedFileMutationBackend = ScopedFileMutationBackend(directory, storageDir, writable)
+
+    internal fun requireActive() = directory.requireActive()
 
     fun authorize(value: String, write: Boolean = false) {
-        check(active && value == handle) { "Invalid or revoked projectHandle" }
+        requireActive()
+        check(value == handle) { "Invalid projectHandle" }
         check(!write || writable) { "Project is read-only" }
     }
 
     fun resolve(relative: String, allowRoot: Boolean = false): Path {
-        check(active) { "Project authorization revoked" }
+        requireActive()
         require(relative.length <= 4096 && !relative.contains('\\') && !relative.contains('\u0000')) { "Invalid relative path" }
         val input = Paths.get(relative)
         require(!input.isAbsolute && input.none { it.toString() == ".." || it.toString().contains(':') }) { "Project-relative path required" }
-        val resolved = root.resolve(input).normalize()
-        require(resolved.startsWith(root) && (allowRoot || resolved != root)) { "Path outside project or project root" }
-        // Recheck the root too: replacing the authorized directory with a link does not grant its target.
-        var current = root.root
-        for (part in resolved) {
-            current = current.resolve(part)
-            require(!Files.isSymbolicLink(current)) { "Symbolic links are not authorized" }
-        }
-        return resolved
+        return directory.path(directory.root.resolve(input).toString(), allowRoot)
     }
 
-    fun relative(path: Path): String = root.relativize(path).joinToString("/")
+    fun relative(path: Path): String = directory.root.relativize(path).joinToString("/")
 }

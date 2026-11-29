@@ -1,5 +1,5 @@
 --- Agent 工具执行边界。
---- 具体文件算法通过 configure 注入，避免执行层依赖 AgentChat 的全局状态。
+--- 文件变更由 FileMutationService 处理，平台工具和 MCP 路由通过 configure 注入。
 local _M = {}
 local ToolRegistry = require("mods.agent.ToolRegistry")
 local FileMutationService = require("mods.files.FileMutationService")
@@ -116,20 +116,34 @@ function _M.normalizeToolName(name, args)
   return name
 end
 
-function _M.executeTool(name, args)
+local function mcpInvocation(cfg, name, options)
+  options = options or {}
+  if options.mcpToolNames and not options.mcpToolNames[name] then return nil end
+  local projectPath = options.scope and options.scope.projectPath
+  local route = cfg.resolveMcpTool and cfg.resolveMcpTool(name, projectPath, options.mcpSnapshot)
+  if not route then return nil end
+  return route, { route = route, projectPath = projectPath, snapshot = options.mcpSnapshot,
+    rawArguments = options.rawArguments }
+end
+
+local MCP_UNAVAILABLE = "MCP 工具未在本次请求中开放，或已停用；请刷新后重试。"
+
+local function mcpErrorText(err)
+  if err == "MCP_EXECUTION_UNKNOWN" then return "MCP 执行结果未确认；请先核对远端状态，勿直接重复调用。" end
+  return "MCP 工具调用失败: " .. tostring(err or "未知错误")
+end
+
+function _M.executeTool(name, args, options)
   name = _M.normalizeToolName(name, args)
   local definition = ToolRegistry.get(name)
   if definition and definition.fileMutation then return FileMutationService.execute(name, args) end
   if name:match("^mcp::") or name:match("^mcp__") then
-    local route = requireConfig().resolveMcpTool and requireConfig().resolveMcpTool(name)
-    local ns, tool = name:sub(6):match("^([^:]+)::(.+)$")
-    if route then tool = route.tool end
-    if not tool or (not route and not ns) then return "MCP 工具名格式错误: " .. name, false end
-    local server = route and route.server or requireConfig().findMcpServer(ns)
-    if not server then return "找不到 MCP 服务器: " .. ns, false end
-    local text, err = requireConfig().callMcpTool(server, tool, args)
+    local cfg = requireConfig()
+    local route, invocation = mcpInvocation(cfg, name, options)
+    if not route then return MCP_UNAVAILABLE, false end
+    local text, err = cfg.callMcpTool(route.server, route.tool, args, invocation)
     if text then return text, true end
-    return "MCP 工具调用失败: " .. tostring(err or "未知错误"), false
+    return mcpErrorText(err), false
   end
   local platformExecute = requireConfig().platformExecute
   if not platformExecute then return "工具平台执行器未配置: " .. tostring(name), false end
@@ -140,9 +154,9 @@ function _M.executeTool(name, args)
   local executeArgs = args or {}
   -- 平台执行器约定：第二个返回值 ok ∈ {true, false, nil}，nil 表示旧式工具未提供结构化状态，
   -- 此时调用方回退到文本嗅探。
-  local called, result, ok, effects = pcall(platformExecute, name, executeArgs)
+  local called, result, ok, effects, readFact = pcall(platformExecute, name, executeArgs)
   if not called then result, ok = "工具执行异常: " .. tostring(result), false end
-  return result, ok, effects
+  return result, ok, effects, name == "read_file" and ok == true and readFact or nil
 end
 
 -- All lifecycle callbacks, cancellation and timer callbacks run on the owner
@@ -193,14 +207,14 @@ function _M.executeToolAsync(name, args, onResult, options)
     if file then pcall(FileMutationService.cancel,job)
     else pcall(function() if job.cancel then job.cancel() end end) end
   end
-  local function finish(text, ok, effects)
+  local function finish(text, ok, effects, readFact)
     if completed then return end
     completed=true
     if file and type(effects)=='table' then tasks.transaction(id,effects.transactionId) end
     clearTimer(); unregister(); activeJobs[handle]=nil
     tasks.settle(id,ok)
     if parentInfo then parentSnapshot() end
-    if onResult and (file or not stopped) then pcall(onResult,text,ok,effects,tasks.snapshot(id)) end
+    if onResult and (file or not stopped) then pcall(onResult,text,ok,effects,tasks.snapshot(id),readFact) end
   end
   local function stop(state,reason)
     if completed or stopped then return false end
@@ -243,15 +257,11 @@ function _M.executeToolAsync(name, args, onResult, options)
       end)
       if job then tasks.transaction(id,(job.result and job.result.transactionId) or job.id) end
     elseif name:match('^mcp::') or name:match('^mcp__') then
-      local route=cfg.resolveMcpTool and cfg.resolveMcpTool(name)
-      local ns,tool=name:sub(6):match('^([^:]+)::(.+)$')
-      if route then tool=route.tool end
-      assert(tool and (route or ns),'MCP 工具名格式错误')
-      local server=route and route.server or cfg.findMcpServer(ns)
-      assert(server,'找不到 MCP 服务器')
-      job=cfg.callMcpToolAsync(server,tool,args,function(ok,text)
-        onOwner(function() finish(ok and text or ('MCP 工具调用失败: '..tostring(text or '未知错误')),ok) end)
-      end)
+      local route, invocation = mcpInvocation(cfg, name, options)
+      if not route then finish(MCP_UNAVAILABLE, false); return end
+      job=cfg.callMcpToolAsync(route.server,route.tool,args,function(ok,text)
+        onOwner(function() finish(ok and text or mcpErrorText(text),ok) end)
+      end,invocation)
     else
       local frozen=freezeFileArgs(name,args)
       if name=='run_subtask' then
@@ -266,12 +276,12 @@ function _M.executeToolAsync(name, args, onResult, options)
       end
       job=xTask(function()
         -- No registry/entry reads or writes from the worker.
-        local ok,result,flag,effects=pcall(_M.executeTool,name,frozen)
-        return {ok=ok,result=result,toolOk=flag,effects=effects}
+        local ok,result,flag,effects,readFact=pcall(_M.executeTool,name,frozen)
+        return {ok=ok,result=result,toolOk=flag,effects=effects,readFact=readFact}
       end,function(result)
         onOwner(function()
           if type(result)~='table' then finish('后台任务异常: '..tostring(result),false)
-          elseif result.ok then finish(result.result,result.toolOk,result.effects)
+          elseif result.ok then finish(result.result,result.toolOk,result.effects,result.readFact)
           else finish('工具执行异常: '..tostring(result.result),false) end
         end)
       end,'io')

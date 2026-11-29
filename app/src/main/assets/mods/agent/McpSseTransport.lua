@@ -1,86 +1,94 @@
---- 旧版 HTTP+SSE。协议协商、缓存和工具路由仍留在 MCPClient。
-local _M = {}
+--- Legacy HTTP+SSE. The connection belongs to a server state; one request
+--- owns only its POST and its response registration on that connection.
+local M = {}
 
-function _M.create(deps)
-  local client = deps.client
-  local http = deps.http
-  local protocol = deps.protocol
+function M.connectionError(connection)
+  local err = connection.getError()
+  if not err then return nil end
+  local status = type(err) == "string" and (err:match("^HTTP (%d%d%d)$") or err:match("^HTTP (%d%d%d):"))
+  if status == "401" then return "MCP_UNAUTHORIZED" end
+  if status == "403" then return "MCP_FORBIDDEN" end
+  return "MCP_SSE_DISCONNECTED"
+end
 
-  return function(server, method, params, id, extraHeaders, group)
-    if group and group.isCancelled() then return nil, "MCP_CANCELLED" end
-    local key = deps.serverKey(server)
-    local connectionState = deps.serverState(key)
-    local connection = connectionState.sseConnection
-    if not connection then return nil, "旧版 MCP SSE 连接未建立" end
-    local function disconnected()
-      pcall(function() connection.close() end)
-      if connectionState.sseConnection == connection then
-        connectionState.sseConnection = nil
-        connectionState.mode = nil
-        connectionState.sseAttempted = nil
-        client._initCache[key] = nil
-      end
-      return nil, "旧版 MCP SSE 连接已断开: " .. tostring(connection.getError() or "")
-    end
-    -- A cancelled initializer may leave a healthy shared stream still waiting
-    -- for its endpoint. isUsable() is false in that state, not just on failure.
-    if connection.getError() then return disconnected() end
+function M.toolListRevision(channel)
+  if not channel or not channel.observesToolChanges then return nil end
+  local ok, value = pcall(function() return channel.sseConnection.getToolsListRevision() end)
+  if ok then return tonumber(value) end
+end
+
+function M.create(http, protocol, nextRequestId, clock)
+  return function(server, channel, method, params, id, _, group, check, rawArguments)
+    local connection = channel.sseConnection
+    if not connection then return nil, "MCP_SSE_DISCONNECTED" end
+    local current, reason = check()
+    if not current then return nil, reason end
+    local connError = M.connectionError(connection)
+    if connError then return nil, connError end
     local endpoint
     if group then endpoint = connection.awaitEndpoint(10000, group)
     else endpoint = connection.awaitEndpoint(10000) end
-    if group and group.isCancelled() then return nil, "MCP_CANCELLED" end
-    if connection.getError() then return disconnected() end
-    if not endpoint or endpoint == "" then
-      return nil, "旧版 MCP SSE 未提供消息端点: " .. tostring(connection.getError() or "超时")
+    current, reason = check(true)
+    if not current then return nil, reason end
+    connError = M.connectionError(connection)
+    if connError then return nil, connError end
+    if not endpoint or endpoint == "" then return nil, "MCP_TIMEOUT" end
+
+    local payload = protocol.newRequest(method, params, id, nextRequestId)
+    local responseId = payload.id and tostring(payload.id)
+    local encoded, body = pcall(protocol.encodeRequest, payload, rawArguments)
+    if not encoded or not body or body == "" then return nil, "MCP_INVALID_ARGUMENTS" end
+    local function discardResponse()
+      if not responseId then return end
+      pcall(function()
+        if group then connection.cancelResponse(responseId, group)
+        else connection.cancelResponse(responseId) end
+      end)
     end
-    local payload = protocol.newRequest(method, params, id, deps.nextRequestId)
-    local requestId = payload.id
-    local okBody, body = pcall(json.encode, payload)
-    if not okBody or not body or body == "" then return nil, "请求体编码失败" end
-    local function cancelResponse()
-      if not requestId then return end
-      if group then connection.cancelResponse(tostring(requestId), group)
-      else connection.cancelResponse(tostring(requestId)) end
-    end
-    local okPost, response = pcall(function()
-      if requestId then
-        if group then connection.prepareResponse(tostring(requestId), group)
-        else connection.prepareResponse(tostring(requestId)) end
+    local headers = protocol.requestHeaders(server, "text/event-stream")
+    current, reason = check(true)
+    if not current then return nil, reason end
+    local ok, response = pcall(function()
+      if responseId then
+        if group then connection.prepareResponse(responseId, group)
+        else connection.prepareResponse(responseId) end
       end
-      if group then return http.postJson(endpoint, body, deps.legacySseHeaders(server), -1, group) end
-      return http.postJson(endpoint, body, deps.legacySseHeaders(server), -1)
+      if group then return http.postJson(endpoint, body, headers, -1, group) end
+      return http.postJson(endpoint, body, headers, -1)
     end)
-    if group and group.isCancelled() then
-      cancelResponse()
-      return nil, "MCP_CANCELLED"
+    current, reason = check()
+    if not current or not ok or not response then
+      discardResponse()
+      return nil, reason or "MCP_NETWORK_ERROR"
     end
-    if not okPost or not response then
-      cancelResponse()
-      return nil, "旧版 MCP POST 失败: " .. tostring(response)
+    local code = tonumber(response.code())
+    local info = { httpStatus = code }
+    if not code or code < 200 or code >= 300 then
+      discardResponse()
+      if code == 401 then return nil, "MCP_UNAUTHORIZED", info end
+      if code == 403 then return nil, "MCP_FORBIDDEN", info end
+      return nil, "MCP_HTTP_ERROR", info
     end
-    local code = tonumber(response.code()) or 0
-    if code < 200 or code >= 300 then
-      local detail = ""
-      pcall(function() detail = tostring(response.body() or "") end)
-      cancelResponse()
-      return nil, "HTTP " .. tostring(code) .. "（" .. method .. "）"
-        .. (detail ~= "" and "：" .. detail:sub(1, 500) or "")
+    if not responseId then return true, nil, info end
+
+    local read, raw = pcall(function()
+      if group then return connection.awaitResponse(responseId, 120000, group) end
+      return connection.awaitResponse(responseId, 120000)
+    end)
+    if method == "tools/list" then info.receivedAt = clock() end
+    current, reason = check()
+    if not current or not read or not raw then
+      discardResponse()
+      if not current then return nil, reason end
+      connError = M.connectionError(connection)
+      if connError == "MCP_UNAUTHORIZED" or connError == "MCP_FORBIDDEN" then return nil, connError end
+      info.connectionLost = connError ~= nil or not connection.isUsable()
+      return nil, "MCP_EXECUTION_UNKNOWN", info
     end
-    if not requestId then return true, nil end
-    local raw
-    if group then raw = connection.awaitResponse(tostring(requestId), deps.sseTimeout, group)
-    else raw = connection.awaitResponse(tostring(requestId), deps.sseTimeout) end
-    if group and group.isCancelled() then return nil, "MCP_CANCELLED" end
-    if not raw then
-      if not connection.isUsable() then
-        return disconnected()
-      end
-      return nil, "旧版 MCP SSE 等待响应超时"
-    end
-    local okJson, decoded = pcall(json.decode, raw)
-    if not okJson then return nil, "旧版 MCP SSE JSON 解析失败: " .. tostring(decoded) end
-    return decoded, nil
+    local decoded = protocol.decodeResponse(raw, payload.id)
+    if not decoded then return nil, "MCP_BAD_RESPONSE", info end
+    return decoded, nil, info
   end
 end
 
-return _M
+return M

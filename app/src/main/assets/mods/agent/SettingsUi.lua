@@ -37,7 +37,7 @@ local ColorOnErrorContainer = ColorUtil.error.onContainer
 
 local res = res
 local S = res.string
-local VISIBLE = 0
+local VISIBLE, GONE = 0, 8
 local MODEL_PROTOCOLS = { "chat", "responses", "anthropic", "gemini" }
 
 local updateModelLabel = function() end
@@ -722,6 +722,187 @@ showModelPicker = function()
     .show()
 end
 
+local MCP_STATE_LABELS = {
+  idle = "ai_mcp_unchecked",
+  refreshing = "ai_mcp_refreshing",
+  ready = "ai_mcp_connected",
+  stale = "ai_mcp_stale",
+  error = "ai_mcp_failed",
+  unauthorized = "ai_mcp_unauthorized",
+  disabled = "ai_mcp_disabled",
+}
+local MCP_TRANSPORT_LABELS = {
+  streamable_http = "ai_mcp_transport_streamable_http",
+  legacy_sse = "ai_mcp_transport_legacy_sse",
+}
+local MCP_PHASE_LABELS = {
+  validate = "ai_mcp_phase_validate",
+  initialize = "ai_mcp_phase_initialize",
+  tools_list = "ai_mcp_phase_tools_list",
+  tools_call = "ai_mcp_phase_tools_call",
+}
+local MCP_ERROR_CODES = {
+  MCP_BAD_RESPONSE = true,
+  MCP_CATALOG_CHANGED = true,
+  MCP_CANCELLED = true,
+  MCP_CONFIG_CHANGED = true,
+  MCP_EXECUTION_UNKNOWN = true,
+  MCP_FORBIDDEN = true,
+  MCP_HEADER_MISMATCH = true,
+  MCP_HTTP_ERROR = true,
+  MCP_INTERNAL_ERROR = true,
+  MCP_INVALID_ARGUMENTS = true,
+  MCP_INVALID_CURSOR = true,
+  MCP_INVALID_PARAMS = true,
+  MCP_INVALID_SERVER = true,
+  MCP_NETWORK_ERROR = true,
+  MCP_PAGE_LIMIT = true,
+  MCP_PROTOCOL_ERROR = true,
+  MCP_RPC_ERROR = true,
+  MCP_SESSION_EXPIRED = true,
+  MCP_SSE_DISCONNECTED = true,
+  MCP_TIMEOUT = true,
+  MCP_TOOL_ERROR = true,
+  MCP_TOOL_NOT_ALLOWED = true,
+  MCP_UNAUTHORIZED = true,
+  MCP_UNSUPPORTED_PROTOCOL = true,
+}
+
+local function mcpServerName(server)
+  local name = tostring(server.name or "")
+  return name ~= "" and name or S.ai_unnamed
+end
+
+local function mcpServerIndex(servers, id)
+  for index, server in ipairs(servers) do
+    if server.id == id then return index end
+  end
+end
+
+local function mcpOrigin(url)
+  local ok, uri = pcall(function() return URI(tostring(url or "")) end)
+  if not ok then return nil end
+  local scheme = tostring(uri.getScheme() or ""):lower()
+  local host = uri.getHost()
+  if not host or (scheme ~= "https" and scheme ~= "http") then return nil end
+  local port = uri.getPort()
+  local defaultPort = scheme == "https" and 443 or 80
+  local suffix = port >= 0 and port ~= defaultPort and (":" .. port) or ""
+  -- 仅由 scheme、host、port 构建摘要，原始地址可能含凭据。
+  return scheme .. "://" .. tostring(host):lower() .. suffix
+end
+
+local function mcpCatalogAge(seconds)
+  if type(seconds) ~= "number" or not (seconds >= 0 and seconds < math.huge) then return S.ai_mcp_unknown_value end
+  if seconds < 60 then return S.ai_mcp_age_seconds:format(math.floor(seconds)) end
+  if seconds < 3600 then return S.ai_mcp_age_minutes:format(math.floor(seconds / 60)) end
+  if seconds < 86400 then return S.ai_mcp_age_hours:format(math.floor(seconds / 3600)) end
+  return S.ai_mcp_age_days:format(math.floor(seconds / 86400))
+end
+
+local function mcpAction(id, text, background, foreground)
+  return {
+    MaterialButton, id = id, text = text,
+    textSize = "12sp", allCaps = false,
+    styleAttr = "?attr/materialButtonTonalStyle",
+    minWidth = "48dp", minHeight = "48dp",
+    paddingLeft = "8dp", paddingRight = "8dp", includeFontPadding = false,
+    layout_width = "match", layout_height = "wrap",
+    BackgroundTintList = background and ColorStateList.valueOf(background),
+    textColor = foreground,
+  }
+end
+
+local function mcpActionPair(first, second)
+  first.layout_width, first.layout_weight, first.layout_marginEnd = "0dp", 1, "8dp"
+  second.layout_width, second.layout_weight = "0dp", 1
+  return {
+    LinearLayout, orientation = "horizontal", layout_width = "match", layout_height = "wrap",
+    first, second,
+  }
+end
+
+local function showMcpProjectAccess(projectPath, server, isCurrent, onSaved, freshlyListed)
+  local visibility = MCPClient.getProjectVisibility(projectPath, server)
+  local tools = visibility.tools
+  if #tools == 0 and visibility.enabled and freshlyListed
+      and MCPClient.getServerStatus(server, projectPath).state ~= "unauthorized" then
+    tools = freshlyListed
+  end
+  local rows = {
+    LinearLayout, orientation = "vertical", padding = "16dp",
+    layout_width = "match", layout_height = "wrap",
+    {
+      Switch, id = "serverEnabled", text = S.ai_mcp_project_enable_server,
+      checked = visibility.enabled, minHeight = "48dp",
+      layout_width = "match", layout_height = "wrap",
+    },
+    {
+      MaterialTextView, text = S.ai_mcp_project_tools,
+      textSize = "14sp", textStyle = "bold", textColor = ColorOnSurface,
+      layout_marginTop = "12dp", layout_marginBottom = "4dp",
+    },
+  }
+  if #tools == 0 then
+    rows[#rows + 1] = {
+      MaterialTextView, text = S.ai_mcp_project_tools_empty,
+      textSize = "13sp", textColor = ColorText,
+    }
+  end
+  for index, tool in ipairs(tools) do
+    rows[#rows + 1] = {
+      MaterialCheckBox, id = "mcpTool" .. index, text = tool,
+      checked = not visibility.disabledTools[tool], minHeight = "48dp",
+      layout_width = "match", layout_height = "wrap",
+    }
+  end
+
+  local views = {}
+  local content = loadlayout({ ScrollView, layout_width = "match", layout_height = "wrap", rows }, views)
+  local function setToolsEnabled(enabled)
+    for index in ipairs(tools) do views["mcpTool" .. index].setEnabled(enabled) end
+  end
+  setToolsEnabled(visibility.enabled)
+  views.serverEnabled.setOnCheckedChangeListener(function(_, enabled) setToolsEnabled(enabled) end)
+
+  local dialog = MaterialAlertDialogBuilder(activity)
+    .setTitle(S.ai_mcp_project_access_title:format(mcpServerName(server)))
+    .setView(content)
+    .setPositiveButton(S.ai_save, nil)
+    .setNegativeButton(S.ai_cancel, nil)
+    .create()
+  dialog.setOnShowListener(function()
+    local positive = dialog.getButton(-1)
+    if not positive then return end
+    positive.setOnClickListener(function()
+      if not isCurrent() then
+        dialog.dismiss()
+        print(S.ai_mcp_project_changed)
+        return
+      end
+      -- 目录可能暂时缺少工具，保留不可见的禁用项，不修改核心返回的快照。
+      local latest = MCPClient.getProjectVisibility(projectPath, server)
+      local disabledTools = {}
+      for tool, disabled in pairs(latest.disabledTools) do disabledTools[tool] = disabled end
+      for index, tool in ipairs(tools) do
+        local disabled = not views["mcpTool" .. index].isChecked()
+        if disabled ~= (visibility.disabledTools[tool] == true) then
+          disabledTools[tool] = disabled and true or nil
+        end
+      end
+      local enabled = views.serverEnabled.isChecked()
+      if enabled == visibility.enabled then enabled = latest.enabled end
+      if not MCPClient.setProjectVisibility(projectPath, server, enabled, disabledTools) then
+        print(S.ai_mcp_access_save_failed)
+        return
+      end
+      dialog.dismiss()
+      onSaved()
+    end)
+  end)
+  dialog.show()
+end
+
 showSettings = function()
   local autoApprove = this.getSharedData("ai_auto_approve", "0") == "1"
 
@@ -1183,17 +1364,156 @@ showSettings = function()
 
   -- ─── MCP 服务器管理 ──
 
-  local function renderMcpList()
+  local renderMcpList
+  local function currentMcpProject()
+    local path = AgentChat.getCurrentProjectPath()
+    return path ~= "" and path or nil
+  end
+
+  local function settingsAreShowing()
+    return isActivityAlive() and settingsDialog and settingsDialog.isShowing()
+  end
+
+  local function replaceMcpServers(servers)
+    -- 保存设置可能同步取消请求；先作废旧行的回调。
+    local generation = mcpRenderGeneration
+    mcpRenderGeneration = generation + 1
+    if not MCPClient.setServers(servers) then
+      mcpRenderGeneration = generation
+      print(S.ai_mcp_config_save_failed)
+      return false
+    end
+    renderMcpList()
+    return true
+  end
+
+  local function showMcpEditor(existing)
+    local generation = mcpRenderGeneration
+    local inViews = {}
+    local form = { LinearLayout, orientation = "vertical", padding = "20dp",
+      layout_width = "match", layout_height = "wrap" }
+    if existing then
+      form[#form + 1] = {
+        MaterialTextView, text = mcpOrigin(existing.url) or S.ai_mcp_address_unavailable,
+        textSize = "13sp", textColor = ColorText,
+      }
+    else
+      form[#form + 1] = {
+        EditText, id = "nameInput", hint = S.ai_name_hint,
+        layout_width = "match", layout_height = "wrap", minHeight = "48dp",
+        textSize = "14sp", singleLine = true,
+      }
+    end
+    form[#form + 1] = {
+      EditText, id = "urlInput", hint = existing and S.ai_mcp_edit_url_hint or S.ai_url_hint,
+      layout_width = "match", layout_height = "wrap", minHeight = "48dp",
+      textSize = "14sp", singleLine = true, inputType = 0x11,
+      layout_marginTop = "8dp",
+    }
+    if existing then
+      form[#form + 1] = {
+        MaterialCheckBox, id = "replaceHeaders", text = S.ai_mcp_replace_headers,
+        layout_width = "match", layout_height = "wrap", minHeight = "48dp",
+        layout_marginTop = "8dp",
+      }
+    end
+    form[#form + 1] = {
+      EditText, id = "headerInput", hint = S.ai_headers_hint,
+      layout_width = "match", layout_height = "wrap",
+      textSize = "13sp", minLines = 2, maxLines = 4,
+      gravity = "top", inputType = 0xA0001, -- 多行，不向输入法提供拼写建议。
+      layout_marginTop = "8dp",
+    }
+    local formContent = loadlayout({
+      ScrollView, layout_width = "match", layout_height = "wrap", fillViewport = true,
+      form,
+    }, inViews)
+    if existing then
+      inViews.headerInput.setEnabled(false)
+      inViews.replaceHeaders.setOnCheckedChangeListener(function(_, checked)
+        inViews.headerInput.setEnabled(checked)
+      end)
+    end
+    local editor = MaterialAlertDialogBuilder(activity)
+      .setTitle(existing and S.ai_mcp_edit_server:format(mcpServerName(existing)) or S.ai_add_mcp)
+      .setView(formContent)
+      .setPositiveButton(S.ai_save, nil)
+      .setNegativeButton(S.ai_cancel, nil)
+      .create()
+    editor.setOnShowListener(function()
+      local positive = editor.getButton(-1)
+      if not positive then return end
+      positive.setOnClickListener(function()
+        if generation ~= mcpRenderGeneration or not settingsAreShowing() then editor.dismiss() return end
+        local servers = MCPClient.getServers()
+        local serverIndex = existing and mcpServerIndex(servers, existing.id)
+        if existing and not serverIndex then
+          editor.dismiss()
+          renderMcpList()
+          return
+        end
+        local previous = servers[serverIndex]
+        local name = previous and previous.name or fieldText(inViews.nameInput)
+        local url = fieldText(inViews.urlInput)
+        if url == "" and previous then url = previous.url end
+        if not previous and (name == "" or url == "") then
+          print(S.ai_name_url_required)
+          return
+        end
+        local headers = previous and previous.headers or {}
+        local replace = not previous or inViews.replaceHeaders.isChecked()
+        if previous and url == previous.url and not replace then editor.dismiss() return end
+        if replace then
+          headers = {}
+          for line in fieldText(inViews.headerInput):gmatch("[^\r\n]+") do
+            if line:find("%S") then
+              local key, value = line:match("^%s*([^:%s]+)%s*:%s*(.-)%s*$")
+              if not key or not key:match("^[!#$%%&'*+.^_`|~%w%-]+$") then
+                inViews.headerInput.setError(S.ai_mcp_headers_invalid)
+                return
+              end
+              headers[key] = value
+            end
+          end
+        end
+        if not MCPClient.validateServer({ url = url, headers = headers }) then
+          inViews.urlInput.setError(S.ai_mcp_url_invalid)
+          return
+        end
+        if previous and not replace and next(headers) and url ~= previous.url then
+          local oldOrigin = mcpOrigin(previous.url)
+          if not oldOrigin or oldOrigin ~= mcpOrigin(url) then
+            inViews.urlInput.setError(S.ai_mcp_headers_origin)
+            return
+          end
+        end
+        local server = {}
+        for key, value in pairs(previous or {}) do server[key] = value end
+        if not previous then server.name = name end
+        server.url, server.headers = url, headers
+        servers[serverIndex or #servers + 1] = server
+        if replaceMcpServers(servers) then editor.dismiss() end
+      end)
+    end)
+    editor.show()
+  end
+
+  renderMcpList = function()
     mcpRenderGeneration = mcpRenderGeneration + 1
     local renderGeneration = mcpRenderGeneration
+    local projectPath = currentMcpProject()
     local mcpList = dlgViews.mcpList
-    if not mcpList then return end
     mcpList.removeAllViews()
     local servers = MCPClient.getServers()
-    for i, server in ipairs(servers) do
+    if #servers == 0 then
+      mcpList.addView(loadlayout({
+        MaterialTextView, text = S.ai_mcp_empty,
+        textSize = "13sp", textColor = ColorText,
+        layout_width = "match", layout_height = "wrap",
+      }, {}, LinearLayout.LayoutParams))
+    end
+    for _, server in ipairs(servers) do
       local serverItem = server
-      local sname = tostring(server.name or S.ai_unnamed)
-      local surl = tostring(server.url or "")
       local rowViews = {}
       -- 第三个参数用 LinearLayout.LayoutParams，根视图的 margin 才会留下。
       local row = loadlayout({
@@ -1216,181 +1536,136 @@ showSettings = function()
           paddingBottom = "10dp",
           {
             MaterialTextView,
-            text = sname,
+            text = mcpServerName(serverItem),
             textSize = "14sp",
             textStyle = "bold",
             textColor = ColorOnSurface,
-            singleLine = true,
           },
           {
             MaterialTextView,
-            text = surl,
+            id = "addressTv",
+            text = mcpOrigin(serverItem.url) or S.ai_mcp_address_unavailable,
             textSize = "12sp",
             textColor = ColorText,
-            singleLine = true,
           },
           {
             MaterialTextView,
             id = "statusTv",
-            text = "",
-            textSize = "11sp",
-            textColor = ColorText,
-            visibility = "gone",
+            textSize = "13sp", textStyle = "bold", textColor = ColorOnSurface,
+            layout_marginTop = "8dp",
           },
           {
-            LinearLayout,
-            orientation = "horizontal",
-            gravity = "right",
-            layout_width = "match",
-            layout_height = "wrap",
-            layout_marginTop = "8dp",
-            {
-              MaterialButton,
-              id = "testBtn",
-              text = S.ai_test,
-              textSize = "12sp",
-              allCaps = false,
-              minWidth = "0dp",
-              minHeight = "0dp",
-              paddingLeft = "14dp",
-              paddingRight = "14dp",
-              paddingTop = "0dp",
-              paddingBottom = "0dp",
-              includeFontPadding = false,
-              layout_width = "wrap",
-              layout_height = "34dp",
-              layout_marginRight = "8dp",
-              BackgroundTintList = ColorStateList.valueOf(ColorSecondaryContainer),
-              textColor = ColorOnSecondaryContainer,
-            },
-            {
-              MaterialButton,
-              id = "delBtn",
-              text = S.ai_delete,
-              textSize = "12sp",
-              allCaps = false,
-              minWidth = "0dp",
-              minHeight = "0dp",
-              paddingLeft = "14dp",
-              paddingRight = "14dp",
-              paddingTop = "0dp",
-              paddingBottom = "0dp",
-              includeFontPadding = false,
-              layout_width = "wrap",
-              layout_height = "34dp",
-              BackgroundTintList = ColorStateList.valueOf(ColorErrorContainer),
-              textColor = ColorOnErrorContainer,
-            },
+            MaterialTextView,
+            id = "catalogTv",
+            textSize = "12sp",
+            textColor = ColorText,
           },
+          {
+            MaterialTextView,
+            id = "failureTv",
+            textSize = "12sp", textColor = ColorError,
+            visibility = "gone",
+            layout_marginBottom = "4dp",
+          },
+          mcpActionPair(mcpAction("testBtn", S.ai_test), mcpAction("refreshBtn", S.ai_mcp_refresh_tools)),
+          mcpAction("projectBtn", S.ai_mcp_project_access),
+          mcpActionPair(mcpAction("editBtn", S.ai_edit),
+            mcpAction("delBtn", S.ai_delete, ColorErrorContainer, ColorOnErrorContainer)),
         },
       }, rowViews, LinearLayout.LayoutParams)
 
-      local statusTv = rowViews.statusTv
-      local testBtn = rowViews.testBtn
-      testBtn.onClick = function()
-        testBtn.setEnabled(false)
-        testBtn.setText(S.ai_mcp_testing)
-        statusTv.setText(S.ai_mcp_testing)
-        statusTv.setTextColor(ColorText)
-        statusTv.setVisibility(VISIBLE)
-        MCPClient.testServerAsync(serverItem, function(ok, msg)
-          if renderGeneration ~= mcpRenderGeneration
-              or not settingsDialog or not settingsDialog.isShowing() then return end
-          pcall(function()
-            testBtn.setEnabled(true)
-            testBtn.setText(S.ai_test)
-            statusTv.setText(ok and S.ai_mcp_connected or S.ai_mcp_failed)
-            statusTv.setTextColor(ok and ColorPrimary or ColorError)
-            local feedback = tostring(msg or (ok and S.ai_mcp_connected or S.ai_mcp_failed))
-            print(sname .. ": " .. feedback)
-          end)
-        end)
-      end
-      rowViews.delBtn.onClick = function()
-        local compact = {}
-        for idx, s in ipairs(servers) do
-          if idx ~= i then compact[#compact + 1] = s end
+      local pending, canRefresh, freshlyListed
+      local function paintStatus(completed)
+        local status = MCPClient.getServerStatus(serverItem, projectPath)
+        -- 刷新成功可以即时显示，而零 TTL/no-store 不会成为可重用目录。
+        if (status.state == "idle" or status.state == "stale") and not status.errorCode
+            and type(completed) == "table" and completed.state == "ready"
+            and status.protocol == completed.protocol and status.transport == completed.transport then
+          status = completed
         end
-        MCPClient.setServers(compact)
-        MCPClient.refreshToolsAsync()
-        renderMcpList()
+        local stateLabel = S[MCP_STATE_LABELS[status.state] or "ai_mcp_unchecked"]
+        local disabled = status.state == "disabled"
+        local failed = status.state == "error" or status.state == "unauthorized"
+        local busy = pending and not disabled
+        local showFailure = not busy and not disabled and status.state ~= "refreshing"
+          and (failed or type(status.errorCode) == "string" and status.errorCode ~= "")
+        rowViews.statusTv.setText(busy and pending.label or stateLabel)
+        rowViews.statusTv.setTextColor(not busy and failed and ColorError or ColorOnSurface)
+        local protocol = type(status.protocol) == "string" and status.protocol:match("^%d%d%d%d%-%d%d%-%d%d$")
+          or S.ai_mcp_unknown_value
+        local transport = S[MCP_TRANSPORT_LABELS[status.transport] or "ai_mcp_unknown_value"]
+        local count = type(status.toolCount) == "number" and status.toolCount >= 0
+          and status.toolCount < math.huge and tostring(math.floor(status.toolCount)) or S.ai_mcp_unknown_value
+        rowViews.catalogTv.setText(S.ai_mcp_connection_info:format(protocol, transport) .. "\n"
+          .. S.ai_mcp_catalog_info:format(count, mcpCatalogAge(status.ageSeconds)))
+        if showFailure then
+          local phase = S[MCP_PHASE_LABELS[status.phase] or "ai_mcp_phase_unknown"]
+          local errorCode = MCP_ERROR_CODES[status.errorCode] and status.errorCode or "MCP_UNKNOWN_ERROR"
+          rowViews.failureTv.setText(S.ai_mcp_error_info:format(phase, errorCode))
+        end
+        rowViews.failureTv.setVisibility(showFailure and VISIBLE or GONE)
+        canRefresh = not pending and not disabled
+        rowViews.testBtn.setEnabled(canRefresh)
+        rowViews.refreshBtn.setEnabled(canRefresh)
       end
+      local function isCurrentRow(rebind)
+        if renderGeneration ~= mcpRenderGeneration or not settingsAreShowing() then return false end
+        if projectPath ~= currentMcpProject() then
+          if rebind then renderMcpList() end
+          return false
+        end
+        return true
+      end
+      local function runOperation(operation, label)
+        if not isCurrentRow(true) or not canRefresh then return end
+        local request = { label = label }
+        pending = request
+        paintStatus()
+        operation(serverItem, function(ok, _, completed, names)
+          if pending ~= request or not isCurrentRow() then return end
+          -- 只读核心构造的状态快照，忽略回调消息。
+          pending = nil
+          freshlyListed = ok == true and names or nil
+          paintStatus(ok == true and completed or nil)
+        end, projectPath)
+      end
+      rowViews.testBtn.setOnClickListener(function() runOperation(MCPClient.testServerAsync, S.ai_mcp_testing) end)
+      rowViews.refreshBtn.setOnClickListener(function() runOperation(MCPClient.refreshServerAsync, S.ai_mcp_refreshing) end)
+      rowViews.projectBtn.setOnClickListener(function()
+        if not isCurrentRow(true) then return end
+        if not projectPath then print(S.ai_mcp_project_required) return end
+        local names = freshlyListed
+        freshlyListed = nil
+        showMcpProjectAccess(projectPath, serverItem, function() return isCurrentRow(true) end, paintStatus, names)
+      end)
+      rowViews.editBtn.setOnClickListener(function()
+        if isCurrentRow(true) then showMcpEditor(serverItem) end
+      end)
+      rowViews.delBtn.setOnClickListener(function()
+        if not isCurrentRow(true) then return end
+        MaterialAlertDialogBuilder(activity)
+          .setTitle(S.ai_delete)
+          .setMessage(S.ai_mcp_confirm_delete:format(mcpServerName(serverItem)))
+          .setPositiveButton(S.ai_delete, function()
+            if not isCurrentRow(true) then return end
+            local latest = MCPClient.getServers()
+            local index = mcpServerIndex(latest, serverItem.id)
+            if index then
+              table.remove(latest, index)
+              replaceMcpServers(latest)
+            else
+              renderMcpList()
+            end
+          end)
+          .setNegativeButton(S.ai_cancel, nil)
+          .show()
+      end)
+      paintStatus()
       mcpList.addView(row)
     end
   end
 
-  dlgViews.btnAddMcp.onClick = function()
-    local inViews = {}
-    local form = {
-      LinearLayout,
-      orientation = "vertical",
-      padding = "20dp",
-      {
-        EditText,
-        id = "nameInput",
-        hint = S.ai_name_hint,
-        layout_width = "match", layout_height = "wrap", minHeight = "42dp",
-        textSize = "14sp", singleLine = true,
-      },
-      {
-        EditText,
-        id = "urlInput",
-        hint = S.ai_url_hint,
-        layout_width = "match", layout_height = "wrap", minHeight = "42dp",
-        textSize = "14sp", singleLine = true,
-        layout_marginTop = "8dp",
-      },
-      {
-        EditText,
-        id = "headerInput",
-        hint = S.ai_headers_hint,
-        layout_width = "match", layout_height = "wrap",
-        textSize = "13sp", minLines = 2, maxLines = 4,
-        gravity = "top",
-        layout_marginTop = "8dp",
-      },
-    }
-    local formContent = loadlayout({
-      ScrollView, layout_width = "match", layout_height = "wrap", fillViewport = true,
-      form,
-    }, inViews)
-    local addDialog = MaterialAlertDialogBuilder(activity)
-      .setTitle(S.ai_add_mcp)
-      .setView(formContent)
-      .setPositiveButton(S.ai_ok, nil)
-      .setNegativeButton(S.ai_cancel, nil)
-      .create()
-    addDialog.setOnShowListener(function()
-      local positive = addDialog.getButton(-1) -- BUTTON_POSITIVE；校验失败时保留表单
-      if not positive then return end
-      positive.onClick = function()
-        local sname = inViews.nameInput.text:gsub("^%s*(.-)%s*$", "%1")
-        local surl = inViews.urlInput.text:gsub("^%s*(.-)%s*$", "%1")
-        local sheaders = inViews.headerInput.text
-        if sname == "" or surl == "" then
-          print(S.ai_name_url_required)
-          return
-        end
-        local headers = {}
-        for line in sheaders:gmatch("[^\r\n]+") do
-          local k, v = line:match("^%s*([^:%s]+)%s*:%s*(.*)%s*$")
-          if k then headers[k] = v end
-        end
-        local valid = MCPClient.validateServer({ url = surl, headers = headers })
-        if not valid then
-          print(S.ai_mcp_url_invalid)
-          return
-        end
-        local servers = MCPClient.getServers()
-        servers[#servers + 1] = { name = sname, url = surl, headers = headers }
-        MCPClient.setServers(servers)
-        MCPClient.refreshToolsAsync()
-        renderMcpList()
-        addDialog.dismiss()
-      end
-    end)
-    addDialog.show()
-  end
+  dlgViews.btnAddMcp.setOnClickListener(function() showMcpEditor() end)
 
   local function addPresetServer(name, url)
     local servers = MCPClient.getServers()
@@ -1401,17 +1676,15 @@ showSettings = function()
       end
     end
     servers[#servers + 1] = { name = name, url = url, headers = {} }
-    MCPClient.setServers(servers)
-    MCPClient.refreshToolsAsync()
-    renderMcpList()
+    replaceMcpServers(servers)
   end
 
-  dlgViews.btnAddCtx7.onClick = function()
+  dlgViews.btnAddCtx7.setOnClickListener(function()
     addPresetServer("context7", "https://mcp.context7.com/mcp")
-  end
-  dlgViews.btnAddDw.onClick = function()
+  end)
+  dlgViews.btnAddDw.setOnClickListener(function()
     addPresetServer("deepwiki", "https://mcp.deepwiki.com/mcp")
-  end
+  end)
 
   local function renderAuxModelValue()
     if not dlgViews.auxModelValue then return end

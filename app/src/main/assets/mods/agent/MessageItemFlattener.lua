@@ -135,16 +135,19 @@ function _M.flatten(messages, opts)
     end
   end
 
-  -- 3. 尾部错误卡片兜底（倒序查找用户最后一次请求错误）
+  -- 3. 错误恢复操作只属于最新用户回合。
   for messageIndex = #messages, 1, -1 do
     local message = messages[messageIndex]
-    if message.role == "user" and message.request_error then
-      cards[#cards + 1] = {
-        viewType = 5, -- TYPE_ERROR
-        stableId = "error_" .. tostring(messageIndex),
-        error = tostring(message.request_error),
-        messageIndex = messageIndex,
-      }
+    if message.role == "user" and not message.compressed_summary then
+      if message.request_error then
+        cards[#cards + 1] = {
+          viewType = 5, -- TYPE_ERROR
+          stableId = "error_" .. tostring(messageIndex),
+          error = tostring(message.request_error),
+          errorKind = message.request_error_kind,
+          messageIndex = messageIndex,
+        }
+      end
       break
     end
   end

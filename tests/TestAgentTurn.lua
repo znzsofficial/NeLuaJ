@@ -10,6 +10,9 @@ local agent = {
   isDestructiveTool = function() return false end,
   executeToolAsync = function(_, _, callback) callback("once", true); callback("twice", true) end,
   buildCompressedApiMessages = function() end,
+  captureContextOptions = function(path, checkpoint)
+    return { requestSnapshot = {}, mcpSnapshot = {}, checkpoint = checkpoint, projectPath = path }
+  end,
 }
 package.loaded["mods.agent.AgentChat"] = agent
 package.loaded["mods.agent.TodoManager"] = {}
@@ -171,6 +174,7 @@ assert(Session.messages()[1].content == "original")
 assert(not turn.retry(payload), "active requests cannot be retried twice")
 callbacks.onError("context too long")
 local originalError = request.request_error
+assert(turn.retryPayloadFor(request) == payload)
 local compressor
 agent.buildCompressedApiMessages = function(history, cb, force)
   assert(history == payload and force == true)
@@ -260,6 +264,7 @@ mutationService.configure(settings)
 assert(mutationService.recover().recovered)
 executor.configure({ scheduleTimeout = function() return noop end })
 agent.executeToolAsync = executor.executeToolAsync
+agent.normalizeToolName = executor.normalizeToolName
 settings.scheduler = function(work, done)
   local result = work()
   done(result)
@@ -300,6 +305,9 @@ assert(stoppedMessage.content:find("文件事务结果待确认", 1, true))
 assert(stoppedMessage.task_info.taskId == "task-write")
 assert(stoppedMessage.tool_ok == false and Session.messages()[4].tool_ok == false)
 assert(turn.hasPendingFileResult(), "a live file transaction must be checked before continuing")
+local stoppedGeneration = turn.generation()
+assert(not turn.compress() and not turn.compressAndRetry())
+assert(turn.generation() == stoppedGeneration and not turn.isActive(), "compaction invalidated the pending write")
 assert(Session.messages()[4].content == res.string.ai_stopped)
 callbacks.onError("cancelled") -- stale network cancellation must not invalidate the file owner
 local fact = { transactionId = "tx", outcome = "committed" }
@@ -313,14 +321,17 @@ assert(stoppedMessage.content == "committed after stop")
 print("PASS stopped file result updates its original placeholder exactly once")
 
 reset(nil)
-callbacks.onToolCalls({ { id = "timeout", name = "create_file", arguments = "{}" },
+local legacyWrite = { id = "timeout", name = "write_file", arguments = "{}" }
+callbacks.onToolCalls({ legacyWrite,
   { id = "remaining", name = "read_file", arguments = "{}" } }, "")
-executionOptions.onWaitEnd({ taskId = "task-write", waitState = "timed_out", fileMutation = true })
+assert(legacyWrite.name == "create_file")
+executionOptions.onWaitEnd({ taskId = "task-write", waitState = "timed_out" })
 assert(not turn.isActive() and #Session.messages() == 4)
 assert(Session.messages()[3].content:find("等待超时", 1, true))
+assert(Session.messages()[3].content:find("文件事务结果待确认", 1, true))
 late("committed", true, fact, { taskId = "task-write" })
 assert(Session.messages()[3].file_result == fact and #Session.messages() == 4)
-print("PASS timeout pairs remaining calls and never resumes the model")
+print("PASS timeout of a normalized write alias preserves the pending fact and never resumes the model")
 
 reset(nil)
 callbacks.onToolCalls({ { id = "stale", name = "create_file", arguments = "{}" } }, "")
@@ -472,17 +483,104 @@ callbacks.onError("cancelled")
 assert(Session.messages()[2].continuation_state == "stopped")
 
 local stoppedSummary
-agent.buildCompressedApiMessages = function(_, done)
+local saves, applied = 0, nil
+agent.captureCheckpointBasis = function(id, path, messages)
+  assert(path == "/proj" and id == "conv" and messages ~= Session.messages() and messages[1].content == "hello")
+  return { revision = "test" }
+end
+agent.saveCheckpoint = function(id, path, candidate, basis, messages)
+  assert(path == "/proj" and id == "conv" and messages == Session.messages() and basis.revision == "test")
+  saves = saves + 1
+  return true, candidate
+end
+Session.setCheckpoint = function(value) applied = value end
+res.string.ai_compress_done = "checkpoint covers %d"
+agent.buildCompressedApiMessages = function(_, done, _, context)
+  context.onSummaryStart()
   stoppedSummary = done
   return { cancel = function() requestCancellations = requestCancellations + 1 end }
 end
 assert(turn.compress())
 turn.requestStop()
 assert(requestCancellations == 2 and not turn.isActive())
-stoppedSummary({{role="system",content="system"},{role="user",content="late summary"}}, true)
-assert(Session.messages()[1].content == "hello")
+stoppedSummary({}, true, {through=1, summary="late summary"})
+assert(Session.messages()[1].content == "hello" and saves == 0)
 assert(turn.compress(), "a stopped summary must not block a fresh one")
-stoppedSummary({{role="system",content="system"},{role="user",content="fresh summary"}}, true)
-assert(Session.messages()[1].content == "fresh summary" and not turn.isActive())
-print("PASS stop cancels the owned model request and prevents a late summary from replacing the conversation")
+stoppedSummary({}, true, {through=1, summary="fresh summary"})
+assert(Session.messages()[1].content == "hello" and saves == 1 and applied.summary == "fresh summary")
+assert(not turn.isActive())
+print("PASS stop cancels the owned summary and successful compression keeps the original messages")
+
+turn.invalidate()
+local latest = { role = "user", content = "Inspect both files" }
+Session.activate({ id = "round", messages = { latest } }, "/proj")
+local sentRequests, toolsRun, rebuilds = {}, 0, 0
+agent.shouldAutoApprove = function() return true end
+agent.classifyParallelBatch = function() return nil end
+agent.executeToolAsync = function(_, _, done)
+  toolsRun = toolsRun + 1
+  done("file contents", true, nil, nil, { kind = "file", version = "current" })
+end
+agent.sendStream = function(history, options)
+  callbacks = options
+  sentRequests[#sentRequests + 1] = { history = history, model = options.requestSnapshot }
+end
+agent.buildCompressedApiMessages = function(history, done, _, context)
+  assert(history[1].content == "frozen editor\nInspect both files")
+  assert(latest.content == "Inspect both files")
+  if context.overflow then
+    assert(context.overflowUsed == 5000 and #history == 3 and history[3].tool_call_id == "read-1")
+    rebuilds = rebuilds + 1
+    history = { history[1], history[2], { role = "tool", content = "shorter contents", tool_call_id = "read-1" } }
+  end
+  done(history, false)
+end
+turn.send(false, "frozen editor\nInspect both files")
+callbacks.onToolCalls({{ id = "read-1", name = "read_file", arguments = "{}" }}, "")
+assert(#sentRequests == 2 and toolsRun == 1 and Session.messages()[3].file_read.version == "current")
+callbacks.onPrepared({ used = 5000 })
+callbacks.onUsage({ protocol = "anthropic", input_tokens=40, cache_read_input_tokens=15, cache_creation_input_tokens=5 })
+assert(Session.usageRecord().reportedInputTokens == 60 and Session.usageRecord().reportedRequests == 1)
+callbacks.onError("context limit", { code = "context_overflow" })
+assert(#sentRequests == 3 and rebuilds == 1 and sentRequests[2].model == sentRequests[3].model)
+assert(sentRequests[3].history[3].content == "shorter contents" and Session.messages()[3].content == "file contents")
+callbacks.onPrepared({ used = 3200 })
+callbacks.onError("still too large", { code = "context_overflow" })
+assert(#sentRequests == 3 and rebuilds == 1 and toolsRun == 1 and not turn.isActive())
+assert(latest.request_error == "still too large" and latest.request_error_kind == "context_overflow")
+print("PASS a provider overflow rebuilds one frozen request without running the completed tool again")
+
+local forcedContext
+agent.buildCompressedApiMessages = function(history, done, force, context)
+  forcedContext = force and context
+  done(history, true) -- Existing checkpoint reused; nothing new to send.
+end
+assert(turn.compressAndRetry())
+assert(forcedContext and forcedContext.manualRetry.used == 3200 and not forcedContext.manualRetry.transient)
+assert(#sentRequests == 3 and not turn.isActive() and latest.request_error == "still too large")
+print("PASS forced recovery uses the last failed estimate and a checkpoint reuse leaves the error card intact")
+
+turn.invalidate()
+local edited = { role = "user", content = "old goal", evidence = { value = "before" } }
+local user = { role = "user", content = "latest goal" }
+Session.activate({ id = "edit", messages = { edited, { role = "assistant", content = "earlier answer" }, user } }, "/proj")
+agent.captureCheckpointBasis = function(_, _, original)
+  assert(original[1].content == "old goal" and original[1].evidence.value == "before")
+  assert(original[3].content == "latest goal", "temporary editor content reached durable basis")
+  return {}
+end
+agent.saveCheckpoint = function(_, _, _, _, live)
+  assert(live[1].content == "changed")
+  return false, "checkpoint_history_changed"
+end
+agent.buildCompressedApiMessages = function(history, done, _, context)
+  assert(history[3].content == "private editor copy\nlatest goal")
+  edited.content, edited.evidence.value = "changed", "after"
+  context.onSummaryStart()
+  done({{role="user",content="stale compressed request"}}, true, {through=2, summary="stale"})
+end
+turn.send(false, "private editor copy\nlatest goal")
+assert(#sentRequests == 3 and not turn.isActive(), "stale checkpoint was sent")
+assert(Session.messages()[1] == edited and user.request_error_kind == "context_changed")
+print("PASS async compaction takes its basis from the frozen original and never sends stale summaries")
 print("ALL-PASS")

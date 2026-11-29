@@ -50,8 +50,9 @@ end
 executor.executeToolAsync("get_env_info", {}, function() delivered = delivered + 1 end)
 check("synchronous completion never registers a ghost job", delivered == 1 and next(jobs) == nil)
 
+local route = { server = {}, tool = "tool" }
 executor.configure({
-  findMcpServer = function() return {} end,
+  resolveMcpTool = function() return route end,
   callMcpToolAsync = function(_, _, _, done)
     callback = done
     return { cancel = function() done(false, "cancelled synchronously") end }
@@ -63,15 +64,41 @@ check("reentrant cancel callback is suppressed before native cancellation", deli
 callback(true, "duplicate")
 check("duplicate callback cannot revive a cancelled task", delivered == 1 and next(jobs) == nil)
 
+local snapshot, resolved, invoked = {}, 0, 0
+local raw = '{"items":[],"selection":null}'
 executor.configure({
-  findMcpServer = function() return {} end,
-  callMcpToolAsync = function(_, _, _, done)
+  resolveMcpTool = function(name, scope, captured)
+    assert(name == "mcp__server__tool" and scope == "/project" and captured == snapshot)
+    resolved = resolved + 1
+    return route
+  end,
+  callMcpToolAsync = function(server, name, _, done, options)
+    assert(server == route.server and name == route.tool and options.route == route)
+    assert(options.projectPath == "/project" and options.snapshot == snapshot and options.rawArguments == raw)
+    invoked = invoked + 1
     done(true, "sync")
     return { cancel = function() end }
   end,
 })
-executor.executeToolAsync("mcp::server::tool", {}, function() delivered = delivered + 1 end)
+local mcpOptions = { scope = { projectPath = "/project" }, mcpSnapshot = snapshot, rawArguments = raw,
+  mcpToolNames = { mcp__server__tool = true } }
+executor.executeToolAsync("mcp__server__tool", {}, function() delivered = delivered + 1 end, mcpOptions)
 check("synchronous MCP completion never registers a ghost job", delivered == 2 and next(jobs) == nil)
+mcpOptions.mcpToolNames = {}
+local denied
+executor.executeToolAsync("mcp__server__tool", {}, function(_, ok) denied = ok end, mcpOptions)
+check("unadvertised MCP tools cannot use a live route", denied == false and resolved == 1 and invoked == 1)
+
+executor.configure({ platformExecute = function()
+  return "read text", true, nil, { scopeId = "/project", path = "/project/main.lua", kind = "file", version = "read-version" }
+end })
+xTask = function(work, done) done(work()); return { cancel = function() end } end
+local readFact
+executor.executeToolAsync("read_file", {path="main.lua"}, function(text, ok, mutation, _, evidence)
+  assert(text == "read text" and ok and mutation == nil)
+  readFact = evidence
+end)
+check("read evidence stays separate from mutation results", readFact and readFact.version == "read-version")
 local service = require('mods.files.FileMutationService')
 local token, writes, synced = nil, 0, 0
 local cfg = {
@@ -97,6 +124,24 @@ end)
 check("path resolution failures reach callback once", calls == 1 and failedOk == false
   and failure:find("EACCES", 1, true) and next(jobs) == nil)
 cfg.resolve=function(path) return path end
+local publishAttempts = 0
+cfg.backend.execute = function(_, _, request)
+  publishAttempts = publishAttempts + 1
+  return {transactionId=request.transactionId,outcome='rejected',changes={},warnings={},
+    error={code='EACCES',message='EACCES: permission denied'}}
+end
+local writeArgs = {path='/p/a',content='new',old='old',new='new',
+  patch='<<<<<<< SEARCH\nold\n=======\nnew\n>>>>>>> REPLACE'}
+for _, name in ipairs({'create_file','apply_patch','replace_in_file','append_file'}) do
+  local text, ok, result = executor.executeTool(name, writeArgs)
+  assert(ok == false and result.error.code == 'EACCES' and text:find('EACCES: permission denied',1,true), name)
+end
+local observe = cfg.backend.observe
+cfg.backend.observe = function() error('EIO reading original') end
+local text, ok, rejected = executor.executeTool('append_file', writeArgs)
+cfg.backend.observe = observe
+check('native write errors survive dispatch and append does not publish an unreadable original',
+  ok == false and rejected.outcome == 'rejected' and text:find('EIO reading original',1,true) and publishAttempts == 4)
 cfg.scheduler = function() error("executor unavailable") end
 executor.executeToolAsync("create_file", {path='/p/a'}, function(text, ok)
   failure, failedOk, calls = text, ok, calls + 1

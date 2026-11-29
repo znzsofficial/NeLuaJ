@@ -66,11 +66,24 @@ file = { readall = function(path) return disk[path] end }
 local Service = require "mods.project.ProjectPersistence"
 local exists = { ["/Projects/A"] = true }
 local failRecent = true
+local failMcp, mcpReady = true, false
 local options = {
   exists = function(path) return exists[path] == true end,
-  move = function(old, new) exists[old], exists[new] = nil, true; return "ok" end,
+  move = function(old, new)
+    if old == "/Projects/A" then assert(mcpReady, "MCP permissions must publish before moving the directory") end
+    exists[old], exists[new] = nil, true
+    return "ok"
+  end,
   conversations = CS, agentStorage = Storage,
   recent = { rename = function() if failRecent then return false, "injected_recent_failure" end; return true end },
+  reassociateMcp = function(old, new)
+    if old == "/Projects/A" then
+      assert(new == "/Projects/B")
+      if failMcp then return false, "mcp_visibility_write_failed" end
+      mcpReady = true
+    end
+    return true
+  end,
 }
 
 -- A failed alias write must reject before the project directory is moved.
@@ -104,8 +117,13 @@ print("PASS late failure reports partial result with preserved originals and pen
 failRecent = false
 Service = assert(loadfile(assets .. "mods/project/ProjectPersistence.lua"))()
 ok, detail = Service.resumePending(options)
+assert(not ok and detail.stage == "mcp_visibility" and detail.error == "mcp_visibility_write_failed" and detail.retryable)
+assert(exists["/Projects/A"] and not exists["/Projects/B"] and not mcpReady)
+print("PASS MCP permission publication failure keeps the original project available for retry")
+failMcp = false
+ok, detail = Service.resumePending(options)
 assert(ok and detail.stage == "complete" and not KV.exists("project_migrations", "pending_rename"))
-assert(detail.completed and not exists["/Projects/A"] and exists["/Projects/B"])
+assert(detail.completed and mcpReady and not exists["/Projects/A"] and exists["/Projects/B"])
 assert(#CS.loadIndex(true) == 2)
 assert(stale.save(rec.id, { { role = "user", content = "late save" } }, "/Projects/A"))
 assert(CS.loadIndex(true)[1].projectPath == "/Projects/B")

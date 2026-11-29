@@ -7,7 +7,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 class McpUiCallTest {
     @Test(timeout = 5000) fun timedOutQueuedCallbackCannotRunLater() {
@@ -21,23 +23,66 @@ class McpUiCallTest {
         assertEquals(1, released.get())
     }
 
+    @Test fun queuedCallbackChecksTheDeadlineBeforeTheWaiterReturnsFromPosting() {
+        val released = AtomicInteger()
+        val calls = AtomicInteger()
+        var now = 0L
+        val task = McpUiCall({ released.incrementAndGet() }, nanoTime = { now }) { calls.incrementAndGet() }
+        try {
+            task.await(20, post = { callback ->
+                now = TimeUnit.MILLISECONDS.toNanos(20)
+                callback.run()
+                assertEquals(0, calls.get())
+                assertEquals(1, released.get())
+            }) { false }
+            fail("Expected timeout")
+        } catch (_: TimeoutException) { }
+        task.run()
+        assertEquals(1, released.get())
+    }
+
+    @Test fun queuedCallbackChecksCancellationBeforeTheWaiterCanAbandonIt() {
+        val released = AtomicInteger()
+        val calls = AtomicInteger()
+        val cancelled = AtomicBoolean(false)
+        val task = McpUiCall({ released.incrementAndGet() }) { calls.incrementAndGet() }
+        try {
+            task.await(1000, post = { callback ->
+                cancelled.set(true)
+                callback.run()
+                assertEquals(0, calls.get())
+                assertEquals(1, released.get())
+            }) { cancelled.get() }
+            fail("Expected cancellation")
+        } catch (_: CancellationException) { }
+        task.run()
+        assertEquals(1, released.get())
+    }
+
     @Test(timeout = 5000) fun runningCallbackRetainsItsPinAfterWaitTimesOut() {
         val released = AtomicInteger()
         val entered = CountDownLatch(1)
         val resume = CountDownLatch(1)
-        val task = McpUiCall({ released.incrementAndGet() }) {
+        val now = AtomicLong()
+        val task = McpUiCall({ released.incrementAndGet() }, nanoTime = now::get) {
             entered.countDown()
             check(resume.await(3, TimeUnit.SECONDS))
             "finished"
         }
-        val ui = Thread(task).apply { start() }
+        var ui: Thread? = null
         try {
-            assertTrue(entered.await(1, TimeUnit.SECONDS))
-            try { task.await(20) { false }; fail("Expected timeout") } catch (_: TimeoutException) { }
+            try {
+                task.await(20, post = { callback ->
+                    ui = Thread(callback).apply { start() }
+                    assertTrue(entered.await(1, TimeUnit.SECONDS))
+                    now.set(TimeUnit.MILLISECONDS.toNanos(20))
+                }) { false }
+                fail("Expected timeout")
+            } catch (_: TimeoutException) { }
             task.abandon()
             assertEquals(0, released.get())
-        } finally { resume.countDown(); ui.join(1000) }
-        assertFalse(ui.isAlive)
+        } finally { resume.countDown(); ui?.join(1000) }
+        assertFalse(checkNotNull(ui).isAlive)
         assertEquals(1, released.get())
         task.run()
         assertEquals(1, released.get())
@@ -60,12 +105,10 @@ class McpUiCallTest {
     @Test fun successfulAndFailedCallbacksReleaseExactlyOnce() {
         val released = AtomicInteger()
         val success = McpUiCall({ released.incrementAndGet() }) { "ok" }
-        success.run()
-        assertEquals("ok", success.await(1000) { false })
+        assertEquals("ok", success.await(1000, post = { it.run() }) { false })
         success.abandon()
         val failure = McpUiCall({ released.incrementAndGet() }) { error("UI failed") }
-        failure.run()
-        try { failure.await(1000) { false }; fail("Expected failure") }
+        try { failure.await(1000, post = { it.run() }) { false }; fail("Expected failure") }
         catch (error: ExecutionException) { assertEquals("UI failed", error.cause?.message) }
         failure.abandon()
         assertEquals(2, released.get())

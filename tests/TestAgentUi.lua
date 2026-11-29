@@ -10,6 +10,12 @@ local function widget()
       return function(which) assert(which == -1); v.button = widget(); return v.button end
     elseif key == "setOnShowListener" then
       return function(fn) v.onShow = fn; return v end
+    elseif key == "setOnDismissListener" then
+      return function(fn) v.onDismiss = fn; return v end
+    elseif key == "setOnClickListener" then
+      return function(fn) v.onClick = fn end
+    elseif key == "setOnCheckedChangeListener" then
+      return function(fn) v.onCheckedChange = fn end
     elseif key == "show" then
       return function()
         dialogs[#dialogs + 1] = v
@@ -18,9 +24,16 @@ local function widget()
         return v
       end
     elseif key == "dismiss" then
-      return function() rawset(v, "isDismissed", true); return v end
+      return function()
+        rawset(v, "isDismissed", true)
+        local fn = rawget(v, "onDismiss")
+        if fn then fn() end
+        return v
+      end
     elseif key == "isShowing" then
       return function() return rawget(v, "shown") == true and not rawget(v, "isDismissed") end
+    elseif key == "setTitle" then
+      return function(title) v.title = title; return v end
     elseif key == "setMessage" then
       return function(message) v.message = message; return v end
     elseif key == "setItems" then
@@ -35,6 +48,18 @@ local function widget()
       return function(value) assert(type(value) == "number"); v.visibility = value end
     elseif key == "setText" then
       return function(text) v.text = text; return v end
+    elseif key == "setEnabled" then
+      return function(enabled) assert(type(enabled) == "boolean"); v.enabled = enabled end
+    elseif key == "setError" then
+      return function(text) v.errorText = text end
+    elseif key == "isChecked" then
+      return function() return v.checked == true end
+    elseif key == "setChecked" then
+      return function(checked)
+        v.checked = checked
+        local fn = rawget(v, "onCheckedChange")
+        if fn then fn(v, checked) end
+      end
     end
     return function() return v end
   end })
@@ -80,6 +105,7 @@ env.loadlayout = function(layout, ids)
     local view = widget()
     view.layoutNode = node
     view.text = node.text or ""
+    view.checked = node.checked == true
     if node.id then ids[node.id] = view end
     for i = 2, #node do build(node[i]) end
     return view
@@ -178,31 +204,221 @@ modules["mods.agent.ModelRegistry"] = loadModule("ModelRegistry")
 local settings = loadModule("SettingsUi")
 settings.configure(assert(captured["mods.agent.SettingsUi"]))
 assert(not pcall(settings.configure, {}))
-settings.showSettings()
-local settingsViews
-for _, ids in ipairs(layouts) do if ids.btnAddMcp then settingsViews = ids end end
-assert(settingsViews, "settings layout missing")
-settingsViews.btnAddMcp.onClick()
-assert(dialogs[#dialogs].button, "Add MCP did not bind the positive button")
-assert(type(dialogs[#dialogs].button.onClick) == "function")
-print("PASS Add MCP opens without a global DialogInterface")
-local pendingTest
-mcp.getServers = function()
-  return { { name = "demo", url = "https://example.com/mcp" } }
+do
+  local S = env.res.string
+  local english = {}
+  assert(loadfile(assets .. "res/string/en.lua", "t", english))()
+  for key, value in pairs(english) do if key:match("^ai_mcp_") then S[key] = value end end
+  local projectA, projectB = "/projects/a", "/projects/b"
+  local projectPath = projectA
+  agent.getCurrentProjectPath = function() return projectPath end
+  local function rowsSince(layoutIndex)
+    local rows = {}
+    for i = layoutIndex + 1, #layouts do
+      if layouts[i].testBtn then rows[#rows + 1] = layouts[i] end
+    end
+    return rows
+  end
+  local function recordPrints(action)
+    local original, messages = print, {}
+    _G.print = function(text) messages[#messages + 1] = text end
+    local ok, err = pcall(action)
+    _G.print = original
+    assert(ok, err)
+    return messages
+  end
+
+  local configured = {
+    { id = "demo", name = "demo", url = "https://hidden-user:hidden-password@example.com:443/mcp?token=private-query",
+      headers = { Authorization = "private-header" } },
+    { id = "other", name = "demo", url = "https://other.example.com/mcp", headers = {} },
+  }
+  local requests, statusReads, visibilityWrites = {}, {}, {}
+  local rules = { [projectA] = { demo = { enabled = true, disabledTools = { tool2 = true, retired = true } } } }
+  local tools = {}
+  for i = 1, 35 do tools[i] = "tool" .. i end
+  local status = {
+    demo = { state = "error", protocol = "2025-11-25", transport = "streamable_http", toolCount = #tools,
+      ageSeconds = 125, phase = "tools_list", errorCode = "MCP_TIMEOUT", detail = "private-body" },
+    other = { state = "stale", protocol = "2024-11-05", transport = "legacy_sse", toolCount = 1, ageSeconds = 3700 },
+  }
+  local onConfigSaved, rejectConfig, rejectVisibility
+  mcp.getServers = function() return { table.unpack(configured) } end
+  mcp.setServers = function(servers)
+    if rejectConfig then return nil, "private-storage-detail" end
+    for _, server in ipairs(servers) do server.id = server.id or server.name end
+    configured = servers
+    if onConfigSaved then onConfigSaved() end
+    return true
+  end
+  mcp.validateServer = function(server) return server.url:match("^https://") ~= nil end
+  mcp.getProjectVisibility = function(path, server)
+    local rule = rules[path] and rules[path][server.id]
+    return { enabled = not rule or rule.enabled, disabledTools = rule and rule.disabledTools or {},
+      tools = server.id == "demo" and tools or {} }
+  end
+  mcp.setProjectVisibility = function(path, server, enabled, disabledTools)
+    visibilityWrites[#visibilityWrites + 1] = { path, server.id }
+    if rejectVisibility then return nil, "private-storage-detail" end
+    rules[path] = rules[path] or {}
+    rules[path][server.id] = { enabled = enabled, disabledTools = disabledTools }
+    return true
+  end
+  mcp.getServerStatus = function(server, path)
+    statusReads[#statusReads + 1] = { server.id, path }
+    if not mcp.getProjectVisibility(path, server).enabled then return { state = "disabled", toolCount = 0 } end
+    return status[server.id] or { state = "idle", toolCount = 0 }
+  end
+  mcp.testServerAsync = function(server, done, path)
+    requests[#requests + 1] = { kind = "test", id = server.id, path = path, done = done }
+  end
+  mcp.refreshServerAsync = function(server, done, path)
+    requests[#requests + 1] = { kind = "refresh", id = server.id, path = path, done = done }
+  end
+  mcp.refreshToolsAsync = function() error("MCP settings must not refresh every server") end
+
+  local first = #layouts
+  settings.showSettings()
+  local settingsViews, settingsDialog = layouts[first + 1], dialogs[#dialogs]
+  local rows = rowsSince(first)
+  local demo, other = rows[1], rows[2]
+  assert(demo.testBtn.layoutNode.layout_marginEnd == "8dp" and demo.editBtn.layoutNode.layout_marginEnd == "8dp")
+  for _, action in ipairs({ demo.testBtn, demo.refreshBtn }) do
+    local button = action.layoutNode
+    assert(button.styleAttr == "?attr/materialButtonTonalStyle" and not button.BackgroundTintList and not button.textColor,
+      "MCP request buttons must use the theme's enabled and disabled colors")
+  end
+  assert(demo.addressTv.text == "https://example.com", "address exposed more than the server origin")
+  assert(demo.statusTv.text == S.ai_mcp_failed and demo.failureTv.visibility == 0)
+  assert(demo.failureTv.text == S.ai_mcp_error_info:format(S.ai_mcp_phase_tools_list, "MCP_TIMEOUT"))
+  assert(demo.catalogTv.text:find("2025-11-25 · Transport: Streamable HTTP", 1, true))
+  assert(demo.catalogTv.text:find("Tools: 35 · Catalog age: 2m", 1, true))
+  assert(other.statusTv.text == S.ai_mcp_stale and other.catalogTv.text:find("Legacy SSE", 1, true))
+
+  demo.testBtn.onClick()
+  demo.refreshBtn.onClick() -- Disabled target must not launch a second request.
+  assert(#requests == 1 and requests[1].kind == "test" and requests[1].id == "demo" and requests[1].path == projectA)
+  assert(demo.statusTv.text == S.ai_mcp_testing and not demo.testBtn.enabled and not demo.refreshBtn.enabled)
+  assert(other.statusTv.text == S.ai_mcp_stale and other.refreshBtn.enabled)
+  local readCount = #statusReads
+  status.demo = { state = "unauthorized", phase = "initialize", errorCode = "MCP_FORBIDDEN" }
+  assert(#recordPrints(function() requests[1].done(false, "private-body Authorization: private-header") end) == 0)
+  assert(#statusReads == readCount + 1 and statusReads[#statusReads][1] == "demo")
+  assert(demo.statusTv.text == S.ai_mcp_unauthorized and demo.failureTv.text:find("MCP_FORBIDDEN", 1, true))
+  other.refreshBtn.onClick()
+  assert(#requests == 2 and requests[2].kind == "refresh" and requests[2].id == "other" and requests[2].path == projectA)
+  status.other = { state = "error", protocol = "private-protocol", transport = "private-transport",
+    phase = "private-stage", errorCode = "MCP_PRIVATE_DETAIL" }
+  requests[2].done(false, "private-body")
+  assert(not other.catalogTv.text:find("private", 1, true))
+  assert(other.failureTv.text == S.ai_mcp_error_info:format(S.ai_mcp_phase_unknown, "MCP_UNKNOWN_ERROR"))
+  demo.testBtn.onClick()
+  status.demo = { state = "idle", protocol = "2026-07-28", transport = "streamable_http", toolCount = 0, ageSeconds = -1 }
+  requests[#requests].done(true, "private-body", {
+    state = "ready", protocol = "2026-07-28", transport = "streamable_http", toolCount = 4, ageSeconds = 0,
+  })
+  assert(demo.statusTv.text == S.ai_mcp_connected and demo.catalogTv.text:find("Tools: 4 · Catalog age: 0s", 1, true))
+  print("PASS MCP rows show redacted status and scope both operations to the selected server")
+
+  demo.projectBtn.onClick()
+  local accessDialog, access = dialogs[#dialogs], layouts[#layouts]
+  assert(accessDialog.customView.layoutNode[1] == bindClass("android.widget.ScrollView") and access.mcpTool35)
+  assert(access.serverEnabled.isChecked() and access.mcpTool1.isChecked() and not access.mcpTool2.isChecked())
+  access.mcpTool1.setChecked(false)
+  access.mcpTool2.setChecked(true)
+  access.serverEnabled.setChecked(false)
+  assert(not access.mcpTool35.enabled, "server toggle must disable its tool checkboxes")
+  rejectVisibility = true
+  local messages = recordPrints(accessDialog.button.onClick)
+  assert(accessDialog.isShowing() and messages[1] == S.ai_mcp_access_save_failed)
+  rejectVisibility = false
+  local originalRule = rules[projectA].demo
+  accessDialog.button.onClick()
+  local saved = rules[projectA].demo
+  assert(not saved.enabled and saved.disabledTools.tool1 and not saved.disabledTools.tool2 and saved.disabledTools.retired)
+  assert(originalRule.disabledTools.tool2 and not originalRule.disabledTools.tool1, "UI modified the core visibility snapshot")
+  assert(visibilityWrites[#visibilityWrites][1] == projectA and visibilityWrites[#visibilityWrites][2] == "demo")
+  assert(not rules[projectA].other and not rules[projectB] and demo.statusTv.text == S.ai_mcp_disabled)
+  demo.projectBtn.onClick()
+  accessDialog, access = dialogs[#dialogs], layouts[#layouts]
+  assert(not access.mcpTool1.isChecked() and access.mcpTool2.isChecked())
+  access.serverEnabled.setChecked(true)
+  assert(access.mcpTool35.enabled)
+  accessDialog.button.onClick()
+  assert(rules[projectA].demo.enabled and rules[projectA].demo.disabledTools.tool1 and demo.testBtn.enabled)
+  print("PASS project permissions persist the server and individual tools without losing hidden entries")
+
+  demo.refreshBtn.onClick()
+  local switchedRequest = requests[#requests]
+  projectPath = projectB
+  readCount = #statusReads
+  switchedRequest.done(true, "late")
+  assert(demo.statusTv.text == S.ai_mcp_refreshing and #statusReads == readCount, "project switch touched a stale row")
+  first = #layouts
+  demo.projectBtn.onClick() -- The next action binds rows to the new project.
+  rows = rowsSince(first)
+  demo, other = rows[1], rows[2]
+  assert(statusReads[#statusReads][2] == projectB)
+  demo.projectBtn.onClick()
+  accessDialog = dialogs[#dialogs]
+  local writes = #visibilityWrites
+  projectPath = projectA
+  messages = recordPrints(accessDialog.button.onClick)
+  assert(#visibilityWrites == writes and not accessDialog.isShowing() and messages[1] == S.ai_mcp_project_changed)
+  rows = rowsSince(first)
+  demo, other = rows[#rows - 1], rows[#rows]
+
+  other.testBtn.onClick()
+  local reRenderedRequest = requests[#requests]
+  other.delBtn.onClick()
+  onConfigSaved = function() reRenderedRequest.done(true, "old completion during save") end
+  first = #layouts
+  dialogs[#dialogs].onPositive()
+  onConfigSaved = nil
+  assert(#configured == 1 and configured[1].id == "demo", "delete targeted the wrong same-named server")
+  assert(other.statusTv.text == S.ai_mcp_testing, "sync cancellation touched a replaced row")
+  reRenderedRequest.done(true, "old completion after render")
+  assert(other.statusTv.text == S.ai_mcp_testing, "re-render touched a stale row")
+  demo = rowsSince(first)[1]
+
+  demo.editBtn.onClick()
+  local editor, form = dialogs[#dialogs], layouts[#layouts]
+  assert(editor.customView.layoutNode[2].layout_width == "match", "MCP editor form must fill the dialog width")
+  assert(form.urlInput.text == "" and form.headerInput.text == "" and not form.headerInput.enabled)
+  form.urlInput.setText("https://new.example.com/mcp?token=replacement-query")
+  editor.button.onClick()
+  assert(editor.isShowing() and form.urlInput.errorText == S.ai_mcp_headers_origin)
+  form.replaceHeaders.setChecked(true)
+  form.headerInput.setText("Authorization: replacement-header\nX-Client: demo")
+  rejectConfig = true
+  messages = recordPrints(editor.button.onClick)
+  assert(editor.isShowing() and messages[1] == S.ai_mcp_config_save_failed)
+  rejectConfig = false
+  first = #layouts
+  editor.button.onClick()
+  demo = rowsSince(first)[1]
+  assert(configured[1].id == "demo" and configured[1].headers.Authorization == "replacement-header")
+  assert(configured[1].url:find("replacement-query", 1, true) and demo.addressTv.text == "https://new.example.com")
+  assert(rules[projectA].demo.disabledTools.tool1)
+  settingsViews.btnAddMcp.onClick()
+  editor, form = dialogs[#dialogs], layouts[#layouts]
+  assert(type(editor.button.onClick) == "function", "Add MCP did not bind without global DialogInterface")
+  form.nameInput.setText("custom")
+  form.urlInput.setText("https://custom.example.com/mcp")
+  editor.button.onClick()
+  settingsViews.btnAddCtx7.onClick()
+  settingsViews.btnAddDw.onClick()
+  assert(#configured == 4 and configured[2].name == "custom" and configured[3].name == "context7" and configured[4].name == "deepwiki")
+  print("PASS MCP edit preserves IDs and hides saved credentials; add, delete and presets persist")
+
+  local closedRow = layouts[#layouts]
+  closedRow.refreshBtn.onClick()
+  settingsDialog.dismiss()
+  readCount = #statusReads
+  requests[#requests].done(true, "late after dismissal")
+  assert(closedRow.statusTv.text == S.ai_mcp_refreshing and #statusReads == readCount, "closed settings touched a stale row")
+  print("PASS MCP callbacks ignore rows from switched projects, old renders and closed dialogs")
 end
-mcp.testServerAsync = function(_, callback) pendingTest = callback end
-mcp.setServers = function() end
-mcp.refreshToolsAsync = function() end
-settings.showSettings()
-local mcpRow
-for _, ids in ipairs(layouts) do if ids.testBtn then mcpRow = ids end end
-assert(mcpRow, "MCP row missing")
-mcpRow.testBtn.onClick()
-assert(mcpRow.statusTv.text == "ai_mcp_testing")
-mcpRow.delBtn.onClick()
-pendingTest(true, "late")
-assert(mcpRow.statusTv.text == "ai_mcp_testing", "stale MCP callback updated a replaced row")
-print("PASS replaced MCP rows ignore stale test callbacks")
 
 -- 验证设置对话框通过 setOnShowListener 拦截表单保存
 agent.loadProviders = function() return { { id = "p1", name = "P1", url = "u", key = "k" } } end
@@ -332,8 +548,15 @@ for _, locale in ipairs({ "en", "zh" }) do
   assert(strings.ai_model_protocol and strings.ai_invalid_api_url, "Missing localized protocol or URL text: " .. locale)
   assert(strings.ai_protocol_chat == "Chat Completions" and strings.ai_protocol_responses == "Responses")
   assert(strings.ai_protocol_anthropic == "Claude Messages" and strings.ai_protocol_gemini == "Gemini GenerateContent")
+  for _, key in ipairs({
+    "ai_mcp_connection_info", "ai_mcp_catalog_info", "ai_mcp_error_info", "ai_mcp_project_access_title",
+    "ai_compress_done", "ai_compress_auto_done", "ai_compress_unavailable", "ai_checkpoint_save_failed",
+    "ai_context_budget_exceeded", "ai_context_retrying", "ai_context_preparation_failed",
+  }) do
+    assert(type(strings[key]) == "string" and strings[key] ~= "", "Missing " .. locale .. " text: " .. key)
+  end
 end
-print("PASS both locales provide all four protocol labels")
+print("PASS both locales provide protocol, MCP settings and context checkpoint text")
 
 -- 验证 ChatUI showToolConfirm 对代码工具的长文本截断、等宽字体与 ScrollView 自定义视图
 env.res.string.ai_confirm_code = "%s"

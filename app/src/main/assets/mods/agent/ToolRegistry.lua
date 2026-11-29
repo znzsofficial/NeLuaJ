@@ -426,9 +426,15 @@ function registry.displayName(name, strings)
   return entry and strings and strings[entry.labelKey] or tostring(name or "")
 end
 
--- Register alongside the implementation, not in a second hand-maintained list.
+local function assertPlatformTool(name)
+  local entry = byName[name]
+  assert(entry, "Unknown built-in tool handler: " .. tostring(name))
+  assert(not entry.fileMutation, "File mutation tool is owned by FileMutationService: " .. name)
+end
+
+-- The platform binds only built-ins that ToolExecutor does not route to FileMutationService.
 function registry.register(handlers, name, handler)
-  assert(byName[name], "Unknown built-in tool handler: " .. tostring(name))
+  assertPlatformTool(name)
   assert(not handlers[name], "Duplicate built-in tool handler: " .. name)
   assert(type(handler) == "function", "Missing built-in tool handler: " .. name)
   handlers[name] = handler
@@ -436,9 +442,11 @@ end
 
 function registry.bind(handlers)
   for _, entry in ipairs(registry.entries) do
-    assert(type(handlers[entry.name]) == "function", "Missing built-in tool handler: " .. entry.name)
+    if not entry.fileMutation then
+      assert(type(handlers[entry.name]) == "function", "Missing built-in tool handler: " .. entry.name)
+    end
   end
-  for name in pairs(handlers) do assert(byName[name], "Unknown built-in tool handler: " .. tostring(name)) end
+  for name in pairs(handlers) do assertPlatformTool(name) end
   return function(name, args)
     local handler = handlers[name]
     if not handler then return "未知工具: " .. tostring(name) .. "（规范化后: " .. tostring(name) .. "）" end

@@ -7,9 +7,9 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.text.InputFilter
 import android.text.TextUtils
-import android.util.TypedValue
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.AdapterView
 import android.widget.Checkable
 import android.widget.ImageView
@@ -57,11 +57,14 @@ fun LuaValue.toView(): View = this.touserdata(View::class.java)
  * - [LayoutTint] / [LayoutTextSupport] / [LayoutReflection]
  */
 class LuaLayout(private val initialContext: Context) {
+    private companion object {
+        val scaleTypes = ScaleType.entries
+    }
+
     private val dm = initialContext.resources.displayMetrics
     private val ids = HashMap<String, Int>()
     private val luaValueContext: LuaValue = initialContext.toLuaInstance()
     private val luaContext = luaValueContext.touserdata(LuaContext::class.java)
-    private val scaleTypeValues: Array<ScaleType> = ScaleType.entries.toTypedArray()
 
     private val values = LayoutValueParser(initialContext, luaContext, dm)
     private val viewFactory = LayoutViewFactory(initialContext, luaContext, luaValueContext)
@@ -144,23 +147,26 @@ class LuaLayout(private val initialContext: Context) {
                 if (it.isstring()) " (id=\"${it.asString()}\")" else ""
             }
             throw LuaError(
-                "loadlayout error: 布局表的第一个值必须是一个 View 类$idHint。\n" +
+                "loadlayout error: 布局表的第一个值必须是 View 类或构造函数$idHint。\n" +
                     "请检查是否遗漏了 import 语句，或者类名拼写是否正确。\n" +
                     "布局表内容: ${layout.checktable().dump()}"
             )
         }
         val view = viewFactory.create(viewClass, layout)
         decorate("onCreated", view, layout)
-        // 仅 ViewGroup 嵌套 LP 类；勿用 viewClass["LayoutParams"]（叶子会误调 getLayoutParams）
-        val childLayoutParamsClass =
-            LayoutParamsApplier.resolveNestedLayoutParamsLua(viewClass)
+        val nativeView: View? = try {
+            view.touserdata(View::class.java)
+        } catch (_: Exception) {
+            null
+        }
+        var childLayoutParamsClass: LuaValue? = null
         decorationHooks?.get("layoutParamsFactory")?.let { callback ->
             if (!callback.isnil()) {
                 val factory = callback.call(lp, layout)
                 if (!factory.isnil()) lp = factory
             }
         }
-        lp = lp.call(LayoutEnums.wrapContent, LayoutEnums.wrapContent)
+        lp = paramsApplier.create(lp)
         // 首遍收集 margin/padding 原值，结束时一次应用（不再二次 layout["…"]）
         val box = LayoutParamsApplier.Box()
         try {
@@ -171,17 +177,21 @@ class LuaLayout(private val initialContext: Context) {
                     key = next.firstArg()
                     if (key.isint()) {
                         if (key.toint() > 1) {
-                            addChild(
-                                view, viewClass, next.secondArg(), env, childLayoutParamsClass
-                            )
+                            // A callable factory can return a native ViewGroup even when
+                            // layout[1] is not a Java class. Its actual class owns child params.
+                            val childParams = childLayoutParamsClass ?: LayoutParamsApplier
+                                .resolveNestedLayoutParamsLua(viewClass, nativeView)
+                                .also { childLayoutParamsClass = it }
+                            addChild(view, nativeView, viewClass, next.secondArg(), env, childParams)
                         }
                     } else if (key.isstring()) {
                         val keyString = key.asString()
                         val value = next.secondArg()
-                        box.accept(keyString, value)
-                        applyAttribute(
-                            keyString, value, view, env, lp, key
-                        )
+                        when {
+                            box.accept(keyString, value) -> Unit
+                            keyString.startsWith("layout_") -> paramsApplier.applyLayoutParam(keyString, value, lp)
+                            else -> applyAttribute(keyString, value, view, nativeView, env, key)
+                        }
                     }
                 } catch (e: LuaError) {
                     reportAttrError(layout, viewClass, next, e)
@@ -198,10 +208,10 @@ class LuaLayout(private val initialContext: Context) {
                 }
             }
 
-            assignLayoutParams(view, lp)
+            assignLayoutParams(view, nativeView, lp)
             if (box.hasPadding) {
                 try {
-                    paramsApplier.applyPadding(box, view.toView())
+                    paramsApplier.applyPadding(box, nativeView ?: view.toView())
                 } catch (e: Exception) {
                     luaContext.sendError("loadlayout padding 解析错误 ${layoutIdTag(layout)}", e)
                 }
@@ -219,12 +229,7 @@ class LuaLayout(private val initialContext: Context) {
     }
 
     /** 将 Lua LayoutParams userdata 直接挂到 View，失败再走桥 */
-    private fun assignLayoutParams(view: LuaValue, lp: LuaValue) {
-        val host = try {
-            view.toView()
-        } catch (_: Exception) {
-            null
-        }
+    private fun assignLayoutParams(view: LuaValue, host: View?, lp: LuaValue) {
         if (host != null) {
             val raw = try {
                 lp.touserdata()
@@ -265,11 +270,11 @@ class LuaLayout(private val initialContext: Context) {
 
     private fun addChild(
         parent: LuaValue,
+        parentView: View?,
         parentClass: LuaValue,
         childRaw: LuaValue,
         env: LuaTable,
-        layoutParamsClass: LuaValue =
-            LayoutParamsApplier.resolveNestedLayoutParamsLua(parentClass),
+        layoutParamsClass: LuaValue,
     ) {
         var child = childRaw
         if (child.isnil()) return
@@ -278,14 +283,8 @@ class LuaLayout(private val initialContext: Context) {
                 throw LuaError("无法 require 子布局: ${childRaw.asString()} — ${it.message}")
             }
         }
-        val parentJavaClass = if (parentClass.isuserdata(Class::class.java)) {
-            parentClass.touserdata(Class::class.java) as Class<*>
-        } else {
-            null
-        }
-        if (parentJavaClass != null &&
-            AdapterView::class.java.isAssignableFrom(parentJavaClass)
-        ) {
+        val parentJavaClass = parentView?.javaClass ?: parentClass.touserdata(Class::class.java)
+        if (parentJavaClass != null && AdapterView::class.java.isAssignableFrom(parentJavaClass)) {
             if (!child.istable()) {
                 throw LuaError("AdapterView 子项需要布局表，实际为 ${child.typename()}")
             }
@@ -303,19 +302,14 @@ class LuaLayout(private val initialContext: Context) {
             if (layoutParamsClass.isnil()) load(child, env) else load(child, env, layoutParamsClass)
         }
         // ViewGroup 热路径：直接 addView，少一次 parent["addView"] 桥查找
-        val host = try {
-            parent.toView()
-        } catch (_: Exception) {
-            null
-        }
-        if (host is ViewGroup) {
+        if (parentView is ViewGroup) {
             val childHost = try {
                 childView.toView()
             } catch (_: Exception) {
                 null
             }
             if (childHost != null) {
-                host.addView(childHost)
+                parentView.addView(childHost)
                 return
             }
         }
@@ -332,16 +326,15 @@ class LuaLayout(private val initialContext: Context) {
         keyString: String,
         rawValue: LuaValue,
         view: LuaValue,
+        nativeView: View?,
         env: LuaTable,
-        params: LuaValue,
         key: LuaValue
     ) {
+        fun requireView(): View = nativeView ?: view.toView()
         var tValue = rawValue
 
         when (keyString) {
             "style", "styleAttr", "styleRes", "theme" -> return
-            "padding", "paddingLeft", "paddingTop", "paddingRight",
-            "paddingBottom", "paddingStart", "paddingEnd" -> return
 
             "id" -> {
                 val name = tValue.asString().trim()
@@ -349,7 +342,7 @@ class LuaLayout(private val initialContext: Context) {
                 val viewId = getOrGenerateId(name)
                 // 直设 View id，避免 view["id"]= 桥
                 try {
-                    view.toView().id = viewId
+                    requireView().id = viewId
                 } catch (_: Exception) {
                     view["id"] = viewId
                 }
@@ -359,7 +352,7 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "text" -> {
-                val host = view.toView()
+                val host = requireView()
                 val s = if (tValue.isstring() || tValue.isnumber()) {
                     tValue.asString()
                 } else {
@@ -375,30 +368,8 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "textSize" -> {
-                val px = when {
-                    tValue.isnumber() -> TypedValue.applyDimension(
-                        TypedValue.COMPLEX_UNIT_SP, tValue.todouble().toFloat(), dm
-                    )
-                    tValue.isstring() -> {
-                        val s = tValue.asString().trim()
-                        when (val parsed = values.toValue(s, "textSize")) {
-                            is Number -> {
-                                if (s.toFloatOrNull() != null &&
-                                    !s.endsWith("sp") && !s.endsWith("dp") &&
-                                    !s.endsWith("px") && !s.endsWith("pt") &&
-                                    !s.endsWith("in") && !s.endsWith("mm")
-                                ) {
-                                    TypedValue.applyDimension(
-                                        TypedValue.COMPLEX_UNIT_SP, parsed.toFloat(), dm
-                                    )
-                                } else parsed.toFloat()
-                            }
-                            else -> throw LuaError("无法解析 textSize: $s")
-                        }
-                    }
-                    else -> throw LuaError("textSize 需要 number 或尺寸字符串")
-                }
-                LayoutTextSupport.setTextSizePx(view.toView(), px)
+                val size = values.toTextSizePx(tValue)
+                LayoutTextSupport.setTextSizePx(requireView(), size)
                 return
             }
 
@@ -413,25 +384,23 @@ class LuaLayout(private val initialContext: Context) {
                         "Unsupported textStyle: ${tValue.asString()}（可用: normal/bold/italic/bold|italic）"
                     )
                 }
-                LayoutTextSupport.setTypeface(view.toView(), Typeface.defaultFromStyle(style))
+                LayoutTextSupport.setTypeface(requireView(), Typeface.defaultFromStyle(style))
                 return
             }
 
             "scaleType" -> {
-                val raw = tValue.asString().trim()
-                val key = raw.lowercase(Locale.ROOT).replace('-', '_')
-                val idx = LayoutEnums.scaleType[raw]
-                    ?: LayoutEnums.scaleType[key]
-                    ?: throw LuaError(
-                        "不支持的 scaleType: $raw（可用: matrix/fitXY/fitStart/fitCenter/fitEnd/center/centerCrop/centerInside）"
-                    )
-                if (idx !in scaleTypeValues.indices) {
-                    throw LuaError("scaleType 内部下标越界: $idx")
+                val scale = tValue.touserdata(ScaleType::class.java) ?: run {
+                    val raw = tValue.asString().trim()
+                    val alias = raw.lowercase(Locale.ROOT).replace('-', '_')
+                    val idx = LayoutEnums.scaleType[raw] ?: LayoutEnums.scaleType[alias]
+                        ?: throw LuaError(
+                            "不支持的 scaleType: $raw（可用: matrix/fitXY/fitStart/fitCenter/fitEnd/center/centerCrop/centerInside）"
+                        )
+                    scaleTypes.getOrNull(idx) ?: throw LuaError("scaleType 内部下标越界: $idx")
                 }
-                val st = scaleTypeValues[idx]
-                val host = view.toView()
+                val host = requireView()
                 if (host is ImageView) {
-                    host.scaleType = st
+                    host.scaleType = scale
                 } else {
                     throw LuaError(
                         "scaleType 仅适用于 ImageView，实际为 ${host.javaClass.simpleName}"
@@ -441,18 +410,25 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "ellipsize" -> {
-                val name = tValue.asString().uppercase(Locale.ROOT)
-                val at = runCatching { TextUtils.TruncateAt.valueOf(name) }.getOrElse {
-                    throw LuaError(
-                        "不支持的 ellipsize: ${tValue.asString()}（可用: START/END/MIDDLE/MARQUEE）"
-                    )
+                val at = tValue.touserdata(TextUtils.TruncateAt::class.java) ?: run {
+                    val name = tValue.asString().uppercase(Locale.ROOT)
+                    runCatching { TextUtils.TruncateAt.valueOf(name) }.getOrElse {
+                        throw LuaError(
+                            "不支持的 ellipsize: ${tValue.asString()}（可用: START/END/MIDDLE/MARQUEE）"
+                        )
+                    }
                 }
-                LayoutTextSupport.setEllipsize(view.toView(), at)
+                LayoutTextSupport.setEllipsize(requireView(), at)
+                return
+            }
+
+            "url" -> if (nativeView is WebView && !LayoutReflection.canSetJavaProperty(nativeView.javaClass, keyString)) {
+                nativeView.loadUrl(tValue.checkjstring())
                 return
             }
 
             "hint" -> {
-                val host = view.toView()
+                val host = requireView()
                 val s = if (tValue.isstring() || tValue.isnumber()) {
                     tValue.asString()
                 } else {
@@ -470,19 +446,19 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "enabled" -> {
-                view.toView().isEnabled = values.toBoolean(tValue)
+                requireView().isEnabled = values.toBoolean(tValue)
                 return
             }
             "selected" -> {
-                view.toView().isSelected = values.toBoolean(tValue)
+                requireView().isSelected = values.toBoolean(tValue)
                 return
             }
             "clickable" -> {
-                view.toView().isClickable = values.toBoolean(tValue)
+                requireView().isClickable = values.toBoolean(tValue)
                 return
             }
             "focusable" -> {
-                view.toView().isFocusable = values.toBoolean(tValue)
+                requireView().isFocusable = values.toBoolean(tValue)
                 return
             }
             "alpha" -> {
@@ -492,30 +468,30 @@ class LuaLayout(private val initialContext: Context) {
                         ?: throw LuaError("无法解析 alpha: ${tValue.asString()}")
                     else -> throw LuaError("alpha 需要 number")
                 }
-                view.toView().alpha = a
+                requireView().alpha = a
                 return
             }
 
             "textColor", "TextColor" -> {
-                LayoutTextSupport.setTextColor(view.toView(), values.toColorIntValue(tValue))
+                LayoutTextSupport.setTextColor(requireView(), values.toColorIntValue(tValue))
                 return
             }
 
             "hintTextColor", "HintTextColor", "textColorHint", "TextColorHint" -> {
                 LayoutTextSupport.setHintTextColor(
-                    view.toView(), values.toColorIntValue(tValue)
+                    requireView(), values.toColorIntValue(tValue)
                 )
                 return
             }
 
             "BackgroundColor", "backgroundColor" -> {
-                view.toView().setBackgroundColor(values.toColorIntValue(tValue))
+                requireView().setBackgroundColor(values.toColorIntValue(tValue))
                 return
             }
 
             "BackgroundTintList", "backgroundTintList", "backgroundTint" -> {
                 val csl = values.toColorStateList(tValue)
-                when (val v = view.toView()) {
+                when (val v = requireView()) {
                     is MaterialButton -> v.backgroundTintList = csl
                     else -> ViewCompat.setBackgroundTintList(v, csl)
                 }
@@ -525,7 +501,7 @@ class LuaLayout(private val initialContext: Context) {
             // MaterialButton / FAB 等：int / "#AARRGGBB" / ?attr / ColorStateList → ColorStateList
             // 切勿走默认 Java setter：setIconTint 要 ColorStateList，int 会 IllegalArgumentException
             "iconTint", "IconTint", "iconTintList", "IconTintList" -> {
-                val host = view.toView()
+                val host = requireView()
                 val csl = try {
                     values.toColorStateList(tValue)
                 } catch (e: LuaError) {
@@ -543,13 +519,13 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "TintColor", "tintColor" -> {
-                LayoutTint.apply(view.toView(), values.toColorStateList(tValue))
+                LayoutTint.apply(requireView(), values.toColorStateList(tValue))
                 return
             }
 
             "dividerHeight", "DividerHeight" -> {
                 val px = values.toLayoutSize(tValue)
-                val v = view.toView()
+                val v = requireView()
                 if (v is ListView) {
                     v.dividerHeight = px
                 } else {
@@ -564,7 +540,7 @@ class LuaLayout(private val initialContext: Context) {
                 // CardView: setStrokeColor(int)；MaterialButton/Chip: ColorStateList
                 val csl = values.toColorStateList(tValue)
                 val color = csl.defaultColor
-                when (val v = view.toView()) {
+                when (val v = requireView()) {
                     is MaterialCardView -> {
                         // API 有 int 与 ColorStateList 重载；int 兼容更广
                         v.strokeColor = color
@@ -599,7 +575,7 @@ class LuaLayout(private val initialContext: Context) {
             "strokeWidth", "StrokeWidth" -> {
                 val px = values.toDimensionPx(tValue)
                 val pxInt = px.toInt()
-                when (val v = view.toView()) {
+                when (val v = requireView()) {
                     is MaterialCardView -> v.strokeWidth = pxInt
                     is MaterialButton -> v.strokeWidth = pxInt
                     is Chip -> v.chipStrokeWidth = px
@@ -637,11 +613,11 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "minHeight" -> {
-                view.toView().minimumHeight = values.toDimensionPx(tValue).toInt()
+                requireView().minimumHeight = values.toDimensionPx(tValue).toInt()
                 return
             }
             "minWidth" -> {
-                view.toView().minimumWidth = values.toDimensionPx(tValue).toInt()
+                requireView().minimumWidth = values.toDimensionPx(tValue).toInt()
                 return
             }
 
@@ -668,7 +644,7 @@ class LuaLayout(private val initialContext: Context) {
             }
 
             "src" -> {
-                srcLoader.apply(tValue, view.toView(), view)
+                srcLoader.apply(tValue, requireView(), view)
                 return
             }
 
@@ -690,7 +666,7 @@ class LuaLayout(private val initialContext: Context) {
                         when {
                             str.isEmpty() -> { /* ignore */ }
                             str.startsWith("#") || str.startsWith("?") ->
-                                view.toView().setBackgroundColor(values.toColorIntValue(tValue))
+                                requireView().setBackgroundColor(values.toColorIntValue(tValue))
                             else -> view.jset(
                                 "background",
                                 LuaBitmapDrawable(luaContext, str)
@@ -713,22 +689,22 @@ class LuaLayout(private val initialContext: Context) {
                         "visibility 需要 \"visible\"/\"invisible\"/\"gone\"、int 或 boolean"
                     )
                 }
-                view.toView().visibility = v
+                requireView().visibility = v
                 return
             }
 
             "singleLine" -> {
-                LayoutTextSupport.setSingleLine(view.toView(), values.toBoolean(tValue))
+                LayoutTextSupport.setSingleLine(requireView(), values.toBoolean(tValue))
                 return
             }
             "maxLines" -> {
-                LayoutTextSupport.setMaxLines(view.toView(), values.toIntValue(tValue))
+                LayoutTextSupport.setMaxLines(requireView(), values.toIntValue(tValue))
                 return
             }
             "maxLength" -> {
                 val n = values.toIntValue(tValue)
                 if (n < 0) throw LuaError("maxLength 不能为负")
-                val host = view.toView()
+                val host = requireView()
                 val tv = LayoutTextSupport.resolve(host)
                 if (tv != null) {
                     val filters = tv.filters?.filterNot { it is InputFilter.LengthFilter }
@@ -744,13 +720,13 @@ class LuaLayout(private val initialContext: Context) {
             }
             "inputType" -> {
                 LayoutTextSupport.setInputType(
-                    view.toView(), values.toIntValue(tValue, "inputType")
+                    requireView(), values.toIntValue(tValue, "inputType")
                 )
                 return
             }
             "imeOptions" -> {
                 LayoutTextSupport.setImeOptions(
-                    view.toView(), values.toIntValue(tValue, "imeOptions")
+                    requireView(), values.toIntValue(tValue, "imeOptions")
                 )
                 return
             }
@@ -761,35 +737,35 @@ class LuaLayout(private val initialContext: Context) {
                         ?: throw LuaError("无法解析 lineSpacingMultiplier: ${tValue.asString()}")
                     else -> throw LuaError("lineSpacingMultiplier 需要 number")
                 }
-                LayoutTextSupport.setLineSpacingMultiplier(view.toView(), mult)
+                LayoutTextSupport.setLineSpacingMultiplier(requireView(), mult)
                 return
             }
             "lineSpacingExtra" -> {
                 LayoutTextSupport.setLineSpacingExtra(
-                    view.toView(), values.toDimensionPx(tValue)
+                    requireView(), values.toDimensionPx(tValue)
                 )
                 return
             }
             "elevation" -> {
-                view.toView().elevation = values.toDimensionPx(tValue)
+                requireView().elevation = values.toDimensionPx(tValue)
                 return
             }
             "CardBackgroundColor", "cardBackgroundColor" -> {
                 val color = values.toColorIntValue(tValue)
-                val v = view.toView()
+                val v = requireView()
                 if (v is MaterialCardView) v.setCardBackgroundColor(color)
                 else v.setBackgroundColor(color)
                 return
             }
             "cardElevation", "CardElevation" -> {
                 val px = values.toDimensionPx(tValue)
-                val v = view.toView()
+                val v = requireView()
                 if (v is MaterialCardView) v.cardElevation = px else v.elevation = px
                 return
             }
             "gravity" -> {
                 val g = values.toIntValue(tValue, "gravity")
-                val v = view.toView()
+                val v = requireView()
                 if (LayoutReflection.invokeIntSetter(v, "setGravity", g)) return
                 // TextInputLayout 等：落到内部 EditText
                 val tv = LayoutTextSupport.resolve(v)
@@ -800,7 +776,7 @@ class LuaLayout(private val initialContext: Context) {
             }
             "radius", "cornerRadius" -> {
                 val px = values.toDimensionPx(tValue)
-                val v = view.toView()
+                val v = requireView()
                 if (v is MaterialCardView) {
                     v.radius = px
                 } else if (v is MaterialButton) {
@@ -814,7 +790,7 @@ class LuaLayout(private val initialContext: Context) {
             }
             "Checked", "checked" -> {
                 val on = values.toBoolean(tValue)
-                when (val v = view.toView()) {
+                when (val v = requireView()) {
                     is Checkable -> v.isChecked = on
                     else -> {
                         if (!LayoutReflection.invokeBooleanSetter(v, "setChecked", on)) {
@@ -828,7 +804,7 @@ class LuaLayout(private val initialContext: Context) {
             }
             "checkable", "Checkable" -> {
                 val on = values.toBoolean(tValue)
-                when (val v = view.toView()) {
+                when (val v = requireView()) {
                     is Chip -> v.isCheckable = on
                     is MaterialCardView -> v.isCheckable = on
                     is MaterialButton -> v.isCheckable = on
@@ -857,46 +833,16 @@ class LuaLayout(private val initialContext: Context) {
             }
         }
 
-        // layout_* 仍可能要字符串尺寸/枚举；先处理 layout 再做默认 setter，少一次无用转换
-        if (keyString.startsWith("layout")) {
-            if (tValue.type() == LuaValue.TSTRING) {
-                tValue = values.toValue(tValue.asString(), keyString).toLuaValue()
-            }
-            paramsApplier.applyLayoutParam(keyString, tValue, params)
-            return
-        }
-
-        val viewObj = try {
-            view.toView()
-        } catch (_: Exception) {
-            null
-        }
-        if (viewObj != null) {
-            // 热路径：可写属性才直调缓存 Method；失败再走 view[key]= 桥
-            if (tryApplyJavaProperty(viewObj, keyString, tValue, rawValue)) return
-
-            if (LayoutReflection.canSetJavaProperty(viewObj.javaClass, keyString)) {
-                if (tValue.type() == LuaValue.TSTRING) {
-                    tValue = values.toValue(tValue.asString(), keyString).toLuaValue()
-                }
-                view[key] = tValue
-                return
-            }
+        if (nativeView != null) {
+            if (applyWritableJavaProperty(nativeView, keyString, key, tValue, view)) return
             // TextInputLayout / MaterialTextField：外层无 setter 时回退内部 EditText
-            val inner = LayoutTextSupport.resolve(viewObj)
-            if (inner != null && inner !== viewObj) {
-                if (tryApplyJavaProperty(inner, keyString, tValue, rawValue)) return
-                if (LayoutReflection.canSetJavaProperty(inner.javaClass, keyString)) {
-                    if (tValue.type() == LuaValue.TSTRING) {
-                        tValue = values.toValue(tValue.asString(), keyString).toLuaValue()
-                    }
-                    view[key] = tValue
-                    return
-                }
-            }
+            val inner = LayoutTextSupport.resolve(nativeView)
+            if (inner != null && inner !== nativeView &&
+                applyWritableJavaProperty(inner, keyString, key, tValue)
+            ) return
             val setterHint = LayoutReflection.setterName(keyString)
             throw LuaError(
-                "不支持的属性 '$keyString'（${viewObj.javaClass.simpleName} 无 $setterHint / field）"
+                "不支持的属性 '$keyString'（${nativeView.javaClass.simpleName} 无 $setterHint / field）"
             )
         }
         if (tValue.type() == LuaValue.TSTRING) {
@@ -906,44 +852,43 @@ class LuaLayout(private val initialContext: Context) {
     }
 
     /**
-     * 默认属性：优先反射 setter（int/float/boolean/CSL/CharSequence），减少 Lua↔Java 往返。
-     * 必须先通过 [LayoutReflection.canSetJavaProperty]，避免对不存在的属性误命中其它 setXxx。
+     * 通用属性优先调用缓存 setter，必要时用同一目标的 JavaInstance 处理重载或字段。
      */
-    private fun tryApplyJavaProperty(
+    private fun applyWritableJavaProperty(
         host: View,
         keyString: String,
-        tValue: LuaValue,
-        rawValue: LuaValue,
+        key: LuaValue,
+        value: LuaValue,
+        luaTarget: LuaValue? = null,
     ): Boolean {
-        if (!LayoutReflection.canSetJavaProperty(host.javaClass, keyString)) {
-            return false
-        }
+        if (!LayoutReflection.canSetJavaProperty(host.javaClass, keyString)) return false
+
+        var bridgeValue = value
         when {
-            tValue.isboolean() ->
-                return LayoutReflection.trySetJavaValue(host, keyString, tValue.toboolean())
-            tValue.isnumber() -> {
-                val d = tValue.todouble()
-                val asInt = d.toInt()
-                if (asInt.toDouble() == d &&
-                    LayoutReflection.trySetJavaValue(host, keyString, asInt)
-                ) {
-                    return true
+            value.isboolean() -> {
+                if (LayoutReflection.trySetJavaValue(host, keyString, value.toboolean())) return true
+            }
+            value.isnumber() -> {
+                val setter = LayoutReflection.setterName(keyString)
+                val number = value.todouble()
+                val integer = number.toInt()
+                if (integer.toDouble() == number && LayoutReflection.invokeIntSetter(host, setter, integer)) return true
+                if (LayoutReflection.invokeFloatSetter(host, setter, number.toFloat())) return true
+                // 数字字符串保留 int/float 快路径，桥接仍按布局规则转换。
+                if (value.type() == LuaValue.TSTRING) {
+                    bridgeValue = values.toValue(value.asString(), keyString).toLuaValue()
                 }
-                return LayoutReflection.trySetJavaValue(host, keyString, d.toFloat())
             }
-            tValue.isstring() -> {
-                val javaVal = values.toValue(tValue.asString(), keyString) ?: return false
-                return LayoutReflection.trySetJavaValue(host, keyString, javaVal)
+            value.isstring() -> {
+                val parsed = values.toValue(value.asString(), keyString)
+                if (LayoutReflection.trySetJavaValue(host, keyString, parsed)) return true
+                bridgeValue = parsed.toLuaValue()
             }
-            tValue.isuserdata(ColorStateList::class.java) -> {
-                val csl = tValue.touserdata(ColorStateList::class.java) as ColorStateList
-                return LayoutReflection.trySetJavaValue(host, keyString, csl)
-            }
-            tValue.isuserdata() -> {
-                val raw = tValue.touserdata() ?: return false
-                return LayoutReflection.trySetJavaValue(host, keyString, raw)
+            value.isuserdata() -> {
+                if (LayoutReflection.trySetJavaValue(host, keyString, value.touserdata())) return true
             }
         }
-        return false
+        (luaTarget ?: host.toLuaInstance())[key] = bridgeValue
+        return true
     }
 }

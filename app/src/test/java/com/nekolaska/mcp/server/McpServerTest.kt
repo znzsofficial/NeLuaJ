@@ -5,9 +5,13 @@ import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
 import java.net.Socket
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class McpServerTest {
     private val calls = AtomicInteger()
@@ -22,7 +26,11 @@ class McpServerTest {
     }
     private val token = "0123456789abcdef0123456789abcdef"
     private val version = McpProtocolAdapter.VERSION
-    private fun request(method: String, params: JSONObject = JSONObject()) = JSONObject().put("jsonrpc", "2.0").put("id", 7).put("method", method).put("params", params).toString()
+    private fun request(method: String, params: JSONObject = JSONObject(), id: Any = 7) = JSONObject()
+        .put("jsonrpc", "2.0").put("id", id).put("method", method).put("params", params).toString()
+
+    private fun cancellation(id: Any?) = JSONObject().put("jsonrpc", "2.0").put("method", "notifications/cancelled")
+        .put("params", JSONObject().put("requestId", id ?: JSONObject.NULL))
 
     @Test fun negotiationMethodsAndNotifications() {
         val adapter = McpProtocolAdapter(backend)
@@ -52,7 +60,7 @@ class McpServerTest {
         assertEquals(0, calls.get())
     }
 
-    @Test fun cancellationIsValidatedAndOnlyAcceptedAsNotification() {
+    @Test fun cancellationRequiresSessionAndPreservesIdType() {
         val cancelled = mutableListOf<Any>()
         val callIds = mutableListOf<Any>()
         val cancellable = object : McpProtocolAdapter.Backend by backend {
@@ -63,22 +71,28 @@ class McpServerTest {
             }
         }
         val adapter = McpProtocolAdapter(cancellable)
-        adapter.handle(request("tools/call", JSONObject().put("name", "echo")), version)
-        assertEquals(listOf(7), callIds)
-        fun cancel(value: Any?) = JSONObject().put("jsonrpc", "2.0").put("method", "notifications/cancelled")
-            .put("params", JSONObject().put("requestId", value ?: JSONObject.NULL))
-        for (id in listOf<Any>(7, "request-2")) {
-            val result = adapter.handle(cancel(id).toString(), version)
+        val params = JSONObject().put("name", "echo")
+        val call = request("tools/call", params)
+        repeat(2) { adapter.handle(call, version) }
+        adapter.handle(call, version, "first")
+        adapter.handle(request("tools/call", params, id = "7"), version, "first")
+        adapter.handle(call, version, "second")
+        assertEquals(5, callIds.toSet().size)
+
+        assertEquals(202, adapter.handle(cancellation(7).toString(), version).status)
+        assertTrue(cancelled.isEmpty())
+        for (id in listOf<Any>(7, "7")) {
+            val result = adapter.handle(cancellation(id).toString(), version, "first")
             assertEquals(202, result.status)
             assertNull(result.body)
         }
-        assertEquals(listOf(7, "request-2"), cancelled)
+        assertEquals(callIds.subList(2, 4), cancelled)
         for (invalid in listOf(null, JSONObject(), JSONArray(), true, 1.5)) {
-            val result = adapter.handle(cancel(invalid).toString(), version)
+            val result = adapter.handle(cancellation(invalid).toString(), version, "first")
             assertEquals(400, result.status)
             assertNull(result.body)
         }
-        val asRequest = adapter.handle(cancel(7).put("id", "cancel-request").toString(), version)
+        val asRequest = adapter.handle(cancellation(7).put("id", "cancel-request").toString(), version, "first")
         assertEquals(-32601, asRequest.body!!.getJSONObject("error").getInt("code"))
         assertEquals(2, cancelled.size)
     }
@@ -92,6 +106,46 @@ class McpServerTest {
         assertEquals(200, result.status)
         assertTrue(result.body!!.getJSONObject("result").getBoolean("isError"))
         assertFalse(result.body.toString().contains("secret/path/token"))
+    }
+
+    @Test fun successAndLocalizedFailureUseTheSameFixedLengthUtf8Framing() {
+        val responding = object : McpProtocolAdapter.Backend by backend {
+            override fun callWithRequestId(requestId: Any, name: String, args: JSONObject): JSONObject {
+                val error = args.getBoolean("fail")
+                val text = if (error) "文件版本已变化，请重新读取" else "Ready"
+                return JSONObject().put("isError", error).put("content", JSONArray().put(
+                    JSONObject().put("type", "text").put("text", text)
+                ))
+            }
+        }
+        val host = McpServerHost(token, responding, 0)
+        host.start()
+        try {
+            val sessionId = initializeSession(host)
+            for (gzip in listOf(false, true)) {
+                for (fail in listOf(false, true)) {
+                    val id = "call-$gzip-$fail"
+                    val params = JSONObject().put("name", "echo").put("arguments", JSONObject().put("fail", fail))
+                    val response = exchange(host, request("tools/call", params, id),
+                        sessionId = sessionId, extra = if (gzip) "Accept-Encoding: gzip\r\n" else "")
+                    assertTrue(response.startsWith("HTTP/1.1 200"))
+                    val headers = response.substringBefore("\r\n\r\n").lineSequence().drop(1).associate {
+                        it.substringBefore(':').lowercase() to it.substringAfter(':').trim()
+                    }
+                    val body = response.substringAfter("\r\n\r\n")
+                    assertEquals("application/json", headers["content-type"])
+                    assertEquals(body.toByteArray(Charsets.UTF_8).size.toString(), headers["content-length"])
+                    assertFalse(headers.containsKey("transfer-encoding"))
+                    assertFalse(headers.containsKey("content-encoding"))
+                    val envelope = JSONObject(body)
+                    assertEquals(id, envelope.getString("id"))
+                    val result = envelope.getJSONObject("result")
+                    assertEquals(fail, result.getBoolean("isError"))
+                    val expected = if (fail) "文件版本已变化，请重新读取" else "Ready"
+                    assertEquals(expected, result.getJSONArray("content").getJSONObject(0).getString("text"))
+                }
+            }
+        } finally { host.stop() }
     }
 
     @Test fun onlyExplicitBrowserOriginIsAllowed() {
@@ -116,20 +170,40 @@ class McpServerTest {
     }
 
     private fun exchange(host: McpServerHost, body: String = request("ping"), method: String = "POST", auth: String? = token,
-                         extra: String = "", hostHeader: String = "127.0.0.1:${host.getPort()}", length: Int = body.toByteArray().size): String {
+                         extra: String = "", hostHeader: String = "127.0.0.1:${host.getPort()}", length: Int = body.toByteArray().size,
+                         protocolVersion: String? = version, sessionId: String? = null): String {
         return Socket("127.0.0.1", host.getPort()).use { socket ->
             socket.soTimeout = 4000
             val authorization = auth?.let { "Authorization: Bearer $it\r\n" }.orEmpty()
-            val headers = "$method /mcp HTTP/1.1\r\nHost: $hostHeader\r\n${authorization}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: $version\r\nContent-Length: $length\r\n$extra\r\n"
+            val protocol = protocolVersion?.let { "MCP-Protocol-Version: $it\r\n" }.orEmpty()
+            val mcpSession = sessionId?.let { "Mcp-Session-Id: $it\r\n" }.orEmpty()
+            val headers = "$method /mcp HTTP/1.1\r\nHost: $hostHeader\r\n$authorization" +
+                "Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\n" +
+                "$protocol${mcpSession}Content-Length: $length\r\n$extra\r\n"
             socket.getOutputStream().write((headers + body).toByteArray())
             socket.getInputStream().readBytes().toString(Charsets.UTF_8)
         }
     }
 
+    private fun initializeSession(host: McpServerHost): String {
+        val params = JSONObject().put("protocolVersion", version).put("capabilities", JSONObject())
+            .put("clientInfo", JSONObject().put("name", "test").put("version", "1"))
+        val response = exchange(host, request("initialize", params, id = "init"), protocolVersion = null)
+        assertTrue(response.startsWith("HTTP/1.1 200"))
+        assertEquals(version, JSONObject(response.substringAfter("\r\n\r\n")).getJSONObject("result").getString("protocolVersion"))
+        val sessionId = response.substringBefore("\r\n\r\n").lineSequence()
+            .firstOrNull { it.substringBefore(':').equals("Mcp-Session-Id", ignoreCase = true) }
+            ?.substringAfter(':')?.trim().orEmpty()
+        assertTrue(sessionId.isNotEmpty() && sessionId.all { it.code in 0x21..0x7e })
+        assertTrue(exchange(host, body = """{"jsonrpc":"2.0","method":"notifications/initialized"}""",
+            sessionId = sessionId).startsWith("HTTP/1.1 202"))
+        return sessionId
+    }
+
     @Test fun httpSecurityLimitsAndRestart() {
         val host = McpServerHost(token, backend, 0, maxBodyBytes = 256)
         host.start()
-        try {
+        val oldSession = try {
             assertTrue(host.isRunning())
             assertTrue(exchange(host).startsWith("HTTP/1.1 200"))
             assertTrue(exchange(host, auth = "bad").startsWith("HTTP/1.1 401"))
@@ -143,10 +217,80 @@ class McpServerTest {
             val notification = exchange(host, body = """{"jsonrpc":"2.0","method":"notifications/initialized"}""")
             assertTrue(notification.startsWith("HTTP/1.1 202"))
             assertEquals("", notification.substringAfter("\r\n\r\n"))
+            initializeSession(host)
         } finally { host.stop() }
         assertFalse(host.isRunning())
         host.start()
-        try { assertTrue(exchange(host).startsWith("HTTP/1.1 200")) } finally { host.stop() }
+        try {
+            assertTrue(exchange(host, sessionId = oldSession).startsWith("HTTP/1.1 404"))
+            assertTrue(exchange(host).startsWith("HTTP/1.1 200"))
+            val newSession = initializeSession(host)
+            assertNotEquals(oldSession, newSession)
+            assertTrue(exchange(host, method = "GET", sessionId = newSession).startsWith("HTTP/1.1 405"))
+            assertTrue(exchange(host, method = "DELETE", sessionId = newSession).startsWith("HTTP/1.1 405"))
+            val resources = exchange(host, request("resources/list"), sessionId = newSession)
+            assertTrue(resources.startsWith("HTTP/1.1 200"))
+            assertTrue(resources.contains("neluaj://docs/test"))
+        } finally { host.stop() }
+    }
+
+    @Test(timeout = 10000) fun sameRequestIdDoesNotCancelAnotherSessionsEditorCall() {
+        val inFlight = ConcurrentHashMap<Any, AtomicBoolean>()
+        val queued = ConcurrentHashMap<String, Runnable>()
+        val released = ConcurrentLinkedQueue<String>()
+        val callbacksPosted = CountDownLatch(2)
+        val resumeWaiters = CountDownLatch(1)
+        val cancellable = object : McpProtocolAdapter.Backend by backend {
+            override fun cancel(requestId: Any) { inFlight[requestId]?.set(true) }
+
+            override fun callWithRequestId(requestId: Any, name: String, args: JSONObject): JSONObject {
+                val client = args.getString("client")
+                val cancelled = AtomicBoolean(false)
+                check(inFlight.putIfAbsent(requestId, cancelled) == null)
+                val task = McpUiCall({ released.add(client) }) { call(name, args) }
+                return try {
+                    task.await(5_000, post = { callback ->
+                        queued[client] = callback
+                        callbacksPosted.countDown()
+                        // The editor can see the cancellation before the HTTP waiter polls again.
+                        check(resumeWaiters.await(5, TimeUnit.SECONDS))
+                    }, cancelled = cancelled::get)
+                } finally { inFlight.remove(requestId, cancelled) }
+            }
+        }
+        val host = McpServerHost(token, cancellable, 0)
+        val clients = Executors.newFixedThreadPool(2)
+        try {
+            host.start()
+            val firstSession = initializeSession(host)
+            val secondSession = initializeSession(host)
+            assertNotEquals(firstSession, secondSession)
+            val first = clients.submit<String> {
+                val params = JSONObject().put("name", "echo").put("arguments", JSONObject().put("client", "first"))
+                exchange(host, request("tools/call", params), sessionId = firstSession)
+            }
+            val second = clients.submit<String> {
+                val params = JSONObject().put("name", "echo").put("arguments", JSONObject().put("client", "second"))
+                exchange(host, request("tools/call", params), sessionId = secondSession)
+            }
+            assertTrue(callbacksPosted.await(2, TimeUnit.SECONDS))
+            val cancel = cancellation(7).toString()
+            assertTrue(exchange(host, body = cancel).startsWith("HTTP/1.1 202"))
+            assertTrue(exchange(host, body = cancel, sessionId = firstSession).startsWith("HTTP/1.1 202"))
+            queued.getValue("first").run()
+            queued.getValue("second").run()
+            assertEquals(1, calls.get())
+            assertEquals(listOf("first", "second"), released.toList())
+            resumeWaiters.countDown()
+            val firstResult = JSONObject(first.get(4, TimeUnit.SECONDS).substringAfter("\r\n\r\n")).getJSONObject("result")
+            val secondResult = JSONObject(second.get(4, TimeUnit.SECONDS).substringAfter("\r\n\r\n")).getJSONObject("result")
+            assertTrue(firstResult.getBoolean("isError"))
+            assertEquals("second", secondResult.getJSONObject("structuredContent").getString("client"))
+        } finally {
+            resumeWaiters.countDown()
+            host.stop()
+            clients.shutdownNow()
+        }
     }
 
     @Test fun slowConnectionsExpireAndCapacityRecovers() {

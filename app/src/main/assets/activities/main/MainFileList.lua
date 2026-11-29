@@ -24,8 +24,9 @@ local ImageRequestBuilder = bindClass "coil3.request.ImageRequest$Builder"
 
 import "mods.utils.EditorUtil"
 import "mods.utils.ActivityUtil"
-import "mods.utils.TabUtil"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
+local BrowserFileOps = require "mods.files.BrowserFileOps"
+local ProjectContext = require "mods.project.ProjectContext"
 
 local Bean_Path
 local res = res
@@ -41,7 +42,6 @@ local updateGeneration = 0
 local Anim
 local selectMode = false
 local selected = {} -- path -> true
--- clipboard: { mode = "copy"|"cut", paths = {..} }
 local fileClipboard = nil
 
 -- 扩展名 → 图标名
@@ -739,11 +739,11 @@ local function setClipboard(mode, paths)
         MainActivity.Public.snack(res.string.media_none_selected)
         return
     end
-    fileClipboard = { mode = mode, paths = paths }
+    fileClipboard = { mode = mode, paths = paths, prepared = {} }
     if mode == "cut" then
-        MainActivity.Public.snack(string.format(res.string.file_cut_ok, #paths))
+        MainActivity.Public.snack(string.format(res.string.file_cut_ok or "Cut %d items", #paths))
     else
-        MainActivity.Public.snack(string.format(res.string.file_copy_ok, #paths))
+        MainActivity.Public.snack(string.format(res.string.file_copy_ok or "Copied %d items", #paths))
     end
     if selectMode then
         _M.setSelectMode(false)
@@ -768,58 +768,49 @@ _M.cutPaths = function(paths)
     setClipboard("cut", paths)
 end
 
-local function uniqueDest(dir, name)
-    local dest = dir .. "/" .. name
-    if not File(dest).exists() then return dest end
-    local base, ext = name:match("^(.*)(%.[^%.]+)$")
-    if not base then base, ext = name, "" end
-    local i = 1
-    while true do
-        local cand = string.format("%s/%s (%d)%s", dir, base, i, ext)
-        if not File(cand).exists() then return cand end
-        i = i + 1
-        if i > 99 then return cand end
+local function prepareCut(source, savedEditor, token)
+    local current = EditorUtil.currentFile()
+    if not ProjectContext.contains(current, source) then return true end
+
+    local text = tostring(mLuaEditor.getText().toString())
+    -- 部分删除可能已移除当前文件。准许用已备好的副本重试，但不丢弃之后的新输入。
+    if savedEditor and savedEditor.path == current and savedEditor.text == text and not File(current).exists() then
+        return true, savedEditor
     end
+    local saved = EditorUtil.save(nil, nil, nil, token)
+    if saved ~= true and saved ~= "same" then return false end
+    return true, { path = current, text = text }
 end
 
 _M.pasteClipboard = function()
     if not fileClipboard or not fileClipboard.paths or #fileClipboard.paths == 0 then
-        MainActivity.Public.snack(res.string.file_clipboard_empty)
+        MainActivity.Public.snack(res.string.file_clipboard_empty or "Clipboard empty")
         return
     end
-    local destDir = Bean_Path.this_dir
-    local mode = fileClipboard.mode
-    local okN, failN = 0, 0
-    for _, src in ipairs(fileClipboard.paths) do
-        local name = File(src).getName()
-        local dest = uniqueDest(destDir, tostring(name))
-        if mode == "cut" and (destDir == src or destDir:find(src .. "/", 1, true) == 1) then
-            failN = failN + 1
-        else
-            local copied
-            if File(src).isDirectory() then
-                copied = LuaFileUtil.copyTree(src, dest)
-            else
-                copied = LuaFileUtil.copyFile(src, dest)
-            end
-            if copied ~= true then
-                failN = failN + 1
-            else
-                if mode == "cut" then
-                    TabUtil.removeUnder(src)
-                    LuaFileUtil.removeTree(src)
-                end
-                okN = okN + 1
-            end
-        end
+    local clipboard, directory = fileClipboard, tostring(Bean_Path.this_dir or "")
+    local result, reason = BrowserFileOps.withWriteToken("browser-paste", function(token)
+        return BrowserFileOps.paste(clipboard, directory, LuaFileUtil, function(source, savedEditor)
+            return prepareCut(source, savedEditor, token)
+        end)
+    end)
+    if not result then
+        local message = reason == "busy" and res.string.file_ops_busy
+            or string.format(res.string.file_paste_ok or "Done %d · failed %d", 0, #clipboard.paths)
+        MainActivity.Public.snack(message)
+        return
     end
-    if mode == "cut" then
-        fileClipboard = nil
-        TabUtil.checkAll()
-    end
+    if #fileClipboard.paths == 0 then fileClipboard = nil end
+    MainActivity.Public.closeRemovedTabs(result.removed)
     _M.setSelectMode(false)
     _M.update()
-    MainActivity.Public.snack(string.format(res.string.file_paste_ok, okN, failN))
+    local message = string.format(res.string.file_paste_ok or "Done %d · failed %d", result.done, result.failed)
+    local pending = result.pending
+    if pending then
+        local hint = pending.complete and res.string.file_cut_pending or res.string.file_copy_incomplete
+        message = message .. "\n" .. string.format(hint or "Check the target before retrying: %s",
+            pending.dir:gsub("/+$", "") .. "/" .. pending.name)
+    end
+    MainActivity.Public.snack(message)
 end
 
 _M.deleteSelected = function()
@@ -832,15 +823,8 @@ _M.deleteSelected = function()
         .setTitle(res.string.delete)
         .setMessage(string.format(res.string.media_delete_n, #paths))
         .setPositiveButton(android.R.string.ok, function()
-            for _, path in ipairs(paths) do
-                -- 目录/工程：关掉其下所有已开标签，不仅精确路径
-                TabUtil.removeUnder(path)
-                LuaFileUtil.removeTree(path)
-            end
-            TabUtil.checkAll()
             _M.setSelectMode(false)
-            _M.update()
-            MainActivity.Public.snack(string.format(res.string.media_deleted_n, #paths))
+            MainActivity.Public.deleteFiles(paths)
         end)
         .setNegativeButton(android.R.string.cancel, nil)
         .show()

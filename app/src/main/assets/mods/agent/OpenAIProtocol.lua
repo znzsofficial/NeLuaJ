@@ -21,6 +21,15 @@ local function isAzureOpenAiHost(host)
   return host:match("^[%w%-]+%.openai%.azure%.com$") ~= nil
 end
 
+local function validJsonObjectString(value)
+  if type(value) ~= "string" or not value:match("^%s*{.*}%s*$") then return nil end
+  if type(json) ~= "table" or type(json.decode) ~= "function" then return nil end
+  local ok, decoded = pcall(json.decode, value)
+  -- The wire braces distinguish objects from arrays, including objects with
+  -- consecutive numeric string keys in Lua's decoded representation.
+  if ok and type(decoded) == "table" then return value end
+end
+
 local function normalizeJsonArguments(args)
   if type(args) == "table" then
     if #args > 0 and next(args, #args) == nil then
@@ -34,17 +43,7 @@ local function normalizeJsonArguments(args)
     end
     return "{}"
   end
-  local s = tostring(args or ""):gsub("^%s*(.-)%s*$", "%1")
-  if s == "" or s == "null" or s == "nil" then return "{}" end
-  if s:sub(1, 1) ~= "{" or s:sub(-1) ~= "}" then return "{}" end
-  local ok, decoded = false, nil
-  if type(json) == "table" and type(json.decode) == "function" then
-    ok, decoded = pcall(json.decode, s)
-  end
-  if ok and type(decoded) == "table" and not (#decoded > 0 and next(decoded, #decoded) == nil) then
-    return s
-  end
-  return "{}"
+  return validJsonObjectString(tostring(args or ""):gsub("^%s*(.-)%s*$", "%1")) or "{}"
 end
 
 local function sanitizeToolParameters(params)
@@ -65,7 +64,7 @@ local function sanitizeTools(tools)
     if type(tool) == "table" then
       local t = cloneValue(tool)
       local fn = t["function"] or t
-      if t.type == "function" and fn.name and fn.name ~= "" then
+      if t.type == "function" and type(fn) == "table" and fn.name and fn.name ~= "" then
         local params = sanitizeToolParameters(fn.parameters)
         if t["function"] then
           t["function"].name = tostring(fn.name)
@@ -521,6 +520,7 @@ end
 
 local function responsesInput(messages, includeReasoning, includeNativeOutput, nativeOrigin, includeFallbackItemIds, pairToolOutputs)
   local instructions, input, consumed = {}, {}, {}
+  local pending = {}
   local function appendOutputForCall(messagesIndex, callId)
     for toolIndex = messagesIndex + 1, #messages do
       local toolMessage = messages[toolIndex]
@@ -536,12 +536,25 @@ local function responsesInput(messages, includeReasoning, includeNativeOutput, n
       end
     end
   end
+  local function registerCall(index, callId)
+    if type(callId) ~= "string" or callId == "" then return end
+    if pairToolOutputs then appendOutputForCall(index, callId)
+    else pending[callId] = true end
+  end
   for index, message in ipairs(messages) do
+    if message.role ~= "tool" and message.role ~= "function" then pending = {} end
     if message.role == "system" or message.role == "developer" then
       instructions[#instructions + 1] = tostring(message.content or "")
-    elseif message.role == "tool" then
+    elseif message.role == "tool" or message.role == "function" then
       if not consumed[index] then
-        input[#input + 1] = { type = "function_call_output", call_id = tostring(message.tool_call_id or ""), output = tostring(message.content or "") }
+        local callId, content = tostring(message.tool_call_id or ""), tostring(message.content or "")
+        if message.role == "tool" and pending[callId] then
+          pending[callId] = nil
+          input[#input + 1] = { type = "function_call_output", call_id = callId, output = content }
+        else
+          -- Imported and older histories may contain a result without a call.
+          input[#input + 1] = { role = "user", content = "[Prior tool output]\n" .. content }
+        end
       end
     elseif includeNativeOutput and message.response_output
         and message.response_origin == nativeOrigin then
@@ -552,9 +565,7 @@ local function responsesInput(messages, includeReasoning, includeNativeOutput, n
       if output then
         for _, item in ipairs(output) do
           input[#input + 1] = item
-          if pairToolOutputs and item.type == "function_call" then
-            appendOutputForCall(index, item.call_id)
-          end
+          if item.type == "function_call" then registerCall(index, item.call_id) end
         end
       end
     else
@@ -578,20 +589,19 @@ local function responsesInput(messages, includeReasoning, includeNativeOutput, n
           functionCall.id = tostring(call.item_id)
         end
         input[#input + 1] = functionCall
-        if pairToolOutputs then
-          -- Qwen requires every function result directly after its call.
-          appendOutputForCall(index, call.id)
-        end
+        -- Qwen requires every function result directly after its call.
+        registerCall(index, functionCall.call_id)
       end
     end
   end
   return table.concat(instructions, "\n\n"), input
 end
 
-local function collectTools(cfg)
+local function collectTools(cfg, mcpTools)
   local tools = {}
-  for _, tool in ipairs(cfg.getBuiltinTools()) do tools[#tools + 1] = tool end
-  local mcpTools = cfg.getMcpTools()
+  local builtins = cfg.getBuiltinTools and cfg.getBuiltinTools()
+  for _, tool in ipairs(builtins or {}) do tools[#tools + 1] = tool end
+  if type(mcpTools) ~= "table" then mcpTools = cfg.getMcpTools and cfg.getMcpTools() end
   if type(mcpTools) == "table" then for _, tool in ipairs(mcpTools) do tools[#tools + 1] = tool end end
   return tools
 end
@@ -599,7 +609,7 @@ end
 function _M.configuredTools(cfg, callbacks)
   if callbacks.disableTools then return {} end
   -- A subagent can provide a narrower tool set for this request.
-  local tools = type(callbacks.builtinTools) == "table" and callbacks.builtinTools or collectTools(cfg)
+  local tools = type(callbacks.builtinTools) == "table" and callbacks.builtinTools or collectTools(cfg, callbacks.mcpTools)
   return sanitizeTools(tools)
 end
 
@@ -877,19 +887,28 @@ end
 
 function _M.parseToolCalls(encoded, normalizeToolName)
   local ok, calls = pcall(json.decode, tostring(encoded))
-  if not ok or type(calls) ~= "table" then return nil end
+  if not ok or type(calls) ~= "table" then return nil, nil, true end
   local parsed, reasoningContent = {}, nil
   for index, call in ipairs(calls) do
+    if type(call) ~= "table" then return nil, nil, true end
     local fn = call["function"]
     local name = normalizeToolName(call.name or (type(fn) == "table" and fn.name))
-    local args = call.arguments or (type(fn) == "table" and fn.arguments)
     if name ~= "" then
+      local args = call.arguments
+      if args == nil and type(fn) == "table" then args = fn.arguments end
+      if type(args) == "table" then
+        local serialized, value = pcall(json.encode, args)
+        args = serialized and value or nil
+      end
+      -- A live tool call must never use the history repair's empty-object fallback.
+      args = validJsonObjectString(args)
+      if not args then return nil, nil, true end
       if not reasoningContent and call.reasoning_content then reasoningContent = tostring(call.reasoning_content) end
       parsed[#parsed + 1] = {
         id = call.id and call.id ~= "" and call.id or "call_" .. tostring(index),
         item_id = call.item_id,
         name = name,
-        arguments = normalizeJsonArguments(type(args) == "table" and json.encode(args) or args),
+        arguments = args,
         legacy_function_call = call.legacy_function_call == true,
       }
     end

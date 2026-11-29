@@ -84,10 +84,17 @@ LuaFileUtil = {
 }
 session.setCurrent(nil)
 local editor = assert(loadfile(assets .. "mods/utils/EditorUtil.lua"))()
-local drafts, failDraft, busy, race, lastToken = {}, false, false, false, nil
+package.loaded["mods.utils.EditorUtil"] = editor
+local externalEdits = require "mods.editor.ExternalEdits"
+local drafts, failDraft, busy, race, lastToken, afterObserve = {}, false, false, false, nil, nil
+local draftWrites = 0
 luajava = nil -- Explicit non-Android storage harness.
 editor.setTestStorage({
-  observe = function(path) return {kind = disk[path] and "file" or "missing", text = disk[path], version = disk[path] or "missing"} end,
+  observe = function(path)
+    local value = {kind = disk[path] and "file" or "missing", text = disk[path], version = disk[path] or "missing"}
+    if afterObserve then afterObserve(path) end
+    return value
+  end,
   saveText = function(token, path, text, expected)
     lastToken = token
     if busy then return {outcome = "rejected", error = {code = "busy"}} end
@@ -98,7 +105,12 @@ editor.setTestStorage({
     return {outcome = same and "unchanged" or "committed", version = text}
   end,
   readDraft = function(slot) return drafts[slot] end,
-  writeDraft = function(slot, draft) if failDraft then return false end; drafts[slot] = draft; return true end,
+  writeDraft = function(slot, draft)
+    draftWrites = draftWrites + 1
+    if failDraft then return false end
+    drafts[slot] = draft
+    return true
+  end,
 })
 editor.load("/project/a.lua")
 assert(buffer == "old")
@@ -133,8 +145,11 @@ snapshot = editor.prepareExternalWrite("/project/a.lua", "shared-lock")
 assert(lastToken == "shared-lock")
 buffer, disk["/project/a.lua"], failDraft = "draft failing", "second AI update", true
 local refreshedDraft, draftWarning = editor.finishExternalWrite(snapshot, nil, true)
-assert(refreshedDraft and draftWarning:find("草稿保存失败") and buffer == "second AI update")
+assert(refreshedDraft == false and draftWarning:find("草稿保存失败") and buffer == "draft failing")
+assert(disk["/project/a.lua"] == "second AI update", "draft failure must leave the commit on disk")
 failDraft = false
+assert(editor.finishExternalWrite(snapshot, nil, true) and buffer == "second AI update")
+assert(editor.listExternalDrafts("/project/a.lua")[1].text == "draft failing")
 busy = true
 local saved, saveError = editor.save()
 assert(saved == false and saveError.code == "busy")
@@ -211,12 +226,36 @@ assert(editor.finishFileOperation(operation, writeEffects) and buffer == "anothe
 -- Synchronize explicitly for the rest of the cases.
 snapshot = session.identity(buffer); snapshot.text = buffer; snapshot.cursor = cursor
 assert(editor.finishExternalWrite(snapshot, nil, true))
+local beforeDraftWrites = draftWrites
+local largeClean = string.rep("C", 1024 * 1024 + 1)
+disk["/project/a.lua"] = largeClean
+assert(editor.finishExternalWrite(snapshot, nil, true) and buffer == largeClean)
+disk["/project/a.lua"], failDraft = "after large clean buffer", true
+assert(editor.finishExternalWrite(snapshot, nil, true) and buffer == "after large clean buffer")
+assert(draftWrites == beforeDraftWrites, "the loaded clean buffer is not an unsaved draft even if the snapshot is older")
+failDraft = false
 operation = editor.prepareFileOperation("rename_file", {path="/project",new_path="/moved"})
 editor.load("/project/b.lua")
-disk["/moved/a.lua"],disk["/moved/b.lua"] = disk["/project/a.lua"],disk["/project/b.lua"]
+local oldATab, oldBTab = tabs.Table["/project/a.lua"], tabs.Table["/project/b.lua"]
+local movedA = disk["/project/a.lua"]
+disk["/moved/a.lua"],disk["/moved/b.lua"] = movedA,disk["/project/b.lua"]
 disk["/project/a.lua"],disk["/project/b.lua"] = nil,nil
-assert(editor.finishFileOperation(operation, renameEffects("/project","/moved")))
+local movedResult = renameEffects("/project","/moved")
+buffer, failDraft = "input during rename", true
+local renamed, renameWarning = externalEdits.finish(operation, "rename_file", {}, movedResult)
+assert(renamed == false and renameWarning:find("草稿保存失败"))
+assert(movedResult.outcome == "committed" and disk["/moved/b.lua"] == "B")
+assert(session.current() == "/project/b.lua" and buffer == "input during rename")
+assert(tabs.Table["/project/a.lua"] == oldATab and tabs.Table["/project/b.lua"] == oldBTab)
+assert(not tabs.Table["/moved/a.lua"] and not tabs.Table["/moved/b.lua"], "draft failure must defer the entire rename sync")
+failDraft = false
+disk["/moved/a.lua"] = nil
+assert(not editor.finishFileOperation(operation, movedResult), "all renamed tab targets need evidence before a rebind")
+assert(tabs.Table["/project/a.lua"] == oldATab and tabs.Table["/project/b.lua"] == oldBTab and buffer == "input during rename")
+disk["/moved/a.lua"] = movedA
+assert(externalEdits.finish(operation, "rename_file", {}, movedResult))
 assert(session.current() == "/moved/b.lua" and tabs.Table["/moved/a.lua"] and not tabs.Table["/project/a.lua"])
+assert(buffer == "B" and editor.listExternalDrafts("/moved/b.lua")[1].text == "input during rename")
 -- Undo uses the original operation kind/from/to, but reversed observed kinds.
 operation = editor.prepareFileOperation("rename_file", {path="/moved",new_path="/project"})
 disk["/project/a.lua"],disk["/project/b.lua"] = disk["/moved/a.lua"],disk["/moved/b.lua"]
@@ -249,9 +288,19 @@ partialOk, partialWarning = editor.finishFileOperation(operation, {outcome="part
 assert(partialOk and partialWarning and buffer == "keep unknown buffer", "unknown paths override ancestor refresh")
 assert(editor.finishFileOperation(operation, {outcome="partial",changes={
   {kind="write",path="/project/b.lua",afterKind="file"}}}) and buffer == "keep unknown buffer", "partial needs confirmed evidence")
-buffer = "input during delete"
+local oversized = string.rep("x", 1024 * 1024 + 1)
+buffer = oversized
 disk["/project/a.lua"],disk["/project/b.lua"] = nil,nil
-assert(editor.finishFileOperation(operation, {outcome="committed",changes={{kind="delete",path="/project",afterKind="missing"}}}))
+local deletedResult = {outcome="committed",changes={{kind="delete",path="/project",afterKind="missing"}}}
+local deleted, deleteWarning = editor.finishFileOperation(operation, deletedResult)
+assert(deleted == false and deleteWarning:find("1 MiB") and buffer == oversized)
+assert(session.current() == "/project/b.lua" and tabs.Table["/project/a.lua"] and tabs.Table["/project/b.lua"])
+buffer, failDraft = "input during delete", true
+deleted, deleteWarning = editor.finishFileOperation(operation, deletedResult)
+assert(deleted == false and deleteWarning:find("草稿保存失败") and buffer == "input during delete")
+assert(session.current() == "/project/b.lua" and tabs.Table["/project/a.lua"] and tabs.Table["/project/b.lua"])
+failDraft = false
+assert(editor.finishFileOperation(operation, deletedResult))
 assert(not session.current() and not tabs.Table["/project/a.lua"] and not tabs.Table["/project/b.lua"])
 assert(editor.listExternalDrafts("/project/b.lua")[1].text == "input during delete")
 local closedBinding = session.identity()
@@ -270,10 +319,31 @@ buffer = "new input after historical transaction"
 recoveredResult.changes[1].afterVersion = "older historical publication"
 assert(editor.finishFileOperation(assert(editor.captureRecovery(recoveredResult)), recoveredResult))
 assert(buffer == "new input after historical transaction", "superseded history must not clear or rebind the current document")
+recoveredResult.changes[1].afterVersion = "recovered publication"
+afterObserve = function(path)
+  assert(path == "/project/a.lua")
+  disk[path], afterObserve = "newer during replay", nil
+end
+assert(not editor.finishFileOperation(assert(editor.captureRecovery(recoveredResult)), recoveredResult))
+assert(buffer == "new input after historical transaction", "replay must bind only the published file version")
+
+local movedPath = "/project/renamed.lua"
+disk["/project/a.lua"], disk[movedPath] = nil, "unrelated destination version"
+local recoveredRename = {scopeId=recoveredResult.scopeId, outcome="committed", changes={
+  {kind="rename",path="/project/a.lua",from="/project/a.lua",to=movedPath,afterKind="missing",afterVersion="missing"},
+  {kind="rename",path=movedPath,from="/project/a.lua",to=movedPath,afterKind="file",afterVersion="recovered publication"},
+}}
+assert(not editor.finishFileOperation(assert(editor.captureRecovery(recoveredRename)), recoveredRename))
+assert(session.current() == "/project/a.lua" and tabs.Table["/project/a.lua"] and not tabs.Table[movedPath])
+assert(buffer == "new input after historical transaction", "a matching missing source must not downgrade a stale rename to delete")
+disk[movedPath] = "recovered publication"
+assert(editor.finishFileOperation(assert(editor.captureRecovery(recoveredRename)), recoveredRename))
+assert(session.current() == movedPath and buffer == "recovered publication" and not tabs.Table["/project/a.lua"])
+assert(editor.listExternalDrafts(movedPath)[1].text == "new input after historical transaction")
 -- Native binding errors cannot silently fall back to the legacy writer.
 editor.setTestStorage(nil)
 buffer = "cannot write with missing native"
 local nativeSaved, nativeError = editor.save()
-assert(nativeSaved == false and nativeError and disk["/project/a.lua"] == "recovered publication")
-print("PASS CAS/busy, recoverable drafts, draft failure, scope/document epochs, inverse rename, partial and delete")
+assert(nativeSaved == false and nativeError and disk[movedPath] == "recovered publication")
+print("PASS draft failure and oversize defer refresh and tab changes; clean buffers and verified recovery still synchronize")
 print("ALL-PASS")

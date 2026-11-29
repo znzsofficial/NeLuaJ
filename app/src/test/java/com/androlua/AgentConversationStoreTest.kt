@@ -15,19 +15,13 @@ class AgentConversationStoreTest {
     private fun createGlobals(assets: File): Globals {
         val globals = JsePlatform.standardGlobals()
         globals.load(json())
+        val modules = globals.get("package")
+        val assetPath = assets.absolutePath.replace('\\', '/')
+        modules.set("path", "$assetPath/?.lua;${modules.get("path").tojstring()}")
         return globals
     }
 
     private fun loadStore(globals: Globals, assets: File) {
-        val luaKvFile = File(assets, "mods/utils/LuaKV.lua")
-        val luaKvChunk = globals.load(luaKvFile.readText(), "@LuaKV.lua")
-        val textUtilFile = File(assets, "mods/utils/TextUtil.lua")
-        val textUtilChunk = globals.load(textUtilFile.readText(), "@TextUtil.lua")
-        val packageTable = globals.get("package")
-        val preload = packageTable.get("preload")
-        preload.set("mods.utils.LuaKV", luaKvChunk)
-        preload.set("mods.utils.TextUtil", textUtilChunk)
-
         val file = File(assets, "mods/agent/ConversationStore.lua")
         val chunk = globals.load(file.readText(), "@ConversationStore.lua")
         val store = chunk.call()

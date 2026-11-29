@@ -1,14 +1,20 @@
 package com.nekolaska.mcp.server
 
 import fi.iki.elonen.NanoHTTPD
+import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /** Owned by the Android lifecycle host, with no Activity or filesystem dependency. */
 class McpServerHost @JvmOverloads constructor(
@@ -34,9 +40,12 @@ class McpServerHost @JvmOverloads constructor(
 
     @Synchronized fun start() {
         if (server != null) return
+        val sessionIds = SessionIds()
         val bounded = BoundedRunner(maxConnections, requestTimeoutMillis)
         val http = object : NanoHTTPD("127.0.0.1", port) {
-            override fun serve(session: IHTTPSession): Response = handle(session, listeningPort)
+            override fun serve(session: IHTTPSession): Response = handle(session, listeningPort, sessionIds)
+            // The loopback endpoint always sends one length-delimited JSON response.
+            override fun useGzipWhenAccepted(response: Response): Boolean = false
         }
         http.setAsyncRunner(bounded)
         http.setTempFileManagerFactory {
@@ -63,7 +72,7 @@ class McpServerHost @JvmOverloads constructor(
     @Synchronized fun isRunning(): Boolean = server?.isAlive == true
     @Synchronized fun getPort(): Int = server?.listeningPort ?: port
 
-    private fun handle(session: NanoHTTPD.IHTTPSession, boundPort: Int): NanoHTTPD.Response {
+    private fun handle(session: NanoHTTPD.IHTTPSession, boundPort: Int, sessionIds: SessionIds): NanoHTTPD.Response {
         val headers = session.headers
         if (headers["host"] !in setOf("127.0.0.1:$boundPort", "localhost:$boundPort")) return response(403)
         val origin = headers["origin"]
@@ -74,6 +83,8 @@ class McpServerHost @JvmOverloads constructor(
         val authenticated = MessageDigest.isEqual(expectedTokenHash, digest(candidate))
         if (requireToken && !authenticated) return response(401).apply { addHeader("WWW-Authenticate", "Bearer") }
         if (session.uri != "/mcp" || session.queryParameterString != null) return response(404)
+        val sessionId = headers["mcp-session-id"]
+        if (sessionId != null && !sessionIds.accepts(sessionId)) return response(404)
         if (session.method != NanoHTTPD.Method.POST) return response(405).apply { addHeader("Allow", "POST") }
         if (headers["content-type"]?.substringBefore(';')?.trim()?.lowercase() != "application/json") return response(415)
         val accept = headers["accept"].orEmpty().split(',').map { it.substringBefore(';').trim().lowercase() }
@@ -95,8 +106,10 @@ class McpServerHost @JvmOverloads constructor(
             }
             val body = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
-            val reply = adapter.handle(body, headers["mcp-protocol-version"])
-            response(reply.status, reply.body?.toString().orEmpty())
+            val reply = adapter.handle(body, headers["mcp-protocol-version"], sessionId)
+            response(reply.status, reply.body?.toString().orEmpty()).apply {
+                if (reply.initialized) addHeader("Mcp-Session-Id", sessionId ?: sessionIds.create())
+            }
         } catch (_: Exception) { response(400) }
     }
 
@@ -110,11 +123,34 @@ class McpServerHost @JvmOverloads constructor(
                 else -> "Error"
             }}"
         }
-        return NanoHTTPD.newFixedLengthResponse(status, "application/json", body).apply {
+        // NanoHTTPD's String overload varies the media type with the response text.
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        return NanoHTTPD.newFixedLengthResponse(status, "application/json", ByteArrayInputStream(bytes), bytes.size.toLong()).apply {
             // One message per connection also prevents an unread rejected body becoming a request.
             closeConnection(true)
             addHeader("Cache-Control", "no-store")
             addHeader("X-Content-Type-Options", "nosniff")
+        }
+    }
+
+    /** A per-listener key bounds session state and keeps every issued ID valid until stop. */
+    private class SessionIds {
+        private val key = SecretKeySpec(ByteArray(32).also(SecureRandom()::nextBytes), "HmacSHA256")
+
+        fun create(): String = sign(UUID.randomUUID().toString())
+
+        fun accepts(id: String): Boolean {
+            val nonceLength = 36 // UUID text, followed by a dot and a 43-character Base64url MAC.
+            if (id.length != nonceLength + 1 + 43 || id[nonceLength] != '.') return false
+            val expected = sign(id.substring(0, nonceLength))
+            return MessageDigest.isEqual(expected.toByteArray(Charsets.UTF_8), id.toByteArray(Charsets.UTF_8))
+        }
+
+        private fun sign(nonce: String): String {
+            val mac = Mac.getInstance(key.algorithm)
+            mac.init(key)
+            val signature = Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(nonce.toByteArray(Charsets.UTF_8)))
+            return "$nonce.$signature"
         }
     }
 

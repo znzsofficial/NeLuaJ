@@ -44,4 +44,18 @@ class NativeModelStreamTest {
         val source = Buffer().writeUtf8("data: {\"type\":\"done\"}\n\ndata: invalid\n\n")
         assertEquals(false, readNativeModelStream(source, state).incomplete)
     }
+
+    @Test
+    fun malformedInlineArgumentsAreNeverRepairedByPlatformJson() {
+        val anthropic = """{"type":"message","role":"assistant","stop_reason":"tool_use","content":[
+            {"type":"tool_use","id":"toolu_test","name":"read_file","input":{"bad":[1,]}}]}"""
+        val gemini = """{"candidates":[{"content":{"parts":[
+            {"functionCall":{"name":"read_file","args":{"bad":[1,]}}}]},"finishReason":"STOP"}]}"""
+        assertThrows(IllegalStateException::class.java) {
+            readNativeModelStream(Buffer().writeUtf8(anthropic), AnthropicStreamState {})
+        }
+        assertThrows(IllegalStateException::class.java) {
+            readNativeModelStream(Buffer().writeUtf8("data: ${gemini.replace("\n", "")}\n\n"), GeminiStreamState {})
+        }
+    }
 }

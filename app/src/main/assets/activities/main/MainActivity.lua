@@ -336,7 +336,6 @@ function onEditorPrefsChanged()
 end
 
 function onResume()
-  McpEditorBridge.register()
   -- 首页可能在编辑器还活着时删过会话。清掉内存表，下次读写以磁盘索引为准。
   pcall(function()
     require("mods.agent.ConversationStore").invalidate()
@@ -345,11 +344,9 @@ function onResume()
   Init.initFunctionTab()
   Init.applyTabletMode()
   EditorUtil.applyEditorPrefs()
-  local mutations = package.loaded["mods.files.FileMutationService"]
-  if package.loaded["mods.agent.AgentChat"] and mutations and mutations.reconcilePending then
-    local ok, err = pcall(mutations.reconcilePending)
-    if not ok then Actions.snack(tostring(err)) end
-  end
+  local mutations = package.loaded["mods.agent.AgentChat"] and package.loaded["mods.files.FileMutationService"]
+  local ok, err = pcall(McpEditorBridge.register, mutations)
+  if not ok then Actions.snack(tostring(err)) end
   pcall(function() activity.invalidateOptionsMenu() end)
   if pauseSaveFailed then
     Actions.snack(res.string.save_fail)
@@ -395,6 +392,8 @@ function onDestroy()
   pcall(function()
     require("mods.agent.ChatUI").saveCurrentConversation()
   end)
+  local outboundMcp = package.loaded["mods.agent.MCPClient"]
+  if outboundMcp and outboundMcp.shutdown then pcall(outboundMcp.shutdown) end
   Init.stopCheck()
   pcall(function()
     local MagnifierManager = require "mods.utils.MagnifierManager"

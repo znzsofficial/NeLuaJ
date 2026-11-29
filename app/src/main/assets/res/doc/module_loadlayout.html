@@ -134,6 +134,7 @@ print(binding.title) -- id = "title" 的 View
 </nav>
 
 <h2>padding / margin 与 Start·End</h2>
+<p><code>layoutDirection = "rtl"</code> 是 View 属性。<code>layout_width</code>、<code>layout_marginStart</code> 等 <code>layout_*</code> 属性由实际父容器解析；即使父控件用 Lua 函数构造，<code>LinearLayout</code> 的子项仍可使用权重。</p>
 <p>间距在属性扫完后统一写入（不会当成普通 setter 漏设）：</p>
 <div class="table-wrapper"><table><thead><tr><th>写法</th><th>实现</th><th>说明</th></tr></thead><tbody>
 <tr><td><code>padding</code> 与 <code>paddingLeft/Top/Right/Bottom</code></td><td><code>View.setPadding</code></td><td>物理方向；单边可覆盖 <code>padding</code></td></tr>
@@ -237,5 +238,4 @@ local view = loadlayout({
     </main>
   </body>
 </html>
-
 

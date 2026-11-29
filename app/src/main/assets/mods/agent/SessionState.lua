@@ -1,6 +1,7 @@
 --- 当前会话的工作集：消息、用量、身份和回合撤销。
---- 不持有视图，也不直接读写存储；持久化仍由 ChatUI 调用 AgentChat。
+--- 不持有视图；原文持久化仍由 ChatUI 调用 AgentChat。
 local _M = {}
+local Checkpoint = require("mods.agent.CompactionCheckpoint")
 
 local state = {
   messages = {},
@@ -10,32 +11,81 @@ local state = {
   projectPath = nil,
   loaded = false,
   hadMessages = false,
-  usage = { requests = 0, tokens = 0 },
+  usage = { requests = 0, tokens = 0, reportedRequests = 0, reportedInputTokens = 0 },
 }
 
 local function freshUsage(saved)
   return {
     requests = tonumber(saved and saved.requests) or 0,
     tokens = tonumber(saved and saved.tokens) or 0,
+    reportedRequests = tonumber(saved and saved.reportedRequests) or 0,
+    reportedInputTokens = tonumber(saved and saved.reportedInputTokens) or 0,
   }
 end
 
 function _M.messages() return state.messages end
 
+local function checkLocalCheckpoint()
+  local checkpoint = state.checkpoint
+  if checkpoint and not Checkpoint.matchesPrefix(checkpoint, state.id, state.projectPath, state.messages) then
+    state.checkpoint = nil
+  end
+  return state.checkpoint
+end
+
+function _M.checkpoint()
+  local checkpoint = state.checkpoint
+  if not checkpoint then return nil end
+  -- A second Lua VM may have edited, removed, or reassociated this session.
+  -- The current workset and the authoritative record must both still agree.
+  local store = require("mods.agent.ConversationStore")
+  local current = store.getCheckpoint(state.id, state.projectPath, state.messages)
+  if not current then checkLocalCheckpoint()
+  elseif current.revision ~= checkpoint.revision then _M.setCheckpoint(current) end
+  return current
+end
+
+function _M.setCheckpoint(checkpoint)
+  if checkpoint == nil then
+    state.checkpoint = nil
+    return true
+  end
+  if not state.loaded or not state.id or not state.projectPath
+      or not Checkpoint.matchesPrefix(checkpoint, state.id, state.projectPath, state.messages) then return false end
+  -- Keep only the local evidence fields; the caller cannot mutate the retained checkpoint.
+  state.checkpoint = {
+    id = checkpoint.id, projectPath = checkpoint.projectPath, through = checkpoint.through,
+    version = checkpoint.version, fingerprint = checkpoint.fingerprint, revision = checkpoint.revision,
+    summary = checkpoint.summary,
+  }
+  return true
+end
+
 function _M.setMessages(list)
   state.messages = type(list) == "table" and list or {}
+  checkLocalCheckpoint()
   return state.messages
 end
 
 function _M.usage() return state.usage end
 
 function _M.usageRecord()
-  return { requests = state.usage.requests, tokens = state.usage.tokens }
+  return freshUsage(state.usage)
 end
 
 function _M.addUsage(tokens)
   state.usage.requests = state.usage.requests + 1
   state.usage.tokens = state.usage.tokens + math.max(0, tonumber(tokens) or 0)
+end
+
+function _M.addReportedUsage(usage)
+  if type(usage) ~= "table" or type(usage.input_tokens) ~= "number" then return end
+  local input = usage.input_tokens
+  if usage.protocol == "anthropic" then
+    input = input + (usage.cache_read_input_tokens or 0) + (usage.cache_creation_input_tokens or 0)
+  end
+  state.usage.reportedInputTokens = state.usage.reportedInputTokens + input
+  state.usage.reportedRequests = state.usage.reportedRequests + 1
 end
 
 function _M.id() return state.id end
@@ -64,6 +114,8 @@ function _M.activate(conv, projectPath)
   local saved = type(conv and conv.usage) == "table" and conv.usage or nil
   state.usage = freshUsage(saved)
   state.hadMessages = #state.messages > 0
+  state.checkpoint = nil
+  _M.setCheckpoint(conv and conv.checkpoint)
   return state.messages
 end
 
@@ -90,6 +142,7 @@ function _M.undoTurn()
   local removed = {}
   for index = start, #messages do removed[#removed + 1] = messages[index] end
   for index = #messages, start, -1 do table.remove(messages, index) end
+  if state.checkpoint and start <= state.checkpoint.through then state.checkpoint = nil end
   state.undo[#state.undo + 1] = removed
   table.insert(state.redo, 1, removed)
   return removed
@@ -110,6 +163,7 @@ function _M.beginSwitch(id, projectPath)
   state.loaded = true
   state.hadMessages = false
   state.messages = {}
+  state.checkpoint = nil
   return state.messages
 end
 
@@ -120,6 +174,7 @@ function _M.beginCreated(conv, projectPath)
   state.hadMessages = false
   state.messages = conv and type(conv.messages) == "table" and conv.messages or {}
   state.usage = freshUsage(nil)
+  state.checkpoint = nil
   return state.messages
 end
 
@@ -128,11 +183,13 @@ function _M.select(id, projectPath)
   state.projectPath = projectPath
   state.loaded = true
   state.hadMessages = false
+  state.checkpoint = nil
 end
 
 function _M.clearMessages()
   state.messages = {}
   state.hadMessages = false
+  state.checkpoint = nil
   return state.messages
 end
 
@@ -146,6 +203,7 @@ function _M.beginDraft(projectPath)
   state.loaded = false
   state.hadMessages = false
   state.usage = freshUsage(nil)
+  state.checkpoint = nil
   return state.messages
 end
 
@@ -155,6 +213,7 @@ function _M.suspend()
   state.id = nil
   state.projectPath = nil
   state.hadMessages = false
+  state.checkpoint = nil
 end
 
 function _M.reset()
@@ -166,6 +225,7 @@ function _M.reset()
   state.loaded = false
   state.hadMessages = false
   state.usage = freshUsage(nil)
+  state.checkpoint = nil
   return state.messages
 end
 

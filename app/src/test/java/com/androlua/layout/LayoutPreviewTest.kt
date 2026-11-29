@@ -2,19 +2,30 @@ package com.androlua.layout
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.res.Resources
+import android.text.TextUtils
 import android.util.DisplayMetrics
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.AbsoluteLayout
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.recyclerview.widget.RecyclerView
 import com.androlua.LuaContext
 import com.androlua.LuaLayout
 import com.androlua.adapter.LuaRecyclerAdapter
 import com.nekolaska.ktx.toLuaInstance
+import com.nekolaska.ktx.toLuaValue
 import org.junit.Assert.*
 import org.junit.Test
 import org.luaj.LuaTable
 import org.luaj.LuaValue
 import org.luaj.lib.OneArgFunction
+import org.luaj.lib.ThreeArgFunction
 import org.luaj.lib.TwoArgFunction
 import org.luaj.lib.jse.JsePlatform
 import java.lang.reflect.Proxy
@@ -38,12 +49,43 @@ class LayoutPreviewTest {
         var recordedEnabled = true
         var recordedPadding = listOf(0, 0, 0, 0)
         var recordedParams: ViewGroup.LayoutParams? = null
+        var recordedDirection = View.LAYOUT_DIRECTION_LTR
         override fun setAlpha(alpha: Float) { recordedAlpha = alpha }
         override fun setEnabled(enabled: Boolean) { recordedEnabled = enabled }
         override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
             recordedPadding = listOf(left, top, right, bottom)
         }
         override fun setLayoutParams(params: ViewGroup.LayoutParams) { recordedParams = params }
+        override fun setLayoutDirection(layoutDirection: Int) { recordedDirection = layoutDirection }
+    }
+
+    class RecordingEditText(context: Context) : EditText(context) {
+        var recordedCompoundDrawablePadding = -1
+        var recordedEllipsize: TextUtils.TruncateAt? = null
+        override fun setCompoundDrawablePadding(padding: Int) {
+            recordedCompoundDrawablePadding = padding
+        }
+        override fun setEllipsize(where: TextUtils.TruncateAt?) { recordedEllipsize = where }
+    }
+
+    class RecordingLinearLayout(context: Context) : LinearLayout(context) {
+        val added = mutableListOf<View>()
+        override fun addView(child: View) { added += child }
+        override fun setLayoutParams(params: ViewGroup.LayoutParams) {}
+    }
+
+    class RecordingImageView(context: Context) : ImageView(context) {
+        var recordedScaleType: ScaleType? = null
+        override fun setScaleType(scaleType: ScaleType?) { recordedScaleType = scaleType }
+    }
+
+    class RecordingWebView(context: Context) : WebView(context) {
+        var recordedUrl: String? = null
+        override fun loadUrl(url: String) { recordedUrl = url }
+    }
+
+    class TextField(context: Context, private val editor: EditText) : View(context) {
+        fun getEditText(): EditText = editor
     }
 
     private val unsafeClass = Class.forName("sun.misc.Unsafe")
@@ -56,15 +98,17 @@ class LayoutPreviewTest {
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(target, value)
     }
 
-    private fun fixture(): Triple<LuaLayout, Context, MutableList<String>> {
-        val context = ContextWrapper(null)
+    private fun fixture(
+        context: Context = ContextWrapper(null), width: () -> Int = { 100 },
+    ): Triple<LuaLayout, Context, MutableList<String>> {
         val errors = mutableListOf<String>()
         val globals = JsePlatform.standardGlobals()
         val luaContext = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(LuaContext::class.java)) { _, method, args ->
             when (method.name) {
                 "sendError", "sendMsg" -> { errors += args?.firstOrNull().toString(); null }
                 "getLuaState" -> globals
-                "getWidth", "getHeight" -> 100
+                "getWidth" -> width()
+                "getHeight" -> 100
                 "toString" -> "LayoutPreviewTest context"
                 else -> null
             }
@@ -88,6 +132,135 @@ class LayoutPreviewTest {
     private fun paramsFactory() = object : TwoArgFunction() {
         override fun call(width: LuaValue, height: LuaValue): LuaValue =
             ViewGroup.LayoutParams(width.toint(), height.toint()).toLuaInstance()
+    }
+
+    private fun layoutFor(host: View) = LuaTable().apply {
+        set(1, object : OneArgFunction() {
+            override fun call(arg: LuaValue) = host.toLuaInstance()
+        })
+    }
+
+    @Test fun viewDirectionAndMarginsUseTheirOwnTargetsAndParseOnce() {
+        var widthReads = 0
+        val (loader, context, errors) = fixture {
+            widthReads++
+            100
+        }
+        val parent = RecordingLinearLayout(context)
+        val child = RecordingView(context)
+        val layout = layoutFor(parent).apply {
+            set(2, layoutFor(child).apply {
+                set("layoutDirection", "rtl")
+                set("layout_weight", 1.5)
+                set("layout_marginBottom", "8%w")
+            })
+        }
+
+        loader.load(layout, LuaTable(), paramsFactory())
+
+        val childParams = child.recordedParams as LinearLayout.LayoutParams
+        assertEquals(listOf(child), parent.added)
+        assertEquals(View.LAYOUT_DIRECTION_RTL, child.recordedDirection)
+        assertEquals(1.5f, childParams.weight)
+        assertEquals(8, childParams.bottomMargin)
+        assertEquals(1, widthReads)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun resolvesBuiltInAbsolutePositionsAndCoordinatorAnchorGravity() {
+        val (loader, context, errors) = fixture()
+        val absolute = RecordingView(context)
+        val positioned = layoutFor(absolute).apply {
+            set("layout_x", 28)
+            set("layout_y", 40)
+        }
+        loader.load(positioned, LuaTable(), AbsoluteLayout.LayoutParams::class.java.toLuaValue())
+        val position = absolute.recordedParams as AbsoluteLayout.LayoutParams
+        assertEquals(28, position.x)
+        assertEquals(40, position.y)
+
+        val coordinator = RecordingView(context)
+        val anchored = layoutFor(coordinator).apply { set("layout_anchorGravity", "bottom|end") }
+        loader.load(anchored, LuaTable(), CoordinatorLayout.LayoutParams::class.java.toLuaValue())
+        val anchor = coordinator.recordedParams as CoordinatorLayout.LayoutParams
+        assertEquals(Gravity.BOTTOM or Gravity.END, anchor.anchorGravity)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Test fun enumUserdataAndWebViewUrlUseTheNativeSetters() {
+        val (loader, context, errors) = fixture()
+        val image = RecordingImageView(context)
+        val editor = RecordingEditText(context)
+        val web = RecordingWebView(context)
+
+        loader.load(layoutFor(image).apply { set("scaleType", ImageView.ScaleType.CENTER_CROP.toLuaValue()) }, LuaTable(), paramsFactory())
+        loader.load(layoutFor(editor).apply { set("ellipsize", TextUtils.TruncateAt.END.toLuaValue()) }, LuaTable(), paramsFactory())
+        loader.load(layoutFor(web).apply { set("url", "about:blank") }, LuaTable(), paramsFactory())
+
+        assertSame(ImageView.ScaleType.CENTER_CROP, image.recordedScaleType)
+        assertSame(TextUtils.TruncateAt.END, editor.recordedEllipsize)
+        assertEquals("about:blank", web.recordedUrl)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun resolvingAFrameworkStyleAttributeUsesTheAndroidPackage() {
+        val frameworkAttr = 0x01010000
+        val appAttr = 0x7f010000
+        val resources = object : Resources(null, null, null) {
+            override fun getIdentifier(name: String, defType: String?, defPackage: String?): Int {
+                assertEquals("textViewStyle", name)
+                assertEquals("attr", defType)
+                return if (defPackage == "android") frameworkAttr else appAttr
+            }
+        }
+        val context = object : ContextWrapper(null) {
+            override fun getResources() = resources
+            override fun getPackageName() = "fixture.package"
+        }
+        val (loader, _, errors) = fixture(context)
+        val host = RecordingView(context)
+        val styleIds = mutableListOf<Int>()
+        val layout = LuaTable().apply {
+            set(1, object : ThreeArgFunction() {
+                override fun call(ctx: LuaValue, attrs: LuaValue, style: LuaValue): LuaValue {
+                    assertTrue(attrs.isnil())
+                    styleIds += style.toint()
+                    return host.toLuaInstance()
+                }
+            })
+        }
+        for (ref in listOf("?android:attr/textViewStyle", "?attr/textViewStyle")) {
+            layout.set("style", ref)
+            loader.load(layout, LuaTable(), paramsFactory())
+        }
+        assertEquals(listOf(frameworkAttr, appAttr), styleIds)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Test fun reflectedPropertyFallbackWritesToInnerEditorAndParsesDimensionOnce() {
+        var widthReads = 0
+        val (loader, context, errors) = fixture {
+            widthReads++
+            100
+        }
+        val editor = RecordingEditText(context)
+        val host = TextField(context, editor).toLuaInstance()
+        val layout = LuaTable().apply {
+            set(1, object : OneArgFunction() {
+                override fun call(arg: LuaValue): LuaValue = host
+            })
+            // Percentage dimensions parse as Float; this int-only setter needs the JavaInstance bridge.
+            set("compoundDrawablePadding", "8%w")
+        }
+
+        loader.load(layout, LuaTable(), paramsFactory())
+
+        assertTrue(errors.toString(), errors.isEmpty())
+        assertEquals(8, editor.recordedCompoundDrawablePadding)
+        assertEquals(1, widthReads)
+        assertTrue(host["compoundDrawablePadding"].isnil())
     }
 
     @Test fun recyclerAdapterInflatesRootMarginsWithRecyclerParams() {

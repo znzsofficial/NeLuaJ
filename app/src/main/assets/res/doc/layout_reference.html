@@ -109,6 +109,7 @@ background = "bg.png"
 <hr>
 <h2>3. 文本属性</h2>
 <div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>text</code></td><td>文本内容</td><td><code>"Hello"</code></td></tr><tr><td><code>hint</code></td><td>提示文本</td><td><code>"请输入..."</code></td></tr><tr><td><code>textSize</code></td><td>文字大小（用 sp）</td><td><code>"14sp"</code></td></tr><tr><td><code>textColor</code></td><td>文字颜色</td><td><code>0xFF000000</code></td></tr><tr><td><code>textStyle</code></td><td>文字样式</td><td><code>"bold"</code>, <code>"italic"</code>, <code>"bold|italic"</code>, <code>"normal"</code></td></tr><tr><td><code>ellipsize</code></td><td>省略方式</td><td><code>"END"</code>, <code>"START"</code>, <code>"MIDDLE"</code>, <code>"MARQUEE"</code></td></tr><tr><td><code>singleLine</code></td><td>单行模式</td><td><code>true</code></td></tr><tr><td><code>maxLines</code></td><td>最大行数</td><td><code>3</code></td></tr><tr><td><code>gravity</code></td><td>文字对齐</td><td><code>"center"</code>, <code>"left"</code>, <code>"right"</code></td></tr><tr><td><code>textAlignment</code></td><td>文字对齐</td><td>见下表</td></tr><tr><td><code>inputType</code></td><td>输入类型</td><td>见下表</td></tr><tr><td><code>imeOptions</code></td><td>IME 选项</td><td>见下表</td></tr><tr><td><code>autoLink</code></td><td>自动链接</td><td><code>"web"</code>, <code>"email"</code>, <code>"all"</code></td></tr></tbody></table></div>
+<p><code>ellipsize</code> 也接受 <code>android.text.TextUtils$TruncateAt</code> 的枚举值。等宽字体可绑定 <code>android.graphics.Typeface</code> 后写 <code>typeface = Typeface.MONOSPACE</code>。</p>
 <h3>textAlignment 值</h3>
 <div class="table-wrapper"><table><thead><tr><th>值</th><th>说明</th></tr></thead><tbody><tr><td><code>"inherit"</code></td><td>继承父视图</td></tr><tr><td><code>"gravity"</code></td><td>跟随 gravity</td></tr><tr><td><code>"textStart"</code></td><td>文本起始对齐</td></tr><tr><td><code>"textEnd"</code></td><td>文本末端对齐</td></tr><tr><td><code>"textCenter"</code></td><td>文本居中</td></tr><tr><td><code>"viewStart"</code></td><td>视图起始对齐</td></tr><tr><td><code>"viewEnd"</code></td><td>视图末端对齐</td></tr></tbody></table></div>
 <h3>inputType 值</h3>
@@ -135,7 +136,7 @@ background = "bg.png"
   <a class="doc-link" href="module_loadlayout.html">loadlayout · src 详解</a>
   <a class="doc-link" href="module_res.html">res.drawable</a>
 </nav>
-<p><strong>scaleType</strong>：</p>
+<p><strong>scaleType</strong>：支持以下名称，也接受 <code>android.widget.ImageView$ScaleType</code> 的枚举值。</p>
 <div class="table-wrapper"><table><thead><tr><th>值</th><th>说明</th></tr></thead><tbody><tr><td><code>"fitCenter"</code></td><td>等比缩放居中（默认）</td></tr><tr><td><code>"centerCrop"</code></td><td>等比缩放裁剪填满</td></tr><tr><td><code>"centerInside"</code></td><td>等比缩放不超出</td></tr><tr><td><code>"fitXY"</code></td><td>拉伸填满</td></tr><tr><td><code>"center"</code></td><td>原始大小居中</td></tr><tr><td><code>"fitStart"</code></td><td>等比缩放靠左上</td></tr><tr><td><code>"fitEnd"</code></td><td>等比缩放靠右下</td></tr></tbody></table></div>
 <hr>
 <h2>5. View 通用属性</h2>
@@ -344,5 +345,4 @@ return {
     </main>
   </body>
 </html>
-
 

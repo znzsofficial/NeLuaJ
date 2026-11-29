@@ -134,11 +134,12 @@ local mainThread=true
 local recoveryCaptures,recoveryFinishes,prepares=0,0,0
 local captureAvailable=false
 local persisted={transactionId='restart-tx',scopeId='/p',outcome='committed',commitState='COMMITTED',changes={{path='/p/a'}},warnings={'durability warning'}}
+local replayReads=0
 local replayConfig={backend=backend,json={encode=function(x) return x end},
   context={snapshot=function() return {scopePath='/p',directory='/p',projectGeneration=epoch} end},
   storage=function() return '/store/p' end,
   isMainThread=function() return mainThread end,
-  loadResults=function() assert(not mainThread); return {persisted} end,
+  loadResults=function() assert(not mainThread); replayReads=replayReads+1; return {persisted} end,
   isAcknowledged=function(_,id) assert(not mainThread); return acknowledged[id] end,
   acknowledge=function(_,id) assert(not mainThread); acknowledged[id]=true; return true end,
   prepare=function() prepares=prepares+1; return {} end,
@@ -159,6 +160,7 @@ local function replayRun(index)
   mainThread=false; local value=replayQueue[index].work(); mainThread=true; replayQueue[index].done(value)
 end
 local restored=Service.new(replayConfig)
+check('explicit native recovery does not read the UI replay list',restored.recover().recovered and replayReads==0)
 restored.reconcilePending()
 check('resume does not touch UI or backend synchronously',recoveryCaptures==0 and #replayQueue==1)
 replayRun(1)
@@ -170,7 +172,15 @@ restored.reconcilePending(); replayRun(3)
 check('acknowledged replay is idempotent within process',recoveryFinishes==1)
 local restartedAgain=Service.new(replayConfig)
 restartedAgain.reconcilePending(); replayRun(4)
-check('persistent ack makes restart replay idempotent',recoveryFinishes==1)
+check('persistent ack makes restart replay idempotent',recoveryFinishes==1 and replayReads==3)
+local replayFailure=Service.new({backend=backend,json={encode=function(x) return x end},
+  context=replayConfig.context,storage=replayConfig.storage,scheduler=replayConfig.scheduler,
+  loadResults=function() error('replay storage unavailable') end})
+local failedReplayReport
+replayFailure.reconcilePending(function(report) failedReplayReport=report end); replayRun(5)
+local _,readyAfterReplayError=replayFailure.execute('create_file',{path='a'})
+check('UI replay load failure stays visible without invalidating native recovery',
+  failedReplayReport.error.code=='replay_load_failed' and readyAfterReplayError and not lock)
 mainThread=false
 local threadText,threadOk,threadResult=restored.execute('create_file',{path='a'})
 check('background sync execute rejects before preparation',not threadOk and threadResult.error.code=='main_thread_required' and prepares==0)

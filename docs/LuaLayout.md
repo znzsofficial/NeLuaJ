@@ -34,16 +34,16 @@ return {
 ```
 load(layout, env, paramsClass)
   │
-  ├─ layout[1] → View 类（必须）
+  ├─ layout[1] → View 类或 View 构造函数（必须）
   ├─ LayoutViewFactory.create → 构造 View（含 style/theme）
-  ├─ params = LayoutParams(wrap, wrap)  // 默认 WRAP
+  ├─ LayoutParamsApplier.create → 默认 WRAP；保留自定义构造器
   │
   ├─ for each key, value in layout:
-  │     ├─ key 为 int > 1 → 子 View（或 AdapterView.adapter）
-  │     └─ key 为 string → applyAttribute
-  │           ├─ 专用键 when（text / padding* 延后 / MDC…）
+  │     ├─ key 为 int > 1 → 按实际父容器构造子 View（或设置 AdapterView.adapter）
+  │     └─ key 为 string
+  │           ├─ padding / margin → 收集间距
   │           ├─ layout_* → LayoutParamsApplier
-  │           └─ 其它 → 校验 canSet → view[key] = value（JavaInstance）
+  │           └─ View 属性 → 专用处理 / 缓存 setter / 同一 View 的 JavaInstance
   │
   ├─ applyMargins(layout, params)
   ├─ view.LayoutParams = params
@@ -53,7 +53,7 @@ load(layout, env, paramsClass)
 要点：
 
 1. **专用键优先**：复杂语义（尺寸单位、枚举、MDC）不交给反射盲设。
-2. **padding / margin 延后统一写**：避免循环中只设一边时把其它边清零。
+2. **padding / margin 延后统一写**：收集原值，在应用间距时解析一次；单边设置保留其他边。
 3. **未知属性报错**：`LayoutReflection.canSetJavaProperty` 拦住拼写错误，避免 `JavaInstance.set` 静默写内部 Map。
 4. **错误不中断整表**：单属性 `sendError` 后继续解析其它键（尽量出半残 UI + 日志）。
 
@@ -81,11 +81,11 @@ app/src/main/java/com/androlua/layout/
 |------|------|
 | **Enums** | `gravity` / `inputType` / `imeOptions` / `visibility`… 分表；`match`/`wrap`；RelativeLayout rules |
 | **ValueParser** | `"16dp"`、`"?attr/colorPrimary"`、`"#RRGGBB"`、`a\|b` 位或；主题 attr 实例级缓存 |
-| **ParamsApplier** | `layout_width/height/weight/gravity`；margin 字段名 `leftMargin`；Start/End；padding 合并 |
+| **ParamsApplier** | 构造实际父容器的参数；`layout_width/height/weight/gravity`；Start/End；padding/margin 合并 |
 | **ViewFactory** | 无 style 快路径；四参构造缓存；`ContextThemeWrapper` 缓存 |
 | **Reflection** | 每 Class 扫一次 setXxx/fields；`getMethod` 缓存 |
 | **Tint** | ImageView / CompoundButton / ProgressBar / Material* / EditText 背景下划线；`iconTint` 仅图标 |
-| **SrcLoader** | `src`：Bitmap/Drawable 同步；`@drawable` / `@android:drawable` / `drawable/`；路径/URL Coil 异步 |
+| **SrcLoader** | `src`：Bitmap/Drawable 同步；`@drawable` / `@android:drawable` / `drawable/`；首次异步图片请求才获取 Coil |
 | **TextSupport** | TextView / TIL：`hint` 外层浮动标签、`textColor`/`hintTextColor`、`singleLine` 等；TIL 内层 EditText 代理 |
 
 ---
@@ -108,6 +108,8 @@ Android `MarginLayoutParams` 字段是 **`leftMargin`**，不是 `marginLeft`。
 `layout_marginLeft` 在 `applyMargins` 末尾写入 `leftMargin`。  
 单边只写出现的边，避免 `setMargins(16,0,0,0)` 清掉其它边。
 
+只有 `layout_*` 写父容器的参数；`layoutDirection`、`layoutTransition` 等走 View setter。子项参数按实际父控件类型解析，即使父控件来自 Lua 函数；常用参数直接构造，自定义参数继续走已有的构造入口。`AbsoluteLayout` 的 `layout_x`／`layout_y` 写四参构造得到的参数，`CoordinatorLayout` 的 `layout_anchorGravity` 复用 gravity 枚举表。
+
 ### 4.3 专用键 vs 反射
 
 | 类型 | 例子 | 原因 |
@@ -116,9 +118,15 @@ Android `MarginLayoutParams` 字段是 **`leftMargin`**，不是 `marginLeft`。
 | 图片专用 | `src` → `LayoutSrcLoader` | 资源引用 + Coil + 与 `res.drawable` 对齐 |
 | MDC 专用 | `radius`、`cardElevation`、`stroke*`、`Checked` | 类型分支 + 正确 API |
 | 历史别名 | `TintColor`、`DividerHeight` | 工程存量布局 |
-| 通用反射 | `alpha`、`enabled`、多数 setXxx | `view[key]=` → JavaInstance |
+| 通用反射 | `typeface`、`textIsSelectable`、多数 setXxx | 优先调用 Java setter，必要时经 JavaInstance 写入 |
 
 `textSize`：裸数字按 **sp→px**；带 `sp`/`dp` 走 `toValue`；调用 `setTextSize(PX, px)`。
+
+`android:fontFamily` 是 XML 属性，`TextView` 没有 `setFontFamily`。Lua 布局表可用 `typeface = Typeface.MONOSPACE`（先绑定 `android.graphics.Typeface`），由 `setTypeface(Typeface)` 应用。
+
+普通属性优先写外层 View；外层没有可写属性时，可回退到文本容器的内层 `EditText`。直接 setter 未匹配时，JavaInstance 继续写同一个 View，并复用已转换的尺寸、枚举等字符串值。
+
+`scaleType` 和 `ellipsize` 支持已有字符串写法以及对应的 Android 枚举对象。`WebView` 可用 `url` 指定加载地址；若自定义控件已经提供可写的 `url` 属性，沿用其属性写入。
 
 ### 4.3.1 `src` / `@drawable`（LayoutSrcLoader）
 
@@ -211,6 +219,7 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 
 `style=` 兼容：`?attr`/`@attr` → styleAttr；`@style`/数字 style id → styleRes。  
 `theme` 只包装 Context，不作 style overlay。
+系统样式属性写作 `?android:attr/name`，在 Android 资源包查找；`?attr/name` 使用应用资源包。
 
 ---
 
@@ -240,9 +249,9 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 
 ### 7.0.1 布局助手复用生产加载器
 
-`activities/layouthelper/LayoutHelperActivity$loadlayout.lua` 默认准备独立运行表后调用 `LuaLayout.loadDecorated`，属性、子节点和 LayoutParams 由生产实现处理。新增装饰钩子在属性前/完成后执行，用于轮廓、最小可点击尺寸、源表 Tag、选择映射与触摸；普通 `load` 调用不保留装饰钩子。AbsoluteLayout 通过构造工厂补齐四参 LayoutParams。
+`activities/layouthelper/LayoutHelperActivity$loadlayout.lua` 默认准备独立运行表后调用 `LuaLayout.loadDecorated`，属性、子节点和 LayoutParams 由生产实现处理。装饰钩子在属性前/完成后执行，用于轮廓、最小可点击尺寸、源表 Tag、选择映射与触摸；普通 `load` 调用不保留装饰钩子。四参 `AbsoluteLayout.LayoutParams` 由生产加载器直接构造。
 
-预览准备层仍负责项目资源路径、历史表样式和手势覆盖，不能宣称完全消除了所有预览差异。旧实现保存在 `activities/layouthelper/LayoutHelperActivity$legacyloadlayout.lua`，仅 `LayoutHelperActivity.useLegacyLayoutLoader = true` 时显式启用，不因异常自动降级。现有用户主动打开的布局助手会执行布局/资源源码，**不是沙盒或 AI 自动预览工具**。
+`activities/layouthelper/LayoutHelperActivity$preview.lua` 为两条预览路径共享工程资源解析、运行副本与编辑装饰；样式表保持原样，资源查找可在同一次预览内复用。`activities/layouthelper/LayoutHelperActivity$legacyloadlayout.lua` 保留旧构造和 setter 兼容语义，由 `LayoutHelperActivity.useLegacyLayoutLoader = true` 显式选择。用户主动打开的布局助手会执行布局／资源源码，**不是沙盒或 AI 自动预览工具**。
 
 `TestLayoutPreview` 验证适配器边界与映射；`LayoutPreviewTest` 执行真实 Kotlin 加载方法，但通过平台替身及跳过 Android/Coil 构造来验证属性和钩子。主题、图片、触摸拖拽和实际视觉仍需真机验收。
 

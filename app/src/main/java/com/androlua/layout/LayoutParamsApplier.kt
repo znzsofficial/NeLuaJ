@@ -2,6 +2,7 @@ package com.androlua.layout
 
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AbsoluteLayout
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.coordinatorlayout.widget.CoordinatorLayout
@@ -16,10 +17,12 @@ import com.google.android.material.sidesheet.SideSheetBehavior
 import com.google.android.material.transformation.FabTransformationScrimBehavior
 import com.google.android.material.transformation.FabTransformationSheetBehavior
 import com.nekolaska.ktx.ifNotNil
+import com.nekolaska.ktx.toLuaInstance
 import com.nekolaska.ktx.toLuaValue
 import org.luaj.LuaError
 import org.luaj.LuaValue
 import org.luaj.LuaValue.NIL
+import org.luaj.lib.jse.JavaClass
 import java.lang.ref.WeakReference
 import java.util.Collections
 import java.util.WeakHashMap
@@ -58,9 +61,6 @@ internal class LayoutParamsApplier(
                     val nested = c.declaredClasses.firstOrNull { nested ->
                         nested.simpleName == "LayoutParams" &&
                             ViewGroup.LayoutParams::class.java.isAssignableFrom(nested)
-                    } ?: c.classes.firstOrNull { nested ->
-                        nested.simpleName == "LayoutParams" &&
-                            ViewGroup.LayoutParams::class.java.isAssignableFrom(nested)
                     }
                     if (nested != null) {
                         nestedLpClassCache[parentClass] = WeakReference(nested)
@@ -73,11 +73,9 @@ internal class LayoutParamsApplier(
             }
         }
 
-        fun resolveNestedLayoutParamsLua(parentClassValue: LuaValue): LuaValue {
-            val clazz = try {
-                if (parentClassValue.isuserdata(Class::class.java)) {
-                    parentClassValue.touserdata(Class::class.java) as Class<*>
-                } else null
+        fun resolveNestedLayoutParamsLua(parentClassValue: LuaValue, parent: View?): LuaValue {
+            val clazz = parent?.javaClass ?: try {
+                parentClassValue.touserdata(Class::class.java)
             } catch (_: Exception) {
                 null
             } ?: return NIL
@@ -85,7 +83,24 @@ internal class LayoutParamsApplier(
         }
     }
 
-    fun applyLayoutParam(keyString: String, tValue: LuaValue, params: LuaValue) {
+    @Suppress("DEPRECATION")
+    fun create(factory: LuaValue): LuaValue {
+        val wrap = LayoutEnums.wrapContent
+        val size = wrap.toint()
+        val params = when ((factory as? JavaClass)?.touserdata(Class::class.java)) {
+            ViewGroup.LayoutParams::class.java -> ViewGroup.LayoutParams(size, size)
+            LinearLayout.LayoutParams::class.java -> LinearLayout.LayoutParams(size, size)
+            FrameLayout.LayoutParams::class.java -> FrameLayout.LayoutParams(size, size)
+            AbsoluteLayout.LayoutParams::class.java -> AbsoluteLayout.LayoutParams(size, size, 0, 0)
+            else -> return factory.call(wrap, wrap)
+        }
+        return params.toLuaInstance()
+    }
+
+    fun applyLayoutParam(keyString: String, value: LuaValue, params: LuaValue) {
+        val tValue = if (value.type() == LuaValue.TSTRING) {
+            values.toValue(value.asString(), keyString).toLuaValue()
+        } else value
         if (keyString == "layout_alignWithParentIfMissing") {
             params["alignWithParent"] = values.toBoolean(tValue).toLuaValue()
             return
@@ -145,12 +160,6 @@ internal class LayoutParamsApplier(
                     }
                 }
                 params["gravity"] = g
-            }
-            "layout_margin", "layout_marginLeft", "layout_marginTop",
-            "layout_marginRight", "layout_marginBottom",
-            "layout_marginStart", "layout_marginEnd",
-            "layout_marginHorizontal", "layout_marginVertical" -> {
-                /* deferred to applyMargins */
             }
             "layout_behavior" -> applyBehavior(tValue, params)
             "layout_anchor" -> {

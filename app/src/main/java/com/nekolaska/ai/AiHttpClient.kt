@@ -182,7 +182,8 @@ class AiHttpClient @JvmOverloads constructor(
                     }
                     finishStream(onDone, result)
                 } catch (error: Exception) {
-                    finishError(onDone, "ERROR: ${error.message ?: "Stream error"}")
+                    finishError(onDone, "ERROR: ${error.message ?: "Stream error"}",
+                        metadata = (error as? ModelStreamError)?.metadata?.toString())
                 } finally {
                     currentStreamCall.compareAndSet(call, null)
                 }
@@ -216,11 +217,13 @@ class AiHttpClient @JvmOverloads constructor(
             .headers(headerList(headers))
             .build()
 
-    private fun finishError(onDone: LuaFunction, text: String, detail: String? = null) {
+    private fun finishError(onDone: LuaFunction, text: String, detail: String? = null, metadata: String? = null) {
         activity.runOnUiThread {
             runCatching {
-                if (detail == null) onDone.call(LuaString.valueOf(text), NIL, TRUE)
-                else onDone.call(LuaString.valueOf(text), LuaString.valueOf(detail), TRUE)
+                val message = LuaString.valueOf(text)
+                val payload = detail?.let(LuaString::valueOf) ?: NIL
+                if (metadata == null) onDone.call(message, payload, TRUE)
+                else onDone.invoke(LuaValue.varargsOf(arrayOf(message, payload, TRUE, NIL, NIL, NIL, LuaString.valueOf(metadata))))
             }.onFailure { activity.sendMsg("AI stream callback: ${it.message}") }
         }
     }
@@ -239,6 +242,7 @@ class AiHttpClient @JvmOverloads constructor(
                     if (result.incomplete) TRUE else FALSE,
                     result.replayOutput?.let { LuaString.valueOf(it.toString()) } ?: NIL,
                     result.reasoning?.takeIf { it.isNotEmpty() }?.let(LuaString::valueOf) ?: NIL,
+                    result.usage?.toString()?.let(LuaString::valueOf) ?: NIL,
                 )))
             }.onFailure { activity.sendMsg("AI stream callback: ${it.message}") }
         }

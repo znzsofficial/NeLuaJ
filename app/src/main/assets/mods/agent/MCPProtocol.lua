@@ -1,92 +1,141 @@
---- Stateless MCP protocol helpers: identity, negotiation and JSON-RPC encoding.
-local _M = {}
+--- MCP protocol helpers shared by Streamable HTTP and legacy HTTP+SSE.
+local Json = require("mods.agent.McpJson")
 local Base64 = luajava.bindClass("android.util.Base64")
+local M = {}
 
-_M.DEFAULT_PROTOCOL = "2026-07-28"
-_M.LEGACY_DEFAULT_PROTOCOL = "2025-11-25"
-_M.LEGACY_PROTOCOLS = { "2025-11-25", "2025-06-18", "2025-03-26" }
+M.DEFAULT_PROTOCOL = "2026-07-28"
+M.LEGACY_DEFAULT_PROTOCOL = "2025-11-25"
+M.LEGACY_PROTOCOLS = { "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05" }
+M.transportHeaders = {
+  ["accept"] = true, ["content-type"] = true, ["mcp-method"] = true,
+  ["mcp-name"] = true, ["mcp-protocol-version"] = true, ["mcp-session-id"] = true,
+}
+M.clientInfo = { name = "NeLuaJ+", version = "1.0" }
 
---- Shared envelope for both HTTP transports. false explicitly means notification.
-function _M.newRequest(method, params, id, allocateId)
-  local payload = { jsonrpc = "2.0", method = method, params = params or {} }
-  if id ~= false then
-    if id == nil then id = allocateId() end
-    payload.id = id
+function M.pack(...)
+  local fields = {}
+  for index = 1, select("#", ...) do
+    local value = tostring(select(index, ...) or "")
+    fields[index] = #value .. ":" .. value
   end
-  return payload
+  return table.concat(fields)
 end
 
-function _M.serverKey(server)
-  local parts = { tostring(server.url or "") }
+function M.serverKey(server)
+  local parts = {}
   local headers = server.headers
   if type(headers) == "table" then
-    local keys = {}
-    for key in pairs(headers) do keys[#keys + 1] = tostring(key) end
-    table.sort(keys)
-    for _, key in ipairs(keys) do parts[#parts + 1] = key .. "=" .. tostring(headers[key]) end
+    for key, value in pairs(headers) do
+      parts[#parts + 1] = M.pack(key, type(value), tostring(value))
+    end
+    table.sort(parts)
   end
-  return table.concat(parts, "\n")
+  return M.pack(server.url) .. table.concat(parts)
 end
 
-function _M.shortHash(text)
+function M.shortHash(text)
   local value = 0
   for index = 1, #text do value = (value * 131 + text:byte(index)) % 2147483647 end
   return string.format("%08x", value)
 end
 
-function _M.supportedProtocols(value)
-  local protocols, seen = {}, {}
-  local function collect(item)
-    if type(item) == "table" then
-      for _, nested in pairs(item) do collect(nested) end
-      return
-    end
-    for protocol in tostring(item or ""):gmatch("%d%d%d%d%-%d%d%-%d%d") do
-      if not seen[protocol] then seen[protocol] = true; protocols[#protocols + 1] = protocol end
+function M.isModernProtocol(version) return version == M.DEFAULT_PROTOCOL end
+
+function M.usesLegacySession(version)
+  for _, known in ipairs(M.LEGACY_PROTOCOLS) do
+    if version == known then return true end
+  end
+  return false
+end
+
+function M.supportedProtocols(rpcError)
+  if type(rpcError) ~= "table" then return {} end
+  local data = rpcError.data
+  if type(data) == "table" and type(data.supported) == "table" then return data.supported end
+  -- Older initialize implementations only report supported versions in text.
+  local versions = {}
+  if type(rpcError.message) == "string" then
+    for version in rpcError.message:gmatch("%d%d%d%d%-%d%d%-%d%d") do versions[#versions + 1] = version end
+  end
+  return versions
+end
+
+--- Explicit false means notification: no request ID or allocation.
+function M.newRequest(method, params, id, allocateId)
+  local payload = { jsonrpc = "2.0", method = method, params = params or {} }
+  if id ~= false then payload.id = id == nil and allocateId() or id end
+  return payload
+end
+
+function M.encodeRequest(payload, rawArguments)
+  if not rawArguments then return json.encode(payload) end
+  -- Only the private argument snapshot can supply rawArguments. Insert the
+  -- verified object at a known JSON object boundary, never by pattern replacement.
+  local envelope = json.encode({ jsonrpc = payload.jsonrpc, id = payload.id, method = payload.method })
+  local params = json.encode(payload.params)
+  if not envelope or envelope:sub(-1) ~= "}" or not params or params:sub(-1) ~= "}" then return nil end
+  return envelope:sub(1, -2) .. ',"params":' .. params:sub(1, -2) .. ',"arguments":' .. rawArguments .. '}}'
+end
+
+function M.argumentSnapshot(args, raw)
+  if raw ~= nil then
+    local values = Json.decode(raw, 1024 * 1024, true)
+    if not Json.isObject(values) then return nil, "MCP_INVALID_ARGUMENTS" end
+    return { values = values, raw = raw }
+  end
+  if args == nil then args = {} end
+  local function copy(value, depth)
+    if type(value) ~= "table" then return value end
+    if depth > 64 then error("MCP_INVALID_ARGUMENTS", 0) end
+    local out = {}
+    for key, item in pairs(value) do out[key] = copy(item, depth + 1) end
+    return out
+  end
+  if type(args) ~= "table" then return nil, "MCP_INVALID_ARGUMENTS" end
+  local ok, values = pcall(copy, args, 0)
+  if not ok then return nil, "MCP_INVALID_ARGUMENTS" end
+  return { values = values }
+end
+
+function M.requestHeaders(server, accept)
+  local headers = { Accept = accept }
+  for name, value in pairs(server.headers or {}) do
+    local lower = tostring(name):lower()
+    if not M.transportHeaders[lower] and not lower:match("^mcp%-param%-") then
+      headers[tostring(name)] = tostring(value)
     end
   end
-  collect(value)
-  return protocols
+  return headers
 end
 
-function _M.usesLegacySession(protocol)
-  return tostring(protocol or "") < _M.DEFAULT_PROTOCOL
-end
-
-function _M.isModernProtocol(protocol)
-  return not _M.usesLegacySession(protocol)
-end
-
-function _M.rpcErrorText(error)
-  if type(error) ~= "table" then return tostring(error) end
-  local message = error.message or "JSON-RPC 错误"
-  if error.code then message = message .. " (code " .. tostring(error.code) .. ")" end
-  return message
-end
-
-function _M.encodeHeaderValue(value)
-  local text = tostring(value or "")
-  local plain = text ~= "" and text:sub(1, 1) ~= " " and text:sub(-1) ~= " "
-    and not text:find("[^ -~]") and not (text:sub(1, 9) == "=?base64?" and text:sub(-2) == "?=")
-  if plain then return text end
+function M.encodeHeaderValue(value)
+  local text = tostring(value)
+  local sentinel = text:sub(1, 9) == "=?base64?" and text:sub(-2) == "?="
+  if text ~= "" and text:sub(1, 1) ~= " " and text:sub(-1) ~= " " and not text:find("[^ -~]")
+      and not sentinel then return text end
   local bytes = luajava.newInstance("java.lang.String", text).getBytes("UTF-8")
   return "=?base64?" .. tostring(Base64.encodeToString(bytes, Base64.NO_WRAP)) .. "?="
 end
 
-function _M.collectParamHeaders(schema, args)
+local function validHeaderName(name)
+  return type(name) == "string" and name:match("^[!#$%%&'*+.^_`|~A-Za-z0-9%-]+$") ~= nil
+end
+
+function M.collectParamHeaders(schema, args)
   local headers = {}
   local function visit(node, values)
-    if type(node) ~= "table" or type(node.properties) ~= "table" then return end
+    if type(node) ~= "table" or type(node.properties) ~= "table" or not Json.isObject(values) then return end
     for key, property in pairs(node.properties) do
       if type(property) == "table" then
-        local value = type(values) == "table" and values[key] or nil
+        local value = values[key]
         local headerName = property["x-mcp-header"]
-        if headerName and value ~= nil and (type(value) == "string" or type(value) == "boolean"
-            or (type(value) == "number" and property.type == "integer" and value >= -9007199254740991 and value <= 9007199254740991)) then
-          headerName = tostring(headerName)
-          if headerName:match("^[!#$%%&'*+.^_`|~%w%-]+$") then
-            headers["Mcp-Param-" .. headerName] = _M.encodeHeaderValue(value)
+        if validHeaderName(headerName) then
+          local text
+          if property.type == "integer" then text = Json.safeInteger(value)
+          elseif type(value) == property.type and (property.type == "boolean" or property.type == "string") then
+            text = tostring(value)
           end
+          if text then headers["Mcp-Param-" .. headerName] = M.encodeHeaderValue(text) end
         end
         visit(property, value)
       end
@@ -96,64 +145,47 @@ function _M.collectParamHeaders(schema, args)
   return headers
 end
 
-function _M.validateHeaderSchema(schema)
-  local valid, reason, seen = true, nil, {}
-  local function visit(node, allowAnnotation, staticPath)
-    if not valid or type(node) ~= "table" then return end
-    local headerName = node["x-mcp-header"]
-    if headerName then
-      if not allowAnnotation then valid, reason = false, "x-mcp-header 只能位于静态 properties 路径"; return end
-      headerName = tostring(headerName)
-      if not headerName:match("^[!#$%%&'*+.^_`|~%w%-]+$") then valid, reason = false, "x-mcp-header 名称无效"
-      elseif node.type ~= "string" and node.type ~= "boolean" and node.type ~= "integer" then valid, reason = false, "x-mcp-header 只能用于 string、boolean 或 integer 参数"
-      elseif seen[headerName:lower()] then valid, reason = false, "x-mcp-header 名称重复"
-      else seen[headerName:lower()] = true end
-      if not valid then return end
+function M.validateHeaderSchema(schema)
+  local seen = {}
+  local function visit(node, staticPath, root)
+    if type(node) ~= "table" then return true end
+    local name = node["x-mcp-header"]
+    if name ~= nil then
+      if root or not staticPath or not validHeaderName(name) or seen[name:lower()]
+          or (node.type ~= "string" and node.type ~= "boolean" and node.type ~= "integer") then return false end
+      seen[name:lower()] = true
     end
     for key, nested in pairs(node) do
-      if key == "properties" and type(nested) == "table" then
-        for _, property in pairs(nested) do visit(property, staticPath, staticPath) end
-      elseif key ~= "x-mcp-header" then
-        if type(nested) == "table" then visit(nested, false, false) end
-      end
+      if key == "properties" and Json.isObject(nested) then
+        for _, property in pairs(nested) do
+          if not visit(property, staticPath, false) then return false end
+        end
+      elseif key ~= "x-mcp-header" and not visit(nested, false, false) then return false end
+    end
+    return true
+  end
+  return visit(schema, true, true)
+end
+
+function M.responseHeader(response, name)
+  local ok, value = pcall(function() return response.header(name) end)
+  return ok and type(value) == "string" and value or nil
+end
+
+function M.decodeResponse(raw, expectedId, requireEnvelope)
+  local decoded = Json.decode(raw, 2 * 1024 * 1024)
+  local function match(value)
+    if not Json.isObject(value) or (requireEnvelope and value.jsonrpc ~= "2.0") then return false end
+    if (value.result == nil) == (value.error == nil) then return false end
+    if value.error ~= nil and not Json.isObject(value.error) then return false end
+    return value.id == expectedId or value.id == nil or value.id == Json.null
+  end
+  if match(decoded) then return decoded end
+  if Json.isArray(decoded) then
+    for _, candidate in ipairs(decoded) do
+      if match(candidate) then return candidate end
     end
   end
-  visit(schema, false, true)
-  return valid, reason
 end
 
-local function selectResponse(message, expectedId)
-  if type(message) ~= "table" then return nil end
-  if message.jsonrpc == "2.0" and (message.result ~= nil or message.error ~= nil)
-      and (expectedId == nil or message.id == expectedId) then return message end
-  for _, item in ipairs(message) do
-    local response = selectResponse(item, expectedId)
-    if response then return response end
-  end
-end
-
-function _M.decodeSseResponse(data, expectedId)
-  local response, fallback, decodeError, eventData = nil, nil, nil, {}
-  local function finishEvent()
-    if #eventData == 0 then return end
-    local payload = table.concat(eventData, "\n")
-    eventData = {}
-    if payload == "[DONE]" then return end
-    local ok, decoded = pcall(json.decode, payload)
-    if not ok then decodeError = tostring(decoded); return end
-    local matched = selectResponse(decoded, expectedId)
-    if matched then fallback = matched; if expectedId == nil or matched.id == expectedId then response = matched end end
-  end
-  for rawLine in (tostring(data or "") .. "\n"):gmatch("(.-)\n") do
-    local line = rawLine:gsub("\r$", "")
-    if line == "" then finishEvent()
-    elseif line:sub(1, 5) == "data:" then
-      local value = line:sub(6)
-      eventData[#eventData + 1] = value:sub(1, 1) == " " and value:sub(2) or value
-    end
-  end
-  finishEvent()
-  return response or fallback, decodeError
-end
-
-return _M
+return M

@@ -28,13 +28,15 @@ function http.postJson(url, body, headers, id, group)
   if group then group.calls[#group.calls + 1] = call end
   if http.onPost then http.onPost(call) end
   if call.cancelled then error("cancelled") end
-  local reply = json.encode({ result = { content = { { type = "text", text = "ok" } } } })
+  local reply = [[{"result":{"content":[{"type":"text","text":"ok"}]}}]]
   return { code = function() return 200 end, header = function() return nil end, body = function() return reply end }
 end
+local bindClass = luajava.bindClass
 luajava = { bindClass = function(name)
   if name:find("ReentrantLock", 1, true) then
     return function() return { lock = function() end, unlock = function() end } end
   end
+  if name:find("java.util.concurrent.", 1, true) then return bindClass(name) end
   return function() return http end
 end }
 xTask = function(work, done)
@@ -127,10 +129,7 @@ connection.cancelResponse = function(id) awaiting[id] = nil end
 connection.awaitResponse = function(id, timeout, group)
   assert(awaiting[id] and not group.isCancelled())
   awaiting[id] = nil
-  return json.encode({ result = {
-    protocolVersion = protocol.LEGACY_DEFAULT_PROTOCOL,
-    content = { { type = "text", text = "recovered" } },
-  } })
+  return [[{"result":{"protocolVersion":"2025-11-25","content":[{"type":"text","text":"recovered"}]}}]]
 end
 local pendingInit
 connection.awaitEndpoint = function(timeout, group)
@@ -166,8 +165,10 @@ client.callToolAsync(server, "recover", {}, function(ok, text)
   assert(ok and text == "recovered"); recovered = recovered + 1
 end)
 task = tasks[#tasks]
-task.done(task.work())
-assert(recovered == 1 and opened == 1 and closed == 0 and next(awaiting) == nil)
+local recoveredResult = task.work()
+task.done(recoveredResult)
+assert(recovered == 1 and opened == 1 and closed == 0 and next(awaiting) == nil,
+  recoveredResult.err or "shared SSE was not reused")
 client.cancelPending()
 assert(client._serverState[key].sseConnection == nil and client._initCache[key] == nil)
 http.postJson = originalPost

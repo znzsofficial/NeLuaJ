@@ -33,11 +33,9 @@ internal object LayoutReflection {
             classPropertyNames[clazz]?.let { return it }
             val names = HashSet<String>(64)
             for (m in clazz.methods) {
-                if (Modifier.isStatic(m.modifiers)) continue
                 // setXxx(T) 与 setLineSpacing(float,float) 等均视为可写属性名
-                if (m.parameterTypes.isEmpty()) continue
                 val n = m.name
-                if (n.length > 3 && n.startsWith("set")) {
+                if (n.length > 3 && n.startsWith("set") && !Modifier.isStatic(m.modifiers) && m.parameterCount != 0) {
                     val prop = n.substring(3)
                     names.add(prop)
                     if (prop.isNotEmpty() && prop[0].isUpperCase()) {

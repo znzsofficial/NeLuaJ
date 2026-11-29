@@ -12,8 +12,12 @@ function M.finish(snapshot, name, args, effects)
   local editor = package.loaded["mods.utils.EditorUtil"]
   if not editor or not editor.finishFileOperation then return false, "editor_unavailable" end
   local ok, warning = editor.finishFileOperation(snapshot, effects)
-  if warning and effects then
+  -- The service records a failed sync as pending; only add informational warnings here.
+  if ok and warning and effects then
     effects.warnings = effects.warnings or {}
+    for _, previous in ipairs(effects.warnings) do
+      if previous == warning then return ok, warning end
+    end
     effects.warnings[#effects.warnings + 1] = warning
   end
   return ok, warning

@@ -46,6 +46,10 @@ local function defaults(options)
   o.conversations = o.conversations or require("mods.agent.ConversationStore")
   o.agentStorage = o.agentStorage or require("mods.agent.AgentStorage")
   o.recent = o.recent or require("mods.project.RecentProjects")
+  o.reassociateMcp = o.reassociateMcp or function(oldPath, newPath)
+    if not this then return true end
+    return require("mods.agent.MCPClient").reassociateProjectVisibility(oldPath, newPath)
+  end
   return o
 end
 
@@ -96,6 +100,9 @@ function M.rename(oldPath, newPath, options)
   called, ok, err = pcall(o.recent.rename, oldPath, newPath)
   if not called then return failure("recent", tostring(ok)) end
   if not ok then return failure("recent", err or "recent_write_failed") end
+  called, ok, err = pcall(o.reassociateMcp, oldPath, newPath)
+  if not called then return failure("mcp_visibility", tostring(ok)) end
+  if not ok then return failure("mcp_visibility", err) end
   -- Move the directory LAST: metadata failures must not strand a live editor
   -- on a vanished filename which its autosave could recreate.
   if o.exists(oldPath) then

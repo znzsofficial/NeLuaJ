@@ -188,6 +188,32 @@ class FileMutationEngineTest {
         assertEquals("ax", String(Files.readAllBytes(p)))
     }
 
+    @Test fun contextVersionsStayInScopeAndSkipUnsettledPublication() {
+        Files.createDirectories(store)
+        val file = Files.writeString(dir.resolve("main.lua"), "return 1")
+        val paths = JSONArray(listOf("main.lua", "missing.lua", "../outside", file.toString(), "journal"))
+        fun versions() = JSONObject(engine.observeFileVersions(token, store.toString(), dir.toString(), paths.toString()))
+
+        val before = versions()
+        assertEquals(setOf("main.lua", "missing.lua"), before.keys().asSequence().toSet())
+        assertEquals(version(file), before.getJSONObject("main.lua").getString("version"))
+        assertEquals("missing", before.getJSONObject("missing.lua").getString("kind"))
+        assertFalse(before.getJSONObject("main.lua").has("text"))
+        assertTrue(runCatching { engine.observeFileVersions("", store.toString(), dir.toString(), paths.toString()) }.isFailure)
+
+        engine.checkpoint = { if (it == "published:0") throw Crash() }
+        try {
+            execute(request("write", file, bytes = "return 2".toByteArray()).put("scopeId", dir.toString()))
+            fail("Expected crash")
+        } catch (_: Crash) { }
+        restart()
+        assertEquals(0, versions().length())
+        assertTrue(JSONObject(engine.recover(token, store.toString(), dir.toString())).getBoolean("recovered"))
+        val after = versions().getJSONObject("main.lua").getString("version")
+        assertEquals(version(file), after)
+        assertNotEquals(before.getJSONObject("main.lua").getString("version"), after)
+    }
+
     @Test fun staleVersionAndExistingTargetNeverPublish() {
         val p = dir.resolve("a"); Files.write(p, byteArrayOf(1))
         val req = request("write", p)

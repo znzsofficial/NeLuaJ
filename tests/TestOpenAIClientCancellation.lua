@@ -1,10 +1,4 @@
 local assets = ASSETS or "app/src/main/assets/"
-package.loaded["mods.agent.OpenAIProtocol"] = {
-  buildRequest = function() return {}, false, { role = "user" }, {} end,
-  endpoint = function(url) return url .. "/chat/completions" end,
-  requestHeaders = function() return {} end,
-  isRetryable = function() return true end,
-}
 local retryTimer, removedTimer
 package.loaded["mods.agent.TaskRuntime"] = { scheduleTimeout = function(_, callback)
   retryTimer = callback
@@ -59,4 +53,15 @@ assert(removedTimer and errors == 3)
 retryTimer()
 assert(#requests == 4, "cancelled retry started another request")
 print("PASS cancellation while waiting for retry prevents a new transport")
+
+local current, reason = true
+client.sendStream({}, {
+  validateRequest = function() return current end,
+  onError = function(_, errorInfo) reason = errorInfo.code end,
+})
+requests[5].onDone("HTTP 503", nil, true)
+current = false
+retryTimer()
+assert(reason == "context_changed" and #requests == 5, "retired tool scope was reused during a network retry")
+print("PASS transport retry rechecks the frozen request's current access")
 print("ALL-PASS")

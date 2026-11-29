@@ -7,13 +7,19 @@ import net.lingala.zip4j.progress.ProgressMonitor
 import org.luaj.LuaFunction
 import org.luaj.LuaTable
 import org.luaj.lib.jse.JsePlatform
+import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
+import java.nio.channels.Channels
+import java.nio.channels.FileChannel
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.Paths
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.concurrent.thread
 import kotlin.io.path.copyTo
@@ -77,21 +83,165 @@ object LuaFileUtil {
      * 子项列举失败，或任一子项删不掉时返回 false，且不会假装父目录已经删掉。
      */
     fun removeTree(path: String): Boolean {
-        val root = Paths.get(path)
-        // 不跟随链接。悬空符号链接本身还在，不能当成「路径不存在」。
-        if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return true
         return try {
+            val root = Paths.get(path)
+            // 无法访问和不存在不同；悬空链接本身也还是一个目录项。
+            if (Files.notExists(root, LinkOption.NOFOLLOW_LINKS)) return true
             // 用 Kotlin 的 Stream.toList()，不要用同名的 Java 成员：
             // 成员方法优先于扩展，直接写 toList() 会编成 API 34 才有的 Stream.toList()。
-            // 深度大的先删，子文件一定比父目录先去掉。
-            val ordered = Files.walk(root).use { it.toKotlinList() }
-                .sortedByDescending { it.nameCount }
-            for (child in ordered) {
-                Files.deleteIfExists(child)
-            }
-            !Files.exists(root, LinkOption.NOFOLLOW_LINKS)
+            val ordered = Files.walk(root).use { it.toKotlinList() }.sortedByDescending { it.nameCount }
+            for (child in ordered) Files.deleteIfExists(child)
+            Files.notExists(root, LinkOption.NOFOLLOW_LINKS)
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /** 手动粘贴：只在现有目录内创建新条目。返回 ok / exists / incomplete / failed。 */
+    fun copyNewChild(src: String, directory: String, name: String): String {
+        val created = linkedMapOf<Path, Any?>()
+        fun record(path: Path) {
+            created[path] = null
+            created[path] = entryAttributes(path).fileKey()
+        }
+
+        return try {
+            val source = pasteSource(src) ?: return "failed"
+            val target = pasteTarget(directory, name) ?: return "failed"
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return "exists"
+            if (isSameOrInside(source, target)) return "failed"
+
+            // Android 的 Files.move 会先检查目标再 rename。这里用独占创建，
+            // 防止在检查与实际创建之间出现的同名条目被覆盖。
+            Files.walk(source).use { stream ->
+                stream.forEachOrdered { child ->
+                    val out = target.resolve(source.relativize(child))
+                    val attrs = entryAttributes(child)
+                    when {
+                        attrs.isDirectory -> {
+                            Files.createDirectory(out)
+                            record(out)
+                        }
+                        attrs.isSymbolicLink -> {
+                            Files.createSymbolicLink(out, Files.readSymbolicLink(child))
+                            record(out)
+                        }
+                        attrs.isRegularFile -> {
+                            Files.newInputStream(child, LinkOption.NOFOLLOW_LINKS).use { input ->
+                                FileChannel.open(out, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+                                    record(out)
+                                    input.copyTo(Channels.newOutputStream(output))
+                                    if (child == source) output.force(true)
+                                }
+                            }
+                        }
+                        else -> throw IOException("Unsupported file type: $child")
+                    }
+                }
+            }
+            "ok"
+        } catch (error: Exception) {
+            if (created.isEmpty()) return if (error is FileAlreadyExistsException) "exists" else "failed"
+            // 只清理本次创建且仍能确认归属的条目，不递归清理已对外可见的目录。
+            for ((path, key) in created.entries.toList().asReversed()) {
+                try {
+                    if (key != null && path.parent.toRealPath() == path.parent && entryAttributes(path).fileKey() == key) {
+                        Files.deleteIfExists(path)
+                    }
+                } catch (_: Exception) { }
+            }
+            if (Files.notExists(created.keys.first(), LinkOption.NOFOLLOW_LINKS)) "failed" else "incomplete"
+        }
+    }
+
+    /** 只删除已由目标副本覆盖的源。上次只删掉部分子项时，核对仍存在的子项即可继续。 */
+    fun removeCopiedTree(src: String, directory: String, name: String): Boolean {
+        return try {
+            val source = pasteSource(src) ?: return false
+            val target = pasteTarget(directory, name) ?: return false
+            // The parents are already resolved. Compare entries here, not symlink referents.
+            if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS) || target.startsWith(source)) return false
+            if (Files.notExists(source, LinkOption.NOFOLLOW_LINKS)) return true
+
+            val entries = Files.walk(source).use { it.toKotlinList() }.map { entry ->
+                val destination = target.resolve(source.relativize(entry))
+                val original = entryAttributes(entry)
+                val copy = entryAttributes(destination)
+                if (!matchesCopy(entry, destination, original, copy)) return false
+                VerifiedCopy(entry, destination, original, copy)
+            }
+            // Never delete an unverified child added after the walk. Recheck each entry close
+            // to removal; outside writers are not part of an atomic filesystem transaction.
+            for (entry in entries.asReversed()) {
+                if (!stillMatches(entry.target, entry.copy) || !stillMatches(entry.source, entry.original)) return false
+                Files.deleteIfExists(entry.source)
+            }
+            Files.notExists(source, LinkOption.NOFOLLOW_LINKS) && Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun pasteSource(value: String): Path? {
+        val path = Paths.get(value)
+        val leaf = path.fileName ?: return null
+        if (!path.isAbsolute || leaf.toString() == "." || leaf.toString() == "..") return null
+        return path.parent.toRealPath().resolve(leaf)
+    }
+
+    private fun pasteTarget(directory: String, name: String): Path? {
+        val parent = Paths.get(directory)
+        val leaf = Paths.get(name)
+        if (!parent.isAbsolute || leaf.parent != null || leaf.root != null || name.isEmpty() ||
+            name == "." || name == ".." || leaf.toString() != name) return null
+        val realParent = parent.toRealPath()
+        if (!Files.isDirectory(realParent, LinkOption.NOFOLLOW_LINKS)) return null
+        return realParent.resolve(leaf)
+    }
+
+    private fun entryAttributes(path: Path): BasicFileAttributes =
+        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+
+    private data class VerifiedCopy(
+        val source: Path,
+        val target: Path,
+        val original: BasicFileAttributes,
+        val copy: BasicFileAttributes,
+    )
+
+    private fun stillMatches(path: Path, expected: BasicFileAttributes): Boolean {
+        if (path.parent.toRealPath() != path.parent) return false
+        val actual = entryAttributes(path)
+        if (actual.fileKey() != expected.fileKey()) return false
+        if (expected.isDirectory) return actual.isDirectory
+        return actual.isRegularFile == expected.isRegularFile && actual.isSymbolicLink == expected.isSymbolicLink &&
+            actual.size() == expected.size() && actual.lastModifiedTime() == expected.lastModifiedTime()
+    }
+
+    private fun matchesCopy(source: Path, target: Path, from: BasicFileAttributes, to: BasicFileAttributes): Boolean {
+        return when {
+            from.isDirectory -> to.isDirectory
+            from.isSymbolicLink -> to.isSymbolicLink && Files.readSymbolicLink(source) == Files.readSymbolicLink(target)
+            from.isRegularFile -> to.isRegularFile && from.size() == to.size() && sameBytes(source, target, from.size())
+            else -> false
+        }
+    }
+
+    private fun sameBytes(source: Path, target: Path, size: Long): Boolean {
+        DataInputStream(Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS)).use { from ->
+            DataInputStream(Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)).use { to ->
+                val left = ByteArray(DEFAULT_BUFFER_SIZE)
+                val right = ByteArray(DEFAULT_BUFFER_SIZE)
+                var remaining = size
+                while (remaining > 0) {
+                    val count = minOf(remaining, left.size.toLong()).toInt()
+                    from.readFully(left, 0, count)
+                    to.readFully(right, 0, count)
+                    if (!left.contentEquals(right)) return false
+                    remaining -= count
+                }
+                return from.read() == -1 && to.read() == -1
+            }
         }
     }
 

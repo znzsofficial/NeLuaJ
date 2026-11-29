@@ -1,189 +1,46 @@
--- Preserved compatibility inflater. The editor normally uses $loadlayout (LuaLayout).
--- Opt in explicitly with LayoutHelperActivity.useLegacyLayoutLoader = true before load.
-local require = require
-local table = require "table"
-local insert = table.insert
-local new = luajava.new
+-- Explicit compatibility entry point. Keep its old constructor order, permissive
+-- setters and adapter handling; share the editor-specific work with LuaLayout preview.
+local Preview = require "activities.layouthelper.LayoutHelperActivity$preview"
 local bindClass = luajava.bindClass
-local ids = {}
-local ltrs = {}
-local id = 0x7f000000
-local context = activity or service
-local luadir = LayoutHelperActivity.data.this_project_lua_dir
-
-local MotionEvent = bindClass "android.view.MotionEvent"
 local AdapterView = bindClass "android.widget.AdapterView"
 local String = bindClass "java.lang.String"
 local TypedValue = bindClass "android.util.TypedValue"
 local BitmapDrawable = bindClass "android.graphics.drawable.BitmapDrawable"
-local LuaDrawable = bindClass "com.androlua.LuaDrawable"
 local ArrayListAdapter = bindClass "com.androlua.adapter.ArrayListAdapter"
 local AbsoluteLayout = bindClass "android.widget.AbsoluteLayout"
 local LuaAdapter = bindClass "com.androlua.adapter.LuaAdapter"
 local ContextThemeWrapper = bindClass "androidx.appcompat.view.ContextThemeWrapper"
 local View = bindClass "android.view.View"
 local ViewGroup = bindClass "android.view.ViewGroup"
-local ArrayAdapter = bindClass "android.widget.ArrayAdapter"
-local GradientDrawable = bindClass "android.graphics.drawable.GradientDrawable"
 local NineBitmapDrawable = bindClass "com.androlua.NineBitmapDrawable"
-local OnClickListener = bindClass("android.view.View$OnClickListener")
 local TruncateAt = bindClass("android.text.TextUtils$TruncateAt")
-local ScaleType = bindClass("android.widget.ImageView$ScaleType")
-
 local Typeface = bindClass "android.graphics.Typeface"
-local scaleTypes = ScaleType.values()
+local scaleTypes = bindClass("android.widget.ImageView$ScaleType").values()
 local android_R = bindClass("android.R")
-local ColorAccent = ColorUtil.getColorAccent()
-
 local Context = bindClass "android.content.Context"
 local DisplayMetrics = bindClass "android.util.DisplayMetrics"
 
-local wm = context.getSystemService(Context.WINDOW_SERVICE);
-local outMetrics = DisplayMetrics();
-wm.getDefaultDisplay().getMetrics(outMetrics);
-local W = outMetrics.widthPixels;
-local H = outMetrics.heightPixels;
-
-local dm = context.getResources().getDisplayMetrics()
-local resourceCache = {}
-local warnedAttributes = {}
-
-local function cacheKey(defType, name)
-    return tostring(defType or "") .. ":" .. tostring(name)
-end
-
-local function trimString(s)
-    return type(s) == "string" and s:match("^%s*(.-)%s*$") or s
-end
-
-local function normalizeResourceName(name)
-    name = trimString(name)
-    if type(name) ~= "string" then
-        return nil
-    end
-    name = name:gsub("^android%.R%.style%.", "")
-        :gsub("^R%.style%.", "")
-        :gsub("^android%.R%.attr%.", "")
-        :gsub("^R%.attr%.", "")
-        :gsub("^android:", "")
-    return name ~= "" and name or nil
-end
-
-local function getIdentifier(name, defType)
-    name = normalizeResourceName(name)
-    if not name then
-        return nil
-    end
-    local key = cacheKey(defType, name)
-    local cached = resourceCache[key]
-    if cached ~= nil then
-        return cached ~= false and cached or nil
-    end
-
-    local res = context.getResources().getIdentifier(name, defType, context.getPackageName())
-    if res == 0 then
-        res = context.getResources().getIdentifier(name, defType, "android")
-    end
-    if res == 0 and name:find("%.") then
-        res = context.getResources().getIdentifier((name:gsub("%.", "_")), defType, context.getPackageName())
-    end
-
-    resourceCache[key] = res ~= 0 and res or false
-    return res ~= 0 and res or nil
-end
-
-local function getAttrIdentifier(name)
-    name = normalizeResourceName(name)
-    return android_R.attr[name] or getIdentifier(name, "attr")
-end
-
-local function getStyleIdentifier(name)
-    name = normalizeResourceName(name)
-    return android_R.style[name] or getIdentifier(name, "style")
-end
-
 local checkValue
 
-local function resolveResourceRef(v, preferredType)
-    if type(v) == "number" then
-        return v
-    end
-    if type(v) ~= "string" then
-        return nil
-    end
-
-    v = trimString(v)
-    if v == "" or v == "nil" then
-        return nil
-    end
-
-    local n = tonumber(v)
-    if n then
-        return n
-    end
-
-    if v:find("^%?android:attr/") then
-        return getAttrIdentifier(v:sub(15))
-    elseif v:find("^%?attr/") then
-        return getAttrIdentifier(v:sub(7))
-    elseif v:find("^%?") then
-        return getAttrIdentifier(v:sub(2))
-    elseif v:find("^@android:style/") then
-        return getStyleIdentifier(v:sub(16))
-    elseif v:find("^@style/") then
-        return getStyleIdentifier(v:sub(8))
-    elseif v:find("^@android:attr/") then
-        return getAttrIdentifier(v:sub(15))
-    elseif v:find("^@attr/") then
-        return getAttrIdentifier(v:sub(7))
-    elseif v:find("^@") then
-        local name = v:sub(2)
-        if preferredType == "attr" then
-            return getAttrIdentifier(name)
-        end
-        return getStyleIdentifier(name) or getAttrIdentifier(name)
-    elseif v:find("attr") and not v:find("style") then
-        return getAttrIdentifier(v)
-    end
-
-    if preferredType == "attr" then
-        return getAttrIdentifier(v)
-    end
-    return getStyleIdentifier(v) or getAttrIdentifier(v)
+local function themeValue(state, v, context)
+    local attrId = state.preview.resourceId(v, "attr", true)
+    if not attrId then return nil end
+    local outValue = TypedValue()
+    if context.getTheme().resolveAttribute(attrId, outValue, true) then return outValue end
 end
 
-local function resolveThemeAttributeValue(v)
-    if type(v) ~= "string" or not v:find("^%?") then
-        return nil
-    end
-
-    local attrName
-    if v:find("^%?android:attr/") then
-        attrName = v:sub(15)
-    elseif v:find("^%?attr/") then
-        attrName = v:sub(7)
-    else
-        attrName = v:sub(2)
-    end
-
-    local attrId = getAttrIdentifier(attrName)
-    if not attrId then
-        return nil
-    end
-
-    local outValue = TypedValue()
-    if not context.getTheme().resolveAttribute(attrId, outValue, true) then
-        return nil
-    end
-
+local function resolveThemeAttributeValue(state, v)
+    if not v:find("^%?") then return nil end
+    local outValue = themeValue(state, v, state.context)
+    if not outValue then return nil end
     if outValue.type == TypedValue.TYPE_DIMENSION then
-        return outValue.getDimension(dm)
+        return outValue.getDimension(state.metrics)
     elseif outValue.type == TypedValue.TYPE_FLOAT then
         return outValue.getFloat()
     elseif outValue.type >= TypedValue.TYPE_FIRST_INT and outValue.type <= TypedValue.TYPE_LAST_INT then
         return outValue.data
     elseif outValue.type == TypedValue.TYPE_STRING and outValue.string then
-        return checkValue(tostring(outValue.string))
+        return checkValue(state, tostring(outValue.string))
     elseif outValue.resourceId and outValue.resourceId ~= 0 then
         return outValue.resourceId
     end
@@ -192,72 +49,21 @@ local function resolveThemeAttributeValue(v)
 end
 
 local function safeCall(target, method, ...)
-    if target and target[method] then
-        local ok = pcall(target[method], ...)
+    local setter = target and target[method]
+    if setter then
+        local ok = pcall(setter, ...)
         return ok
     end
     return false
 end
 
-local function warnUnsupportedAttribute(k, v, err)
+local function warnUnsupportedAttribute(state, k, v, err)
     local key = tostring(k) .. ":" .. tostring(v)
-    if warnedAttributes[key] then
+    if state.warnedAttributes[key] then
         return
     end
-    warnedAttributes[key] = true
+    state.warnedAttributes[key] = true
     print("LayoutHelper skip unsupported attribute: " .. tostring(k) .. "=" .. tostring(v) .. (err and (" (" .. tostring(err) .. ")") or ""))
-end
-
-local function resolveStyleField(v, field)
-    if type(v) == "number" then
-        return v
-    end
-    if type(v) ~= "string" then
-        return nil
-    end
-
-    v = trimString(v)
-    if v == "" or v == "nil" then
-        return nil
-    end
-
-    local n = tonumber(v)
-    if n then
-        return n
-    end
-
-    if field == "styleAttr" then
-        return resolveResourceRef(v, "attr")
-    elseif field == "theme" or field == "styleRes" then
-        return resolveResourceRef(v, "style")
-    elseif field == "style" then
-        return resolveResourceRef(v, v:find("^%?") and "attr" or "style")
-    end
-
-    return nil
-end
-
-local function resolveLegacyStyle(v)
-    local style = resolveStyleField(v, "style")
-    if style then
-        return style
-    end
-
-    if type(v) == "string" then
-        local ok, sty = pcall(require, v)
-        if ok then
-            return sty, "table"
-        end
-        local attr = checkattr(v)
-        if attr then
-            return attr, "attr"
-        end
-        return getStyleIdentifier(v), "style"
-    elseif type(v) == "number" then
-        return v, "style"
-    end
-
-    return nil
 end
 
 local toint = {
@@ -290,8 +96,8 @@ local toint = {
 
     --android:visibility
     visible = 0,
-    invisible = 1,
-    gone = 2,
+    invisible = View.INVISIBLE,
+    gone = View.GONE,
 
     wrap_content = -2,
     fill_parent = -1,
@@ -431,7 +237,6 @@ local rules = {
     layout_alignRight = 7,
     layout_alignStart = 18,
     layout_alignTop = 6,
-    layout_alignWithParentIfMissing = 0,
     layout_below = 3,
     layout_centerHorizontal = 14,
     layout_centerInParent = 13,
@@ -452,40 +257,27 @@ local types = {
 }
 
 local function checkType(v)
-    local n, ty = string.match(v, "^(%-?%d+)(%a%a)$")
+    local n, ty = string.match(v, "^(%-?%d*%.?%d+)(%a%a)$")
     return tonumber(n), types[ty]
 end
 
-local function checkPercent(v)
-    local n, ty = string.match(v, "^(%-?[%.%d]+)%%([wh])$")
-    if ty == nil then
-        return nil
-    elseif ty == "w" then
-        return tonumber(n) * W / 100
-    elseif ty == "h" then
-        return tonumber(n) * H / 100
+local function checkPercent(state, value)
+    local amount, axis = value:match("^(%-?%d*%.?%d+)%%([wh])$")
+    if not axis then return nil end
+    if not state.windowMetrics then
+        local windowManager = state.context.getSystemService(Context.WINDOW_SERVICE)
+        state.windowMetrics = DisplayMetrics()
+        windowManager.getDefaultDisplay().getMetrics(state.windowMetrics)
     end
+    local pixels = axis == "w" and state.windowMetrics.widthPixels or state.windowMetrics.heightPixels
+    return tonumber(amount) * pixels / 100
 end
 
-local function split(s, t)
-    local idx = 1
-    local l = #s
-    return function()
-        local i = s:find(t, idx)
-        if idx >= l then
-            return nil
-        end
-        if i == nil then
-            i = l + 1
-        end
-        local sub = s:sub(idx, i - 1)
-        idx = i + 1
-        return sub
-    end
-end
 local function checkint(s)
+    if not s:find("|", 1, true) then return nil end
     local ret = 0
-    for n in split(s, "|") do
+    for n in s:gmatch("[^|]+") do
+        n = n:match("^%s*(.-)%s*$")
         if toint[n] then
             ret = ret | toint[n]
         else
@@ -495,7 +287,7 @@ local function checkint(s)
     return ret
 end
 
-local function checkNumber(var)
+local function checkNumber(state, var)
     if type(var) == "string" then
         if var == "true" then
             return true
@@ -512,7 +304,7 @@ local function checkNumber(var)
             return i
         end
 
-        local p = checkPercent(var)
+        local p = checkPercent(state, var)
         if p then
             return p
         end
@@ -535,10 +327,9 @@ local function checkNumber(var)
 
         local n, ty = checkType(var)
         if ty then
-            return TypedValue.applyDimension(ty, n, dm)
+            return TypedValue.applyDimension(ty, n, state.metrics)
         end
     end
-    -- return var
 end
 
 local function getViewClassConstructor(cls, contextObj, attrSet, styleAttr, styleRes)
@@ -557,19 +348,19 @@ local function getViewClassConstructor(cls, contextObj, attrSet, styleAttr, styl
     end
 end
 
-checkValue = function(var)
-    local value = tonumber(var) or checkNumber(var)
+checkValue = function(state, var)
+    local value = tonumber(var) or checkNumber(state, var)
     if value ~= nil then
         return value
     end
 
     if type(var) == "string" then
-        local attrValue = resolveThemeAttributeValue(var)
+        local attrValue = resolveThemeAttributeValue(state, var)
         if attrValue ~= nil then
             return attrValue
         end
 
-        local resourceId = resolveResourceRef(var, nil)
+        local resourceId = state.preview.styleId(var, "style", true)
         if resourceId then
             return resourceId
         end
@@ -577,7 +368,7 @@ checkValue = function(var)
     return var
 end
 
-local function trySetProperty(view, rawKey, value)
+local function trySetProperty(state, view, rawKey, value)
     if not view or not rawKey then
         return false
     end
@@ -585,66 +376,25 @@ local function trySetProperty(view, rawKey, value)
     local methodKey = string.gsub(rawKey, "^(%w)", function(s)
         return string.upper(s)
     end)
-    local checkedValue = checkValue(value)
-
     if methodKey == "Text" or methodKey == "Title" or methodKey == "Subtitle" or methodKey == "Hint" or methodKey == "Error" then
         return safeCall(view, "set" .. methodKey, value)
             or safeCall(view, "set" .. rawKey, value)
             or pcall(function() view[rawKey] = value end)
     end
 
+    local checkedValue = rawKey == "layoutDirection" and value == "inherit" and 2 or checkValue(state, value)
     return safeCall(view, "set" .. methodKey, checkedValue)
         or safeCall(view, "set" .. rawKey, checkedValue)
         or safeCall(view, rawKey, checkedValue)
         or pcall(function() view[rawKey] = checkedValue end)
 end
 
-local function checkValues(...)
+local function checkValues(state, ...)
     local vars = { ... }
     for n = 1, #vars do
-        vars[n] = checkValue(vars[n])
+        vars[n] = checkValue(state, vars[n])
     end
-    return unpack(vars)
-end
-
-local function getattr(s)
-    return getAttrIdentifier(s)
-end
-
-function checkattr(s)
-    return getAttrIdentifier(s) or getStyleIdentifier(s)
-    -[[
-    local e, s = pcall(getattr, s)
-    if e then
-        return s
-    end
-    return nil
-    ]]
-end
-
-local function dump2 (t)
-    local _t = {}
-    table.insert(_t, tostring(t))
-    table.insert(_t, "\t{")
-    for k, v in pairs(t) do
-        if type(v) == "table" then
-            table.insert(_t, "\t\t" .. tostring(k) .. "={" .. tostring(v[1]) .. " ...}")
-        else
-            table.insert(_t, "\t\t" .. tostring(k) .. "=" .. tostring(v))
-        end
-    end
-    table.insert(_t, "\t}")
-    t = table.concat(_t, "\n")
-    return t
-end
-
-local ver = bindClass("android.os.Build").VERSION.SDK_INT;
-function setBackground(view, bg)
-    if ver < 16 then
-        view.setBackgroundDrawable(bg)
-    else
-        view.setBackground(bg)
-    end
+    return table.unpack(vars)
 end
 
 local function createBehaviorFromString(behaviorString)
@@ -663,69 +413,85 @@ local function createBehaviorFromString(behaviorString)
     end
 end
 
-local function setattribute(root, view, params, k, v, ids)
+local function referenceName(value)
+    if type(value) == "string" then return value:match("^@%+?id/(.+)$") or value end
+    return value
+end
+
+local function applyReference(state, value, setter)
+    local name = referenceName(value)
+    local id = state.ids[name] or (type(value) == "number" and value)
+    if id then
+        setter(id)
+    elseif state.pendingReferences and type(name) == "string" then
+        table.insert(state.pendingReferences, { name = name, setter = setter })
+    end
+end
+
+local function setattribute(state, view, params, k, v, bindings)
     if k == "style" or k == "theme" or k == "styleAttr" or k == "styleRes" then
         return true
     elseif k == "layout_x" then
-        params.x = checkValue(v)
+        params.x = checkValue(state, v)
     elseif k == "layout_y" then
-        params.y = checkValue(v)
+        params.y = checkValue(state, v)
     elseif k == "layout_weight" then
-        params.weight = checkValue(v)
+        params.weight = checkValue(state, v)
     elseif k == "layout_gravity" then
-        params.gravity = checkValue(v)
+        params.gravity = checkValue(state, v)
     elseif k == "layout_anchorGravity" then
-        safeCall(params, "setAnchorGravity", checkValue(v))
+        safeCall(params, "setAnchorGravity", checkValue(state, v))
     elseif k == "layout_marginStart" then
-        params.setMarginStart(checkValue(v))
+        params.setMarginStart(checkValue(state, v))
     elseif k == "layout_marginEnd" then
-        params.setMarginEnd(checkValue(v))
+        params.setMarginEnd(checkValue(state, v))
     elseif k == "layout_goneMarginLeft" then
-        safeCall(params, "setGoneLeftMargin", checkValue(v))
+        safeCall(params, "setGoneLeftMargin", checkValue(state, v))
     elseif k == "layout_goneMarginTop" then
-        safeCall(params, "setGoneTopMargin", checkValue(v))
+        safeCall(params, "setGoneTopMargin", checkValue(state, v))
     elseif k == "layout_goneMarginRight" then
-        safeCall(params, "setGoneRightMargin", checkValue(v))
+        safeCall(params, "setGoneRightMargin", checkValue(state, v))
     elseif k == "layout_goneMarginBottom" then
-        safeCall(params, "setGoneBottomMargin", checkValue(v))
+        safeCall(params, "setGoneBottomMargin", checkValue(state, v))
     elseif k == "layout_goneMarginStart" then
-        safeCall(params, "setGoneStartMargin", checkValue(v))
+        safeCall(params, "setGoneStartMargin", checkValue(state, v))
     elseif k == "layout_goneMarginEnd" then
-        safeCall(params, "setGoneEndMargin", checkValue(v))
+        safeCall(params, "setGoneEndMargin", checkValue(state, v))
     elseif k == "layout_behavior" then
         local behavior = type(v) == "string" and createBehaviorFromString(v) or v
         if behavior then
             params.setBehavior(behavior)
         end
     elseif k == "layout_anchor" then
-        local anchorId = ids[v]
-        if anchorId then
-            params.setAnchorId(anchorId)
-        end
+        applyReference(state, v, function(id) params.setAnchorId(id) end)
     elseif k == "layout_collapseParallaxMultiplier" then
-        params.setParallaxMultiplier(checkValue(v))
+        params.setParallaxMultiplier(checkValue(state, v))
     elseif k == "layout_collapseMode" then
-        params.setCollapseMode(checkValue(v))
+        params.setCollapseMode(checkValue(state, v))
     elseif k == "layout_scrollFlags" then
-        params.setScrollFlags(checkValue(v))
+        params.setScrollFlags(checkValue(state, v))
+    elseif k == "layout_alignWithParentIfMissing" then
+        params.alignWithParent = checkValue(state, v)
     elseif rules[k] and (v == true or v == "true") then
         params.addRule(rules[k])
+    elseif rules[k] and (v == false or v == "false") then
+        safeCall(params, "removeRule", rules[k])
     elseif rules[k] then
-        params.addRule(rules[k], ids[v])
+        applyReference(state, v, function(id) params.addRule(rules[k], id) end)
     elseif k == "items" then
         --创建列表项目
         if type(v) == "table" then
             if view.adapter then
                 view.adapter.addAll(v)
             else
-                local adapter = ArrayListAdapter(context, android_R.layout.simple_list_item_1, String(v))
+                local adapter = ArrayListAdapter(state.context, android_R.layout.simple_list_item_1, String.array(v))
                 view.setAdapter(adapter)
             end
         end
     elseif k == "pages" and type(v) == "table" then
         --创建页项目
-    elseif k == "onClick" then
-        --设置onClick事件接口
+    elseif k == "onClick" or k == "onTouch" or k == "tag" then
+        -- Keep editor gestures and source identity, including in-place edits.
     elseif k == "textSize" then
         if tonumber(v) then
             view.setTextSize(tonumber(v))
@@ -761,71 +527,71 @@ local function setattribute(root, view, params, k, v, ids)
     elseif k == "url" then
         safeCall(view, "loadUrl", v)
     elseif k == "src" then
-        this.loadImage(v, view)
+        local host = this or state.context
+        host.loadImage(state.preview.imageValue(v, false), view)
     elseif k == "scaleType" then
         local scale = type(v) == "string" and scaleTypes[scaleType[v]] or v
         if scale then
             safeCall(view, "setScaleType", scale)
         end
     elseif k == "textColor" then
-        safeCall(view, "setTextColor", checkValue(v))
+        safeCall(view, "setTextColor", checkValue(state, v))
     elseif k == "hintTextColor" then
-        safeCall(view, "setHintTextColor", checkValue(v))
+        safeCall(view, "setHintTextColor", checkValue(state, v))
     elseif k == "textAppearance" then
-        safeCall(view, "setTextAppearance", context, resolveResourceRef(v, "style") or checkValue(v))
+        safeCall(view, "setTextAppearance", view.getContext(), checkValue(state, v))
     elseif k == "textAlignment" then
-        safeCall(view, "setTextAlignment", checkValue(v))
+        safeCall(view, "setTextAlignment", checkValue(state, v))
     elseif k == "inputType" then
-        safeCall(view, "setInputType", checkValue(v))
+        safeCall(view, "setInputType", checkValue(state, v))
     elseif k == "imeOptions" then
-        safeCall(view, "setImeOptions", checkValue(v))
+        safeCall(view, "setImeOptions", checkValue(state, v))
     elseif k == "maxLines" then
-        safeCall(view, "setMaxLines", checkValue(v))
+        safeCall(view, "setMaxLines", checkValue(state, v))
     elseif k == "minLines" then
-        safeCall(view, "setMinLines", checkValue(v))
+        safeCall(view, "setMinLines", checkValue(state, v))
     elseif k == "singleLine" then
         safeCall(view, "setSingleLine", v == true or v == "true")
     elseif k == "backgroundResource" then
-        safeCall(view, "setBackgroundResource", resolveResourceRef(v, nil) or checkValue(v))
+        local id = state.preview.resourceId(v, "drawable", true)
+        if type(v) == "string" and v:match("^%s*%?") then
+            local themed = themeValue(state, v, view.getContext())
+            id = themed and themed.resourceId
+        end
+        safeCall(view, "setBackgroundResource", id or checkValue(state, v))
     elseif k == "backgroundDrawable" then
         safeCall(view, "setBackground", v)
     elseif k == "paddingStart" then
-        view.setPaddingRelative(checkValue(v), view.getPaddingTop(), view.getPaddingEnd(), view.getPaddingBottom())
+        view.setPaddingRelative(checkValue(state, v), view.getPaddingTop(), view.getPaddingEnd(), view.getPaddingBottom())
     elseif k == "paddingEnd" then
-        view.setPaddingRelative(view.getPaddingStart(), view.getPaddingTop(), checkValue(v), view.getPaddingBottom())
+        view.setPaddingRelative(view.getPaddingStart(), view.getPaddingTop(), checkValue(state, v), view.getPaddingBottom())
     elseif k == "paddingTop" then
-        view.setPadding(view.getPaddingLeft(), checkValue(v), view.getPaddingRight(), view.getPaddingBottom())
+        view.setPadding(view.getPaddingLeft(), checkValue(state, v), view.getPaddingRight(), view.getPaddingBottom())
     elseif k == "paddingBottom" then
-        view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(), checkValue(v))
+        view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(), checkValue(state, v))
     elseif k == "paddingLeft" then
-        view.setPadding(checkValue(v), view.getPaddingTop(), view.getPaddingRight(), view.getPaddingBottom())
+        view.setPadding(checkValue(state, v), view.getPaddingTop(), view.getPaddingRight(), view.getPaddingBottom())
     elseif k == "paddingRight" then
-        view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), checkValue(v), view.getPaddingBottom())
+        view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), checkValue(state, v), view.getPaddingBottom())
     elseif k == "background" then
+        v = state.preview.imageValue(v, true, false, bindings)
         if type(v) == "string" then
             if v:find("^%?") then
-                safeCall(view, "setBackgroundResource", getAttrIdentifier(v:sub(2, -1)))
+                local themed = themeValue(state, v, view.getContext())
+                if themed and themed.resourceId ~= 0 then
+                    safeCall(view, "setBackgroundResource", themed.resourceId)
+                elseif themed and themed.type >= TypedValue.TYPE_FIRST_COLOR_INT and themed.type <= TypedValue.TYPE_LAST_COLOR_INT then
+                    safeCall(view, "setBackgroundColor", themed.data)
+                end
             elseif v:find("^#") then
-                safeCall(view, "setBackgroundColor", checkNumber(v))
-            elseif rawget(root, v) or rawget(_G, v) then
-                v = rawget(root, v) or rawget(_G, v)
-                if type(v) == "function" then
-                    setBackground(view, LuaDrawable(v))
-                elseif type(v) == "userdata" then
-                    setBackground(view, v)
-                end
-            else
-                if (not v:find("^/")) and luadir then
-                    v = luadir .. v
-                end
-                if v:find("%.9%.png") then
-                    pcall(setBackground, view, NineBitmapDrawable(loadbitmap(v)))
-                else
-                    pcall(setBackground, view, BitmapDrawable(loadbitmap(v)))
-                end
+                safeCall(view, "setBackgroundColor", checkNumber(state, v))
+            elseif v ~= "" and not v:find("^@") then
+                local bitmap = loadbitmap(v)
+                local drawable = v:match("%.9%.png$") and NineBitmapDrawable(bitmap) or BitmapDrawable(bitmap)
+                safeCall(view, "setBackground", drawable)
             end
         elseif type(v) == "userdata" then
-            pcall(setBackground, view, v)
+            safeCall(view, "setBackground", v)
         elseif type(v) == "number" then
             safeCall(view, "setBackgroundColor", v)
         end
@@ -833,188 +599,138 @@ local function setattribute(root, view, params, k, v, ids)
         view.setInputType(0x81)
     elseif type(k) == "string" and not (k:find("layout_")) and not (k:find("padding")) and k ~= "style" and k ~= "theme" and k ~= "styleAttr" and k ~= "styleRes" then
         --设置属性。LayoutHelper 预览优先不崩溃，未知属性尝试 setter / 原方法 / 字段后静默跳过。
-        trySetProperty(view, k, v)
+        trySetProperty(state, view, k, v)
     end
 end
 
-LayoutHelperActivity.applyLayoutAttribute = function(root, view, k, v)
-    local params = view.getLayoutParams()
-    setattribute(root or _G, view, params, k, v, ids)
-    if params then
-        view.setLayoutParams(params)
-    end
-    view.invalidate()
-end
-
-local function setMiniSize(view)
-    view.setMinimumHeight(checkValue("18dp"))
-    view.setMinimumWidth(checkValue("18dp"))
-end
-
-local function copytable(f, t, b)
-    for k, v in pairs(f) do
-        if k == 1 then
-        elseif b or t[k] == nil then
-            t[k] = v
-        end
-    end
-end
-
-local function setstyle(c, t, root, view, params, ids)
-    local mt = getmetatable(t)
-    if not mt or not mt.__index then
-        return
-    end
-    local m = mt.__index
-    if c[m] then
-        return
-    end
-    c[m] = true
-    for k, v in pairs(m) do
-        if not rawget(c, k) then
-            pcall(setattribute, root, view, params, k, v, ids)
-        end
-        c[k] = true
-    end
-    setstyle(c, m, root, view, params, ids)
-end
-
-local function loadlayout(t, root, group, p)
-    if type(t) == "string" then
-        p = t
-        t = require(t)
-    elseif type(t) ~= "table" then
-        error(string.format("loadlayout error: Fist value Must be a table, checked import layout.", 0))
-    end
-    root = root or _G
+local function construct(state, t, class)
+    local styleId = state.preview.styleId
+    local theme = styleId(t.theme, "theme", true)
+    local styleAttr = styleId(t.styleAttr, "styleAttr", true)
+    local styleRes = styleId(t.styleRes, "styleRes", true)
+    local style = styleId(t.style, "style", true)
+    local viewContext = theme and ContextThemeWrapper(state.context, theme) or state.context
     local view
-    local theme = resolveStyleField(t.theme, "theme")
-    local styleAttr = resolveStyleField(t.styleAttr, "styleAttr")
-    local styleRes = resolveStyleField(t.styleRes, "styleRes")
-    local style = nil
-    local legacyStyleType = nil
-
-    if t.style then
-        style, legacyStyleType = resolveLegacyStyle(t.style)
-        if legacyStyleType == "table" then
-            setmetatable(t, { __index = style })
-            style = nil
-        end
-    end
-    if not t[1] then
-        error(string.format("loadlayout error: First value Must be a Class, checked import package.\n\tat %s", dump2(t)), 0)
-    end
-
-    local viewContext = context
-    if theme then
-        viewContext = ContextThemeWrapper(context, theme)
-    end
-
     if styleAttr and styleRes then
-        view = getViewClassConstructor(t[1], viewContext, nil, styleAttr, styleRes)
+        view = getViewClassConstructor(class, viewContext, nil, styleAttr, styleRes)
     end
     if not view and styleAttr then
-        view = getViewClassConstructor(t[1], viewContext, nil, styleAttr, nil)
+        view = getViewClassConstructor(class, viewContext, nil, styleAttr, nil)
     end
     if not view and styleRes then
-        view = getViewClassConstructor(t[1], viewContext, nil, nil, styleRes)
+        view = getViewClassConstructor(class, viewContext, nil, nil, styleRes)
     end
     if not view and style then
-        view = getViewClassConstructor(t[1], viewContext, nil, style, nil)
+        -- Old layouts can pass a style resource to their custom three-arg
+        -- constructor. Keep that call distinct from production's styleRes.
+        view = getViewClassConstructor(class, viewContext, nil, style, nil)
     end
-    if not view then
-        view = t[1](viewContext) --创建view
+    return view or class(viewContext)
+end
+
+local function layoutParams(state, t, group)
+    local width = checkValue(state, t.layout_width) or -2
+    local height = checkValue(state, t.layout_height) or -2
+    local factory = group and group.LayoutParams
+    if factory == AbsoluteLayout.LayoutParams then
+        return factory(width, height, 0, 0)
     end
-    if p then
-        view.onTouch = function(v, e)
-            if e.getAction() == MotionEvent.ACTION_DOWN then
-                print("import from \"" .. p .. "\"")
-                return true
-            end
-        end
-    else
-        view.setTag(t)
-        if group and group == AbsoluteLayout then
-            view.onTouch = onAbsoluteLayoutChildViewTouch
-        else
-            view.onTouch = onViewTouch
-        end
-        --view.onClick = onClick
+    local base = ViewGroup.LayoutParams(width, height)
+    return factory and factory(base) or base
+end
+
+local paddingKeys = {
+    padding = true, paddingLeft = true, paddingTop = true, paddingRight = true,
+    paddingBottom = true, paddingStart = true, paddingEnd = true,
+}
+
+local function applyPadding(state, view, t)
+    local all = t.padding or 0
+    if t.paddingStart or t.paddingEnd then
+        view.setPaddingRelative(checkValues(state,
+            t.paddingStart or t.paddingLeft or all, t.paddingTop or all,
+            t.paddingEnd or t.paddingRight or all, t.paddingBottom or all))
+    elseif t.padding or t.paddingLeft or t.paddingTop or t.paddingRight or t.paddingBottom then
+        view.setPadding(checkValues(state,
+            t.paddingLeft or all, t.paddingTop or all, t.paddingRight or all, t.paddingBottom or all))
     end
-    local vgw, vgh
-    try
-    setMiniSize(view)
 end
 
-if view.getBackground() == nil then
-    local gd = GradientDrawable()
-    gd.setColor(android_R.color.transparent)
-    if luajava.instanceof(view, ViewGroup) then
-        gd.setStroke(2, ColorAccent, 5, 5)
-    else
-        gd.setStroke(2, ColorPrimary, 5, 5)
+local function inflate(state, source, group, path, absoluteParent)
+    source, path = Preview.resolveLayout(source, path)
+    if state.visiting[source] then error("loadlayout: cyclic layout table", 0) end
+    state.visiting[source] = true
+    local preview = state.preview
+    local t = preview.copyLayout(source, true)
+    local class = t[1] or source[1]
+    if not class then error("loadlayout: first layout value must be a View class", 0) end
+
+    local view = construct(state, t, class)
+    preview.created(view)
+    local params = layoutParams(state, t, group)
+    if t.layout_margin or t.layout_marginStart or t.layout_marginEnd or t.layout_marginLeft or
+        t.layout_marginTop or t.layout_marginRight or t.layout_marginBottom then
+        local all = t.layout_margin or 0
+        safeCall(params, "setMargins", checkValues(state,
+            t.layout_marginLeft or all, t.layout_marginTop or all,
+            t.layout_marginRight or all, t.layout_marginBottom or all))
     end
-    gd.setGradientRadius(700)
-    gd.setGradientType(1)
-    setBackground(view, gd)
-end
-
-local params = ViewGroup.LayoutParams(checkValue(t.layout_width) or -2, checkValue(t.layout_height) or -2) --设置layout属性
-if group then
-    params = group.LayoutParams(params)
-end
-
---设置layout_margin属性
-if t.layout_margin or t.layout_marginStart or t.layout_marginEnd or t.layout_marginLeft or t.layout_marginTop or t.layout_marginRight or t.layout_marginBottom then
-    params.setMargins(checkValues(t.layout_marginLeft or t.layout_margin or 0, t.layout_marginTop or t.layout_margin or 0, t.layout_marginRight or t.layout_margin or 0, t.layout_marginBottom or t.layout_margin or 0))
-end
-
---设置padding属性
-if t.padding or t.paddingLeft or t.paddingTop or t.paddingRight or t.paddingBottom then
-    view.setPadding(checkValues(t.paddingLeft or t.padding or 0, t.paddingTop or t.padding or 0, t.paddingRight or t.padding or 0, t.paddingBottom or t.padding or 0))
-end
-if t.paddingStart or t.paddingEnd then
-    view.setPaddingRelative(checkValues(t.paddingStart or t.padding or 0, t.paddingTop or t.padding or 0, t.paddingEnd or t.padding or 0, t.paddingBottom or t.padding or 0))
-end
-
-local c = {}
-setmetatable(c, { __index = t })
-setstyle(c, t, root, view, params, ids)
-
-for k, v in pairs(t) do
-    if tonumber(k) and (type(v) == "table" or type(v) == "string") then
-        --创建子view
-        if luajava.instanceof(view, AdapterView) then
-            if type(v) == "string" then
-                v = require(v)
-            end
-            view.adapter = LuaAdapter(context, v)
-        else
-            view.addView(loadlayout(v, root, t[1]))
-        end
-    elseif k == "id" then
-        --创建view的全局变量
-        rawset(root, v, view)
-        id = id + 1
+    if t.id ~= nil then
+        local id = View.generateViewId()
         view.setId(id)
-        ids[v] = id
-    else
-        local ok, s = pcall(setattribute, root, view, params, k, v, ids)
-        if not ok then
-            local message = tostring(s)
-            local _, i = message:find(":%d+:")
-            message = message:sub(i or 1, -1)
-            warnUnsupportedAttribute(k, v, message)
+        state.ids[referenceName(t.id)] = id
+        rawset(preview.env, t.id, view)
+    end
+
+    local isAdapter = luajava.instanceof(view, AdapterView)
+    local isAbsolute = luajava.instanceof(view, AbsoluteLayout)
+    for key, value in pairs(t) do
+        local index = tonumber(key)
+        if index and index > 1 and (type(value) == "table" or type(value) == "string") then
+            if isAdapter then
+                local template = Preview.resolveLayout(value)
+                view.adapter = LuaAdapter(state.context, template)
+            else
+                local parentClass = type(class) == "function" and view.getClass() or class
+                view.addView(inflate(state, value, parentClass, nil, isAbsolute))
+            end
+        elseif key ~= "id" and not paddingKeys[key] then
+            local ok, err = pcall(setattribute, state, view, params, key, value)
+            if not ok then
+                warnUnsupportedAttribute(state, key, value, err)
+            end
         end
     end
+    view.setLayoutParams(params)
+    applyPadding(state, view, t)
+    preview.loaded(view, source, path, absoluteParent)
+    state.visiting[source] = nil
+    return view
 end
 
---if group then
---group.addView(view,params)
---else
-view.setLayoutParams(params)
-return view
---end
+local function loadlayout(source, root, group, importedPath)
+    local preview = Preview.begin(root)
+    local state = {
+        context = preview.context, preview = preview, metrics = preview.metrics,
+        ids = {}, pendingReferences = {}, warnedAttributes = {}, visiting = {},
+    }
+    local result = inflate(state, source, group, importedPath, group == AbsoluteLayout)
+    for _, reference in ipairs(state.pendingReferences) do
+        local id = state.ids[reference.name]
+        if id then
+            local ok, err = pcall(reference.setter, id)
+            if not ok then warnUnsupportedAttribute(state, "id reference", reference.name, err) end
+        end
+    end
+    state.pendingReferences = nil
+
+    local function applyAttribute(bindings, view, key, value)
+        local params = view.getLayoutParams()
+        setattribute(state, view, params, key, value, bindings)
+        if params then view.setLayoutParams(params) end
+        view.invalidate()
+    end
+    return preview.publish(result, nil, applyAttribute)
 end
 
 return loadlayout

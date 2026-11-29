@@ -1,219 +1,386 @@
---- Process-owned MCP session; closing this dialog does not stop the server.
+--- The connection panel edits a draft; a running MCP session belongs to the process.
 local M = {}
+local UI = require("mods.ui.Components")
 local Dialog = luajava.bindClass("com.google.android.material.dialog.MaterialAlertDialogBuilder")
-local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
-local ScrollView = luajava.bindClass("android.widget.ScrollView")
-local TextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
-local Button = luajava.bindClass("com.google.android.material.button.MaterialButton")
+local Card = luajava.bindClass("com.google.android.material.card.MaterialCardView")
+local Text = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
+local Image = luajava.bindClass("androidx.appcompat.widget.AppCompatImageView")
+local ViewCompat = luajava.bindClass("androidx.core.view.ViewCompat")
+local Linear = luajava.bindClass("android.widget.LinearLayout")
+local Scroll = luajava.bindClass("android.widget.ScrollView")
+local View = luajava.bindClass("android.view.View")
+local Typeface = luajava.bindClass("android.graphics.Typeface")
+local Shape = luajava.bindClass("android.graphics.drawable.GradientDrawable")
+local ClipData = luajava.bindClass("android.content.ClipData")
+local PersistableBundle = luajava.bindClass("android.os.PersistableBundle")
 local JSONObject = luajava.bindClass("org.json.JSONObject")
 local File = luajava.bindClass("java.io.File")
 local S = res.string
+local VISIBLE, INVISIBLE, GONE = 0, 4, 8
 local active, child, busy, activeRefresh = nil, nil, false, nil
 
 local function runtime()
   return luajava.kotlinObject("com.nekolaska.mcp.server.McpRuntime")
 end
+
 local function alive(dialog)
-  return active == dialog and not activity.isFinishing() and not activity.isDestroyed()
+  return active == dialog and dialog.isShowing() and not activity.isFinishing() and not activity.isDestroyed()
 end
+
+local function closeChild()
+  local dialog = child
+  child = nil
+  if dialog then pcall(function() dialog.dismiss() end) end
+end
+
+local function showChild(parent, dialog)
+  if not alive(parent) then return end
+  closeChild()
+  child = dialog
+  dialog.setOnDismissListener(function()
+    if child == dialog then child = nil end
+  end)
+  dialog.show()
+end
+
 function M.dismiss()
-  if child then pcall(function() child.dismiss() end) child = nil end
-  if active then pcall(function() active.dismiss() end) active = nil end
-  activeRefresh = nil
+  closeChild()
+  local dialog = active
+  active, activeRefresh = nil, nil
+  if dialog then pcall(function() dialog.dismiss() end) end
+end
+
+local function connectionLayout(colors, ripple)
+  local muted, onSurface = colors.getColorOnSurfaceVariant(), colors.getColorOnSurface()
+  local function caption(id, text, margin)
+    return { Text, id = id, text = text, textSize = "13sp", textColor = muted,
+      visibility = text and VISIBLE or GONE, layout_width = "match", layout_height = "wrap",
+      layout_marginTop = margin or "4dp" }
+  end
+  local function field(id, label, value, showPath)
+    local labels = { Linear, orientation = "vertical", layout_width = "0dp", layout_weight = 1,
+      layout_height = "wrap", importantForAccessibility = 4,
+      { Text, text = label, textSize = "12sp", textColor = muted, layout_width = "match", layout_height = "wrap" },
+      { Text, id = id .. "Value", text = value, textSize = "16sp", textColor = onSurface,
+        textStyle = showPath and "bold" or "normal", layout_width = "match", layout_height = "wrap",
+        layout_marginTop = "2dp" },
+    }
+    if showPath then labels[#labels + 1] = caption("projectPath", nil) end
+    return { Linear, id = id, orientation = "horizontal", gravity = "center_vertical", minimumHeight = "64dp",
+      layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "12dp",
+      paddingTop = "8dp", paddingBottom = "8dp", clickable = true, focusable = true, backgroundResource = ripple,
+      labels,
+      { Image, id = id .. "Arrow", src = res.drawable("chevron_right", muted), layout_marginStart = "8dp",
+        layout_width = "20dp", layout_height = "20dp", importantForAccessibility = 2 },
+    }
+  end
+  local function divider()
+    return { View, layout_width = "match", layout_height = "1dp", layout_marginStart = "16dp",
+      layout_marginEnd = "16dp", backgroundColor = colors.getColorOutlineVariant(), importantForAccessibility = 2 }
+  end
+
+  return { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    { Scroll, layout_width = "match", layout_height = "0dp", layout_weight = 1, clipToPadding = false,
+      { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+        paddingStart = "24dp", paddingEnd = "24dp", paddingTop = "4dp", paddingBottom = "8dp",
+        { Card, id = "statusCard", radius = "16dp", cardElevation = 0, strokeWidth = 0,
+          cardBackgroundColor = colors.getColorSurfaceContainerHigh(), layout_width = "match", layout_height = "wrap",
+          { Linear, orientation = "vertical", padding = "16dp", layout_width = "match", layout_height = "wrap",
+            { Linear, orientation = "horizontal", gravity = "center_vertical", layout_width = "match", layout_height = "wrap",
+              { View, id = "stateDot", layout_width = "8dp", layout_height = "8dp", importantForAccessibility = 2 },
+              { Text, id = "status", text = S.mcp_stopped, textSize = "16sp", textStyle = "bold", textColor = onSurface,
+                accessibilityLiveRegion = 1, layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+                layout_marginStart = "10dp" },
+            },
+            { Text, id = "endpoint", visibility = GONE, textSize = "13sp", typeface = Typeface.MONOSPACE,
+              textIsSelectable = true, layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp" },
+          },
+        },
+        { Card, radius = "16dp", cardElevation = 0, strokeWidth = 0, cardBackgroundColor = colors.getColorSurfaceContainerHigh(),
+          layout_width = "match", layout_height = "wrap", layout_marginTop = "16dp",
+          { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+            field("project", S.mcp_scope, S.home_choose_project, true), divider(),
+            field("permission", S.mcp_permissions, S.mcp_access_read), divider(),
+            field("authentication", S.mcp_authentication, S.mcp_auth_on),
+          },
+        },
+        caption("accessHint", S.mcp_choose_hint, "8dp"),
+        caption("tokenWarning", nil, "6dp"),
+        { Linear, id = "tokenActions", orientation = "vertical", visibility = GONE,
+          layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+          UI.button { id = "token", text = S.mcp_copy_token, variant = "tonal", props = { layout_width = "match" } },
+          UI.button { id = "rotate", text = S.mcp_rotate, variant = "text", props = { layout_width = "match" } },
+        },
+        { Linear, orientation = "horizontal", gravity = "center_vertical", layout_width = "match",
+          layout_height = "wrap", layout_marginTop = "12dp",
+          { Text, id = "recentHeading", text = S.mcp_recent, textColor = onSurface, textSize = "14sp", textStyle = "bold",
+            layout_width = "0dp", layout_weight = 1, layout_height = "wrap" },
+          UI.button { id = "refresh", text = S.mcp_refresh, variant = "text" },
+        },
+        { Linear, id = "recent", orientation = "vertical", layout_width = "match", layout_height = "wrap" },
+        UI.button { id = "help", text = S.mcp_connection_help, variant = "text",
+          props = { layout_marginTop = "8dp", icon = res.drawable("help", colors.getColorPrimary()) } },
+      },
+    },
+    { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+      paddingStart = "24dp", paddingEnd = "24dp", paddingBottom = "4dp",
+      { Text, id = "feedback", textSize = "13sp", visibility = GONE, accessibilityLiveRegion = 1,
+        layout_width = "match", layout_height = "wrap", paddingBottom = "4dp" },
+      UI.button { id = "primary", text = S.mcp_start, props = { layout_width = "match" } },
+    },
+  }
 end
 
 function M.show()
-  if active then return end
+  if active or activity.isFinishing() or activity.isDestroyed() then return end
   local colors, views = this.themeUtil, {}
-  local selected, writable, running, valid = nil, false, false, false
-  local requireToken = true
-  local function label(id, text)
-    return { TextView, id = id, text = text, textSize = "14sp",
-      textColor = colors.getColorOnSurfaceVariant(), layout_width = "match",
-      layout_height = "wrap", layout_marginBottom = "12dp" }
-  end
-  local function button(id, text)
-    return { Button, id = id, text = text, layout_width = "match", layout_height = "wrap",
-      minHeight = "48dp", layout_marginTop = "8dp" }
-  end
-  local content = loadlayout({ ScrollView, layout_width = "match", layout_height = "wrap",
-    { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
-      paddingLeft = "24dp", paddingRight = "24dp", paddingBottom = "16dp",
-      label("status", S.mcp_stopped), label("scope", S.mcp_choose_hint),
-       button("project", S.home_choose_project), button("permission", S.mcp_read_only),
-       button("authentication", S.mcp_token_required),
-      label("accessHint", S.mcp_access_hint), button("toggle", S.mcp_start),
-      button("config", S.mcp_copy_config), button("token", S.mcp_copy_token),
-      button("rotate", S.mcp_rotate), button("refresh", S.mcp_refresh),
-      label("recent", S.mcp_recent_empty),
-      label("lifetime", S.mcp_lifetime), label("adb", S.mcp_adb),
-    } }, views)
+  local onSurface, muted = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
+  local runningTone, runningInk = colors.getColorSecondaryContainer(), colors.getColorOnSecondaryContainer()
+  local outline = colors.getColorOutline()
+  local selected, displayName, writable, running, valid, revoked = nil, nil, false, false, false, false
+  local requireToken, stopButton = true, nil
+  local attrs = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
+  local ripple = attrs.getResourceId(0, 0)
+  attrs.recycle()
+
+  local content = loadlayout(connectionLayout(colors, ripple), views)
+  ViewCompat.setAccessibilityHeading(views.recentHeading, true)
+  local dot = Shape()
+  dot.setShape(Shape.OVAL)
+  views.stateDot.setBackground(dot)
   local dialog = Dialog(activity).setTitle(S.mcp_title).setView(content)
-    .setPositiveButton(android.R.string.ok, nil).create()
+    .setNegativeButton(S.ai_close, nil).setNeutralButton(S.mcp_stop, nil).create()
   active = dialog
-  local function controls()
-    views.project.setEnabled(not busy and valid and not running)
-    views.permission.setEnabled(not busy and valid and not running)
-    views.authentication.setEnabled(not busy and valid and not running)
-    views.authentication.setText(requireToken and S.mcp_token_required or S.mcp_token_optional)
-    views.toggle.setEnabled(not busy and valid and (running or selected ~= nil))
-    views.toggle.setText(running and S.mcp_stop or S.mcp_start)
-    views.permission.setText(writable and S.mcp_read_write or S.mcp_read_only)
-    views.config.setEnabled(not busy and valid and running)
-    for _, name in ipairs({ "token", "rotate" }) do
-      views[name].setEnabled(not busy and valid and running and requireToken)
-    end
-    views.refresh.setEnabled(not busy)
+
+  local function canEdit() return alive(dialog) and not busy and valid and not running end
+  local function feedback(message, failed)
+    views.feedback.setText(message or "")
+    views.feedback.setTextColor(failed and colors.getColorError() or muted)
+    views.feedback.setVisibility(message and VISIBLE or GONE)
   end
-  local function refresh(raw)
-    local ok, state = pcall(function() return JSONObject(raw or tostring(runtime().status())) end)
-    valid = ok
-    if not ok then
-      views.status.setText(S.mcp_failed)
-      controls()
+  local function controls()
+    local editable = canEdit()
+    for _, id in ipairs({ "project", "permission", "authentication" }) do
+      views[id].setEnabled(editable)
+      views[id .. "Arrow"].setVisibility(running and INVISIBLE or VISIBLE)
+    end
+    local title = selected and (displayName or selected:match("([^/]+)$") or selected) or S.home_choose_project
+    local access = writable and S.mcp_access_write or S.mcp_access_read
+    local authentication = requireToken and S.mcp_auth_on or S.mcp_auth_off
+    local canCopy = valid and running and not revoked
+    views.projectValue.setText(title)
+    views.project.setContentDescription(S.mcp_scope .. ", " .. title .. (selected and (", " .. selected) or ""))
+    views.projectPath.setText(selected or "")
+    views.projectPath.setVisibility(selected and VISIBLE or GONE)
+    views.permissionValue.setText(access)
+    views.permission.setContentDescription(S.mcp_permissions .. ", " .. access)
+    views.authenticationValue.setText(authentication)
+    views.authentication.setContentDescription(S.mcp_authentication .. ", " .. authentication)
+    views.accessHint.setText(revoked and S.mcp_scope_revoked_hint
+      or (running and S.mcp_locked_hint or (selected and S.mcp_access_hint or S.mcp_choose_hint)))
+    views.tokenWarning.setText(S.mcp_no_token_hint)
+    views.tokenWarning.setTextColor(colors.getColorError())
+    views.tokenWarning.setVisibility((requireToken or revoked) and GONE or VISIBLE)
+    views.tokenActions.setVisibility(canCopy and requireToken and VISIBLE or GONE)
+    views.token.setEnabled(not busy and canCopy and requireToken)
+    views.rotate.setEnabled(not busy and canCopy and requireToken)
+    views.primary.setText(running and S.mcp_copy_config or S.mcp_start)
+    views.primary.setVisibility(revoked and GONE or VISIBLE)
+    views.primary.setEnabled(not busy and (canCopy or (editable and selected ~= nil)))
+    views.refresh.setEnabled(not busy)
+    if stopButton then
+      stopButton.setVisibility(running and VISIBLE or GONE)
+      stopButton.setEnabled(not busy and valid and running)
+    end
+  end
+
+  local function renderRecent(state)
+    views.recent.removeAllViews()
+    local entries = state and state.optJSONArray("recent")
+    if not entries or entries.length() == 0 then
+      views.recent.addView(loadlayout({ Text, text = S.mcp_recent_empty, textSize = "13sp", textColor = muted,
+        paddingBottom = "8dp", layout_width = "match", layout_height = "wrap" }))
       return
     end
-    running = state.optBoolean("running", false)
-    if running then
-      selected = tostring(state.optString("projectRoot", ""))
-      writable = state.optBoolean("writable", false)
-      requireToken = state.optBoolean("requireToken", true)
-    end
-    local text = running and S.mcp_running or S.mcp_stopped
-    if running then text = text .. "\n" .. tostring(state.optString("endpoint", "http://127.0.0.1:8765/mcp")) end
-    if state.has("error") and not state.isNull("error") and tostring(state.optString("error", "")) ~= "" then
-      text = text .. "\n" .. tostring(state.optString("error", ""))
-    end
-    local recent = state.optJSONArray("recent")
-    local entries = {}
-    if recent then
-      for i = 0, math.min(recent.length(), 5) - 1 do
-        local entry = recent.optJSONObject(i)
-        if entry then
-          local timestamp = tonumber(tostring(entry.optLong("time", 0))) or 0
-          local time = timestamp > 0 and os.date("%H:%M:%S", math.floor(timestamp / 1000)) or ""
-          entries[#entries + 1] = time .. "  " .. tostring(entry.optString("tool", ""))
-            .. " · " .. (entry.optBoolean("success", false) and S.mcp_call_success or S.mcp_call_failed)
-        end
+    for i = 0, math.min(entries.length(), 5) - 1 do
+      local entry = entries.optJSONObject(i)
+      if entry then
+        local timestamp = tonumber(tostring(entry.optLong("time", 0))) or 0
+        local time = timestamp > 0 and os.date("%H:%M:%S", math.floor(timestamp / 1000)) or ""
+        local success = entry.optBoolean("success", false)
+        views.recent.addView(loadlayout({ Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+          paddingTop = "4dp", paddingBottom = "8dp",
+          { Text, text = tostring(entry.optString("tool", "")), textSize = "14sp", textColor = onSurface,
+            layout_width = "match", layout_height = "wrap" },
+          { Text, text = time .. (time ~= "" and " · " or "") .. (success and S.mcp_call_success or S.mcp_call_failed),
+            textSize = "12sp", textColor = success and muted or colors.getColorError(),
+            layout_width = "match", layout_height = "wrap" },
+        }))
       end
     end
-    views.recent.setText(#entries > 0 and (S.mcp_recent .. "\n" .. table.concat(entries, "\n")) or S.mcp_recent_empty)
-    views.status.setText(text)
-    views.scope.setText(selected or S.mcp_choose_hint)
+  end
+
+  local function refresh(raw, message, failed)
+    local ok, state = pcall(function() return JSONObject(raw or tostring(runtime().status())) end)
+    valid = ok
+    if ok then
+      local revokedBefore = revoked
+      running = state.optBoolean("running", false)
+      revoked = running and state.optBoolean("authorizationRevoked", false)
+      if running then
+        local path = tostring(state.optString("projectRoot", ""))
+        if path ~= selected then selected, displayName = path, nil end
+        writable = state.optBoolean("writable", false)
+        requireToken = state.optBoolean("requireToken", true)
+        views.endpoint.setText(tostring(state.optString("endpoint", "http://127.0.0.1:8765/mcp")))
+      elseif revokedBefore then
+        selected, displayName, writable, requireToken = nil, nil, false, true
+      end
+      if not message and state.has("error") and not state.isNull("error") then message, failed = S.mcp_failed, true end
+    else
+      message, failed = S.mcp_failed, true
+    end
+    local showEndpoint = valid and running and not revoked
+    views.status.setText(valid and (revoked and S.mcp_scope_revoked or (running and S.mcp_running or S.mcp_stopped))
+      or S.mcp_status_unavailable)
+    views.status.setTextColor(revoked and colors.getColorError() or (showEndpoint and runningInk or onSurface))
+    views.endpoint.setTextColor(runningInk)
+    views.endpoint.setVisibility(showEndpoint and VISIBLE or GONE)
+    views.statusCard.setCardBackgroundColor(showEndpoint and runningTone or colors.getColorSurfaceContainerHigh())
+    dot.setColor(showEndpoint and colors.getColorPrimary() or outline)
+    feedback(busy and S.mcp_working or message, not busy and failed)
+    renderRecent(ok and state or nil)
     controls()
   end
+
   local function work(action, done)
-    if busy then return end
+    if busy or not alive(dialog) then return end
     busy = true
-    views.status.setText(S.mcp_working)
     controls()
-    local launched = pcall(function()
-      xTask(function()
-        local ok, value = pcall(action)
-        -- Never pass exception text, configuration or credentials to a logger.
-        return { ok = ok, value = ok and value or nil }
-      end, function(result)
-        busy = false
-        if not alive(dialog) then
-          if activeRefresh then activeRefresh() end
-          return
-        end
-        refresh()
-        if type(result) ~= "table" or not result.ok then views.status.setText(S.mcp_failed) return end
-        if done then done(result.value) end
-      end, "io")
-    end)
-    if not launched then busy = false refresh() views.status.setText(S.mcp_failed) end
+    feedback(S.mcp_working)
+    local function finish(result)
+      busy = false
+      if not alive(dialog) then
+        if activeRefresh then activeRefresh() end
+      elseif type(result) == "table" and result.ok then
+        done(result.value)
+      else
+        refresh(nil, S.mcp_failed, true)
+      end
+    end
+    local launched = pcall(xTask, function()
+      local ok, value = pcall(action)
+      -- Don't send runtime exception details or credentials to a logger.
+      return { ok = ok, value = ok and value or nil }
+    end, finish, "io")
+    if not launched then finish(nil) end
   end
-  views.project.onClick = function()
+
+  views.project.setOnClickListener(function()
+    if not canEdit() then return end
     if not this.checkStoragePermission() then
-      views.status.setText(S.need_manage_permission)
+      feedback(S.need_manage_permission, true)
       this.requestStoragePermission()
       return
     end
-    work(function()
-      local result = require("mods.project.HomeProjects").scan(tostring(Bean.Path.app_root_pro_dir))
-      if result.status == "rename_pending" or not result.projects then return nil end
-      return result.projects
-    end, function(projects)
-      if not projects then views.status.setText(S.home_scan_failed) return end
-      if #projects == 0 then views.status.setText(S.home_no_project_guidance) return end
-      local names = {}
-      for _, project in ipairs(projects) do names[#names + 1] = project.name .. "\n" .. project.path end
-      child = Dialog(activity).setTitle(S.home_choose_project).setItems(names, function(_, which)
-        local project = projects[(tonumber(tostring(which)) or -1) + 1]
-        if project and alive(dialog) then selected = project.path refresh() end
-      end).setNegativeButton(android.R.string.cancel, nil).show()
-    end)
-  end
-  views.permission.onClick = function()
-    child = Dialog(activity).setTitle(S.mcp_permissions)
-      .setSingleChoiceItems({ S.mcp_read_only, S.mcp_read_write }, writable and 1 or 0, function(d, which)
-        writable = tonumber(tostring(which)) == 1
+    local root = tostring(Bean.Path.app_root_pro_dir)
+    work(function() return require("mods.project.HomeProjects").scan(root) end, function(result)
+      refresh()
+      if not canEdit() or root ~= tostring(Bean.Path.app_root_pro_dir) then return end
+      if result and result.status == "rename_pending" then feedback(S.home_rename_pending, true); return end
+      if not result or not result.projects then feedback(S.home_scan_failed, true); return end
+      if #result.projects == 0 then feedback(S.mcp_no_projects, false); return end
+      local picker = require("mods.mcp.ProjectPickerUi").create(result.projects, selected, function(project)
+        if not canEdit() or root ~= tostring(Bean.Path.app_root_pro_dir) then return end
+        selected, displayName = project.path, project.appName or project.name
         controls()
-        d.dismiss()
-      end).setNegativeButton(android.R.string.cancel, nil).show()
-  end
-  views.authentication.onClick = function()
-    if busy or not valid or running then return end
-    child = Dialog(activity).setTitle(S.mcp_authentication)
-      .setSingleChoiceItems({ S.mcp_token_required, S.mcp_token_optional }, requireToken and 0 or 1, function(d, which)
-        if alive(dialog) and not busy and valid and not running then
-          requireToken = tonumber(tostring(which)) == 0
-          controls()
-        end
-        d.dismiss()
-      end).setNegativeButton(android.R.string.cancel, nil).show()
-  end
-  views.toggle.onClick = function()
-    if running then work(function() runtime().stop() return tostring(runtime().status()) end, refresh) return end
-    local path, allowWrite, authenticate = selected, writable, requireToken
-    local root, agentRoot = tostring(Bean.Path.app_root_pro_dir), tostring(Bean.Path.agent_root_dir)
-    local context = activity.getApplicationContext()
-    work(function()
-      -- Revalidate membership immediately before starting, including symlink escapes.
-      local base, project = File(root).getCanonicalFile(), File(path).getCanonicalFile()
-      if not project.isDirectory() or not project.canRead() or not base.equals(project.getParentFile()) then
-        return nil
-      end
-      -- Keep HomeProjects' lexical path: AgentStorage scope keys distinguish aliases.
-      return tostring(runtime().start(context, path, agentRoot, allowWrite, authenticate))
-    end, function(raw)
-      if raw then refresh(raw) else views.status.setText(S.home_invalid_project) end
+        feedback()
+      end)
+      showChild(dialog, picker)
     end)
+  end)
+
+  local function choose(title, labels, checked, update)
+    if not canEdit() then return end
+    showChild(dialog, Dialog(activity).setTitle(title)
+      .setSingleChoiceItems(labels, checked, function(picker, which)
+        if canEdit() then update(tonumber(tostring(which))); controls(); feedback() end
+        picker.dismiss()
+      end).setNegativeButton(android.R.string.cancel, nil).create())
   end
-  local function copy(kind)
+  views.permission.setOnClickListener(function()
+    choose(S.mcp_permissions, { S.mcp_read_only, S.mcp_read_write }, writable and 1 or 0,
+      function(which) writable = which == 1 end)
+  end)
+  views.authentication.setOnClickListener(function()
+    choose(S.mcp_authentication, { S.mcp_token_required, S.mcp_token_optional }, requireToken and 0 or 1,
+      function(which) requireToken = which == 0 end)
+  end)
+
+  local function copy(token)
+    if not alive(dialog) or busy or not valid or not running or revoked or (token and not requireToken) then return end
     local ok = pcall(function()
-      local value = kind == "token" and tostring(runtime().token()) or tostring(runtime().configuration())
-      local ClipData = luajava.bindClass("android.content.ClipData")
+      local value = tostring(token and runtime().token() or runtime().configuration())
+      assert(value ~= "", "No connection to copy")
       local clip = ClipData.newPlainText("MCP", value)
-      if kind == "token" then
+      if token then
         pcall(function()
-          local extras = luajava.bindClass("android.os.PersistableBundle")()
+          local extras = PersistableBundle()
           extras.putBoolean("android.content.extra.IS_SENSITIVE", true)
           clip.getDescription().setExtras(extras)
         end)
       end
       activity.getSystemService("clipboard").setPrimaryClip(clip)
     end)
-    views.status.setText(ok and S.mcp_copied or S.mcp_failed)
+    feedback(ok and S.mcp_copied or S.mcp_failed, not ok)
   end
-  views.config.onClick = function() copy("configuration") end
-  views.token.onClick = function()
-    if not busy and valid and running and requireToken then copy("token") end
-  end
-  views.rotate.onClick = function()
-    if busy or not valid or not running or not requireToken then return end
-    child = Dialog(activity).setTitle(S.mcp_rotate).setMessage(S.mcp_rotate_hint)
+  views.primary.setOnClickListener(function()
+    if running then copy(false); return end
+    if not canEdit() or not selected then return end
+    local path, allowWrite, authenticate = selected, writable, requireToken
+    local root, agentRoot = tostring(Bean.Path.app_root_pro_dir), tostring(Bean.Path.agent_root_dir)
+    local context = activity.getApplicationContext()
+    work(function()
+      -- Revalidate directory membership without changing the lexical scope key.
+      local base, project = File(root).getCanonicalFile(), File(path).getCanonicalFile()
+      if not project.isDirectory() or not project.canRead() or not base.equals(project.getParentFile()) then return nil end
+      return tostring(runtime().start(context, path, agentRoot, allowWrite, authenticate))
+    end, function(raw)
+      if raw then refresh(raw) else refresh(nil, S.home_invalid_project, true) end
+    end)
+  end)
+  views.token.setOnClickListener(function() copy(true) end)
+  views.rotate.setOnClickListener(function()
+    if busy or not valid or not running or revoked or not requireToken then return end
+    showChild(dialog, Dialog(activity).setTitle(S.mcp_rotate).setMessage(S.mcp_rotate_hint)
       .setPositiveButton(S.mcp_rotate, function()
         work(function() return tostring(runtime().rotateToken()) end, refresh)
-      end).setNegativeButton(android.R.string.cancel, nil).show()
-  end
-  views.refresh.onClick = function() refresh() end
-  activeRefresh = refresh
+      end).setNegativeButton(android.R.string.cancel, nil).create())
+  end)
+  views.refresh.setOnClickListener(function() refresh() end)
+  views.help.setOnClickListener(function()
+    showChild(dialog, Dialog(activity).setTitle(S.mcp_connection_help).setMessage(S.mcp_adb .. "\n\n" .. S.mcp_lifetime)
+      .setPositiveButton(S.ai_close, nil).create())
+  end)
+  dialog.setOnShowListener(function()
+    stopButton = dialog.getButton(-3) -- BUTTON_NEUTRAL; stop keeps the panel open.
+    stopButton.setOnClickListener(function()
+      if busy or not valid or not running then return end
+      work(function()
+        local service = runtime()
+        local before = JSONObject(tostring(service.status()))
+        service.stop()
+        return { raw = tostring(service.status()), revoked = before.optBoolean("authorizationRevoked", false) }
+      end, function(result)
+        revoked = revoked or result.revoked
+        refresh(result.raw)
+      end)
+    end)
+    controls()
+  end)
+  activeRefresh = function() if alive(dialog) then refresh() end end
   dialog.setOnDismissListener(function()
-    if active == dialog then active, activeRefresh = nil, nil end
-    if child then pcall(function() child.dismiss() end) child = nil end
+    if active == dialog then active, activeRefresh = nil, nil; closeChild() end
   end)
   dialog.show()
   refresh()

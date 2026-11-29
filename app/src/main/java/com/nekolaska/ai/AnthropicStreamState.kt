@@ -1,7 +1,6 @@
 package com.nekolaska.ai
 
 import org.json.JSONArray
-import org.json.JSONException
 import org.json.JSONObject
 
 internal class AnthropicStreamState(private val onText: (String) -> Unit) : NativeModelStream {
@@ -13,6 +12,8 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
         private var valid = true
 
         fun string(field: String): String? = fragments[field]?.toString() ?: source.string(field)
+
+        fun arguments(input: JSONObject): String = if (inputFragments.isEmpty()) input.toString() else inputFragments.toString()
 
         fun append(delta: JSONObject): String? {
             val deltaType = delta.string("type")
@@ -78,6 +79,7 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
     private var sawMessageDelta = false
     private var stopped = false
     private var stopReason: String? = null
+    private val usage = JSONObject()
 
     override val terminal: Boolean get() = stopped
 
@@ -85,13 +87,14 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
         val type = event.string("type")
         if (type == "error" || !event.isNull("error")) {
             val message = event.optJSONObject("error")?.string("message") ?: event.string("error")
-            throw IllegalStateException(message ?: "Anthropic returned an error")
+            throw ModelStreamError(message ?: "Anthropic returned an error", event)
         }
         when (type) {
             "message_start" -> {
                 startMessage()
                 event.optJSONObject("message")?.let { message ->
                     check(message.isNull("role") || message.string("role") == "assistant") { "Invalid Anthropic message role" }
+                    recordUsage(message, includeOutput = false)
                     if (!message.isNull("content")) {
                         val content = message.optJSONArray("content") ?: error("Invalid Anthropic message content")
                         addCompleteBlocks(content)
@@ -115,6 +118,7 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
                 checkStreaming()
                 sawMessageDelta = true
                 val delta = event.optJSONObject("delta") ?: error("Missing Anthropic message delta")
+                recordUsage(event)
                 delta.string("stop_reason")?.let { reason ->
                     check(stopReason == null || stopReason == reason) { "Conflicting Anthropic stop reasons" }
                     stopReason = reason
@@ -129,6 +133,7 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
                 check(event.string("role") == "assistant") { "Invalid Anthropic message role" }
                 val content = event.optJSONArray("content") ?: error("Missing Anthropic message content")
                 addCompleteBlocks(content)
+                recordUsage(event)
                 stopReason = event.string("stop_reason")
                 stopped = true
             }
@@ -139,7 +144,8 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
     override fun finish(): NativeModelResponse {
         val text = textOf("text", "text")
         val reasoning = textOf("thinking", "thinking").ifEmpty { null }
-        fun incomplete() = NativeModelResponse(text, incomplete = true, reasoning = reasoning)
+        val reportedUsage = usage.takeIf { it.length() > 0 }
+        fun incomplete() = NativeModelResponse(text, incomplete = true, reasoning = reasoning, usage = reportedUsage)
 
         if (!stopped || stopReason !in completeReasons) return incomplete()
         val replay = JSONArray()
@@ -154,12 +160,21 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
                 calls.put(JSONObject()
                     .put("id", id)
                     .put("name", block.getString("name"))
-                    .put("arguments", block.getJSONObject("input").toString()))
+                    .put("arguments", part.arguments(block.getJSONObject("input"))))
             }
             replay.put(block)
         }
         if (stopReason == "tool_use" && calls.length() == 0) return incomplete()
-        return NativeModelResponse(text, calls, replay.takeIf { it.length() > 0 }, reasoning = reasoning)
+        return NativeModelResponse(text, calls, replay.takeIf { it.length() > 0 }, reasoning = reasoning, usage = reportedUsage)
+    }
+
+    private fun recordUsage(packet: JSONObject, includeOutput: Boolean = true) {
+        val counts = packet.optJSONObject("usage") ?: return
+        for (field in usageFields) {
+            if (!includeOutput && field == "output_tokens") continue
+            val count = counts.opt(field) as? Number ?: continue
+            if (count.toDouble().isFinite()) usage.put(field, count)
+        }
     }
 
     private fun startMessage() {
@@ -202,57 +217,11 @@ internal class AnthropicStreamState(private val onText: (String) -> Unit) : Nati
     companion object {
         private val completeReasons = setOf("end_turn", "stop_sequence", "tool_use", "refusal")
         private val toolId = Regex("[A-Za-z0-9_-]+")
-        private val jsonToken = Regex(
-            """[ \t\r\n]*("(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*+"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}\[\]:,])"""
-        ).toPattern()
+        private val usageFields = listOf("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
         private fun JSONObject.string(field: String): String? = opt(field) as? String
 
         private fun indexOf(event: JSONObject): Int = (event.opt("index") as? Number)
             ?.toString()?.toIntOrNull()?.takeIf { it >= 0 } ?: error("Invalid Anthropic content block index")
-
-        private fun parseToolInput(encoded: String): JSONObject? {
-            // Android's JSONObject accepts non-JSON literals and separators. Tool
-            // input must be one complete JSON object before it can cause a call.
-            val source = encoded.trimEnd(' ', '\t', '\r', '\n')
-            val matcher = jsonToken.matcher(source)
-            var end = 0
-            var token: String? = null
-            fun advance() {
-                matcher.region(end, source.length)
-                token = if (matcher.lookingAt()) {
-                    end = matcher.end()
-                    matcher.group(1)
-                } else null
-            }
-            fun consume(value: String): Boolean {
-                if (token != value) return false
-                advance()
-                return true
-            }
-            fun readValue(depth: Int): Boolean {
-                if (depth > 128) return false
-                val objectValue = consume("{")
-                if (!objectValue && !consume("[")) {
-                    if (token == null || token == "}" || token == "]" || token == ":" || token == ",") return false
-                    advance()
-                    return true
-                }
-                val closing = if (objectValue) "}" else "]"
-                if (consume(closing)) return true
-                do {
-                    if (objectValue) {
-                        if (token?.startsWith('"') != true) return false
-                        advance()
-                        if (!consume(":")) return false
-                    }
-                    if (!readValue(depth + 1)) return false
-                } while (consume(","))
-                return consume(closing)
-            }
-            advance()
-            if (token != "{" || !readValue(0) || token != null || end != source.length) return null
-            return try { JSONObject(source) } catch (_: JSONException) { null }
-        }
     }
 }

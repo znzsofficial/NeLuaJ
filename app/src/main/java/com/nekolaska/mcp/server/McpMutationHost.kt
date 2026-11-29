@@ -15,25 +15,23 @@ import org.luaj.Varargs
 import org.luaj.lib.VarArgFunction
 import org.luaj.lib.jse.CoerceJavaToLua
 import org.luaj.lib.jse.JsePlatform
-import java.io.File
 import java.lang.ref.WeakReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
 
 /** Trusted assets in a dedicated interpreter; UI snapshots never enter this state. */
-class McpMutationHost(context: Context, projectRoot: String, agentRoot: String,
-    private val isAuthorized: () -> Boolean) : AutoCloseable {
+class McpMutationHost(context: Context, private val project: McpProjectRegistry, agentRoot: String) : AutoCloseable {
     private val closed = AtomicBoolean(false)
     private val luaLock = ReentrantLock()
     private var currentCancelled: () -> Boolean = { false }
     private val globals = JsePlatform.standardGlobals()
-    private val scopePath = File(projectRoot).toPath().normalize().toString()
-    private val canonicalRoot = File(scopePath).canonicalFile
+    private val scopePath = project.projectRoot
     private val facade: LuaValue
     val storageDir: String
 
+    private fun isAuthorized() = project.isActive()
+
     init {
-        require(File(scopePath).isAbsolute && scopePath != "/")
         val assets = context.applicationContext.assets
         globals.resourceFinder = object : org.luaj.lib.ResourceFinder {
             override fun findFile(name: String): String = name
@@ -58,15 +56,14 @@ class McpMutationHost(context: Context, projectRoot: String, agentRoot: String,
         val options = LuaTable().apply {
             set("scope", LuaTable().apply { set("scopePath", scopePath) })
             set("storageDir", storageDir)
-            set("backend", CoerceJavaToLua.coerce(FileMutationEngine))
+            set("backend", CoerceJavaToLua.coerce(project.fileBackend(storageDir)))
             set("notificationAuthorized", function { LuaValue.valueOf(!closed.get() && isAuthorized()) })
             set("json", json)
             set("authorized", function { LuaValue.valueOf(!closed.get() && isAuthorized() && !currentCancelled()) })
             set("resolve", function { args ->
                 val relative = args.checkjstring(1)
-                val resolved = File(canonicalRoot, relative).canonicalFile
-                require(resolved.toPath().startsWith(canonicalRoot.toPath()) && resolved != canonicalRoot) { "path outside scope" }
-                // Preserve both /sdcard spelling and symlink components for native rejection.
+                project.resolve(relative)
+                // Keep the vocabulary used by older journals and the editor.
                 LuaValue.valueOf(scopePath + "/" + relative)
             })
             set("validate", function { args ->
@@ -105,8 +102,6 @@ class McpMutationHost(context: Context, projectRoot: String, agentRoot: String,
             check(isAuthorized()) { "MCP project authorization revoked" }
             currentCancelled = cancelled
             try {
-                // The facade turns recovery failure into its normal native-result envelope.
-                facade.get("recover").call()
                 return JSONObject(facade.get("executeJson").call(LuaValue.valueOf(name), LuaValue.valueOf(args.toString())).checkjstring())
             } finally {
                 currentCancelled = { false }
@@ -120,21 +115,20 @@ class McpMutationHost(context: Context, projectRoot: String, agentRoot: String,
         if (closed.get() || !isAuthorized()) return JSONObject()
         payload.put("scopePath", scopePath).put("action", action)
         val cancelled = currentCancelled
+        val stopWaiting = { closed.get() || (action == "prepare" && cancelled()) }
+        val request = payload.toString()
+        val handler = Handler(Looper.getMainLooper())
         val pin = payload.optString("token").takeIf { it.isNotEmpty() }?.let(FileMutationEngine::pin)
         val task = McpUiCall(release = { pin?.close() }) {
             val activity = editor.get()
-            if (closed.get() || !isAuthorized() || activity == null || activity.isFinishing || activity.isDestroyed) JSONObject()
+            if (activity == null || activity.isFinishing || activity.isDestroyed || !isAuthorized() || stopWaiting()) JSONObject()
             else {
-                val reply = activity.runFunc("onMcpEditorBridge", payload.toString())
+                val reply = activity.runFunc("onMcpEditorBridge", request)
                 if (reply == null) JSONObject() else JSONObject(reply.toString())
             }
         }
-        val handler = Handler(Looper.getMainLooper())
         try {
-            check(handler.post(task)) { "UI dispatcher stopped" }
-            return task.await(5000) {
-                closed.get() || !isAuthorized() || (action == "prepare" && cancelled())
-            }
+            return task.await(5000, post = { check(handler.post(it)) { "UI dispatcher stopped" } }, cancelled = stopWaiting)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
             throw error

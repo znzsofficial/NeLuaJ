@@ -11,7 +11,7 @@ json = {
   decode = function(token) return assert(values[token], "unknown JSON token") end,
 }
 local protocolVersion = "2025-11-25"
-local responseBody = json.encode({ result = { protocolVersion = protocolVersion } })
+local responseBody = [[{"result":{"protocolVersion":"2025-11-25"}}]]
 local connection = {
   getError = function() return nil end,
   isUsable = function() return true end,
@@ -21,6 +21,8 @@ local connection = {
 }
 local http = {
   validateServerUrl = function() return "" end,
+  newRequestGroup = function() return { isCancelled = function() return false end } end,
+  releaseRequestGroup = function() end,
   postJson = function(_, body, _, expectedId)
     local payload = json.decode(body)
     sent[#sent + 1] = { payload = payload, expectedId = expectedId }
@@ -76,4 +78,31 @@ local function checkTransport(sse)
 end
 checkTransport(false)
 checkTransport(true)
+local sse = package.loaded["mods.agent.McpSseTransport"]
+assert(sse.connectionError({getError=function() return "HTTP 401" end}) == "MCP_UNAUTHORIZED")
+assert(sse.connectionError({getError=function() return "HTTP 403: old transport reply" end}) == "MCP_FORBIDDEN")
+
+-- A legacy 404 can include a JSON-RPC rejection, which must still expire
+-- the session. A 404 with a success envelope has an unknown execution result.
+local responseContent, sentSession
+local legacyRequest = package.loaded["mods.agent.McpHttpTransport"].create({
+  postJson = function(_, _, headers)
+    sentSession = headers["Mcp-Session-Id"]
+    return { code = function() return 404 end, body = function() return responseContent end }
+  end,
+}, protocol, function() return 1 end, function() return 0 end)
+local function request404(channel)
+  return legacyRequest({url="https://test.invalid/mcp"}, channel, "tools/call", {name="inspect"},
+    nil, nil, nil, function() return true end)
+end
+local legacy = { protocol = protocolVersion, sessionId = "test-session" }
+responseContent = [[{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"Session not found"}}]]
+local result, err = request404(legacy)
+assert(not result and err == "MCP_SESSION_EXPIRED" and sentSession == "test-session")
+result, err = request404({ protocol = protocol.DEFAULT_PROTOCOL })
+assert(result and result.error and not err and not sentSession)
+responseContent = [[{"jsonrpc":"2.0","id":1,"result":{"content":[]}}]]
+result, err = request404(legacy)
+assert(not result and err == "MCP_HTTP_ERROR", "A contradictory success must not cause replay")
+print("PASS session-bearing HTTP 404 with JSON-RPC error requires reinitialization")
 print("ALL-PASS")

@@ -80,6 +80,7 @@ local recreateMethods = {
   layout_scrollFlags = true,
   layout_collapseMode = true,
   layout_collapseParallaxMultiplier = true,
+  padding = true,
 }
 
 local refreshLayout = function()
@@ -88,24 +89,22 @@ local refreshLayout = function()
   ))
 end
 
-local canApplyDirectly = function(method)
-  return not recreateMethods[method] and LayoutHelperActivity.applyLayoutAttribute ~= nil
+local canApplyDirectly = function(method, parameter)
+  return parameter ~= nil and not recreateMethods[method] and LayoutHelperActivity.applyLayoutAttribute ~= nil
 end
 
 local setMethod = function(method,parameter)
   local tag = getCurrentViewTag()
-  local o = tag[method]
+  local o = rawget(tag, method)
   try
-    tag[method] = parameter
-    if canApplyDirectly(method) then
-      LayoutHelperActivity.applyLayoutAttribute(_G,getCurrentView(),method,parameter)
+    rawset(tag, method, parameter)
+    if canApplyDirectly(method, parameter) then
+      LayoutHelperActivity.applyLayoutAttribute(LayoutHelperActivity.data.previewBindings,getCurrentView(),method,parameter)
      else
       refreshLayout()
     end
    catch(e)
-    if tag[method] != nil then
-      tag[method] = o
-    end
+    rawset(tag, method, o)
     showErrorDialog(e)
   end
 end

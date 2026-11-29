@@ -28,7 +28,7 @@
 | [AIAgent.md](./AIAgent.md) | Agent 模块、工具注册与批准策略、协议、上下文、会话存储 |
 | [TOOL_TASKS.md](./TOOL_TASKS.md) | 工具任务状态、超时取消、父子身份、迟到文件结果及诊断 |
 | [FILE_MUTATIONS.md](./FILE_MUTATIONS.md) | 统一文件修改服务、版本校验、恢复日志、编辑器草稿与可靠性边界 |
-| [MCP_SERVER.md](./MCP_SERVER.md) | 对外 MCP 服务、USB 连接、工程授权、事务工具和设备验收边界 |
+| [MCP_SERVER.md](./MCP_SERVER.md) | 对外 MCP 服务、USB／无线 ADB、工程授权、代码搜索／读取、静态检查和事务工具 |
 | [LuaLayout.md](./LuaLayout.md) | 布局表加载、属性解析、AI 静态工具与布局助手复用 |
 | [LuaActivity.md](./LuaActivity.md) | 脚本宿主、独立 Globals、生命周期、平台 helper |
 | [LuaJRuntime.md](./LuaJRuntime.md) | Java/Kotlin 桥接、动态加载、UTF-8、IO 与 runtime ABI 约束 |
@@ -39,7 +39,8 @@
 
 ## 开发接续
 
-- [Agent 下一轮：MCP 与上下文压缩](./AGENT_REFACTORING_MASTER.md#下一轮接续)：四协议的已验证基线、两条 MCP 路径、后续实施次序及验收条件。
+- [Agent／MCP 开发接续](./AGENT_REFACTORING_MASTER.md#下一轮接续)：四协议、工具目录、检查点、入站授权及代码阅读工具的当前基线；[下一轮优先项](./AGENT_REFACTORING_MASTER.md#下一轮优先项)记录真机验收范围。
+- MCP 显示失败后仍等待时，按[入站回包](./MCP_SERVER.md#工具失败后助手仍在等待)或[内置 Agent 回合](./TOOL_TASKS.md#内置-agent-的工具与回合状态)的对应入口排查；[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)列出各验收包的构建时间。
 
 ## 历史设计与记录
 

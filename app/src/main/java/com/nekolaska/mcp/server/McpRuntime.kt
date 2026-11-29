@@ -18,14 +18,21 @@ object McpRuntime {
     @JvmOverloads
     @Synchronized fun start(context: Context, projectRoot: String, agentRoot: String, writable: Boolean, requireToken: Boolean = true): String {
         if (session != null) return status()
+        val authorization = try {
+            McpProjectRegistry(java.nio.file.Paths.get(projectRoot).normalize().toString(), writable)
+        } catch (error: Exception) {
+            lastError = error.message ?: "Unable to authorize MCP project"
+            return status()
+        }
+        return startSession(context, authorization, agentRoot, requireToken)
+    }
+
+    private fun startSession(context: Context, authorization: McpProjectRegistry, agentRoot: String, requireToken: Boolean): String {
         var mutations: McpMutationHost? = null
-        var registry: McpProjectRegistry? = null
         return try {
+            check(authorization.isActive()) { "MCP project authorization revoked" }
             val app = context.applicationContext
-            val root = java.nio.file.Paths.get(projectRoot).normalize().toString()
-            registry = McpProjectRegistry(root, writable)
-            val authorization = registry
-            mutations = McpMutationHost(app, root, agentRoot) { authorization.isActive() }
+            mutations = McpMutationHost(app, authorization, agentRoot)
             val host = mutations
             val credential = if (requireToken) newToken() else ""
             val backend = McpProjectBackend(authorization, host.storageDir, { name, args, cancelled -> host.execute(name, args, cancelled) },
@@ -36,7 +43,7 @@ object McpRuntime {
             lastError = null
             status()
         } catch (e: Exception) {
-            registry?.revoke()
+            authorization.revoke()
             mutations?.close()
             lastError = e.message ?: "Unable to start MCP server"
             status()
@@ -54,6 +61,7 @@ object McpRuntime {
     fun status(): String {
         val current = session
         return JSONObject().put("running", current?.server?.isRunning() == true)
+            .put("authorizationRevoked", current != null && !current.registry.isActive())
             .put("projectRoot", current?.registry?.projectRoot ?: "")
             .put("writable", current?.registry?.writable ?: false)
             .put("requireToken", current?.requireToken ?: true)
@@ -63,21 +71,26 @@ object McpRuntime {
             .apply { lastError?.let { put("error", it) } }.toString()
     }
 
-    fun token(): String = session?.credential ?: ""
+    fun token(): String = session?.takeIf { it.registry.isActive() }?.credential.orEmpty()
 
     @Synchronized fun rotateToken(): String {
         val old = session ?: return status()
         if (!old.requireToken) return status()
+        val authorization = old.registry.renewAuthorization() ?: return status()
         stop()
-        return start(old.context, old.registry.projectRoot, old.agentRoot, old.registry.writable, old.requireToken)
+        return startSession(old.context, authorization, old.agentRoot, old.requireToken)
     }
 
-    fun configuration(): String = JSONObject().put("\$schema", "https://opencode.ai/config.json")
-        .put("mcp", JSONObject().put("servers", JSONObject().put("neluaj", JSONObject()
-            .put("type", "remote").put("url", "http://127.0.0.1:8765/mcp").put("protocol", "legacy")
-            .put("oauth", false).apply {
-                if (session?.requireToken != false) put("headers", JSONObject().put("Authorization", "Bearer {env:NELUAJ_MCP_TOKEN}"))
-            }))).toString(2)
+    fun configuration(): String {
+        val current = session
+        check(current?.registry?.isActive() != false) { "MCP project authorization revoked" }
+        return JSONObject().put("\$schema", "https://opencode.ai/config.json")
+            .put("mcp", JSONObject().put("servers", JSONObject().put("neluaj", JSONObject()
+                .put("type", "remote").put("url", "http://127.0.0.1:8765/mcp").put("protocol", "legacy")
+                .put("oauth", false).apply {
+                    if (current?.requireToken != false) put("headers", JSONObject().put("Authorization", "Bearer {env:NELUAJ_MCP_TOKEN}"))
+                }))).toString(2)
+    }
 
     private fun record(name: String, success: Boolean) = synchronized(recent) {
         recent.addFirst(JSONObject().put("tool", name).put("success", success).put("time", System.currentTimeMillis()))

@@ -40,6 +40,104 @@ function _M.request(cfg, messages, callbacks, streaming)
   }
 end
 
+function _M.requestLimits(body)
+  local names = {}
+  local function add(tool)
+    if type(tool.name) == "string" and tool.name ~= "" then names[tool.name] = true end
+  end
+  for _, tool in ipairs(body.functions or body.tools or {}) do
+    if tool.functionDeclarations then
+      for _, declaration in ipairs(tool.functionDeclarations) do add(declaration) end
+    else
+      add(tool["function"] or tool)
+    end
+  end
+  local maxTokens = body.max_output_tokens or body.max_completion_tokens or body.max_tokens
+    or (body.generationConfig and body.generationConfig.maxOutputTokens)
+  return maxTokens, names
+end
+
+local function decodeObject(value)
+  local encoded = tostring(value or "")
+  if not encoded:match("^%s*{.*}%s*$") then return nil end
+  local ok, decoded = pcall(function() return json.decode(encoded) end)
+  if ok and type(decoded) == "table" then return decoded end
+end
+
+local overflowCodes = {
+  context_length_exceeded = true, context_window_exceeded = true,
+  model_context_window_exceeded = true, context_window_overflow = true, context_overflow = true,
+  max_context_length_exceeded = true, input_token_limit_exceeded = true, prompt_token_limit_exceeded = true,
+}
+
+local function isOverflowCode(code)
+  return type(code) == "string" and overflowCodes[code:lower()] == true
+end
+
+local overflowMessages = {
+  ["context length exceeded"] = true, ["maximum context length exceeded"] = true,
+  ["context window exceeded"] = true, ["maximum context window exceeded"] = true,
+}
+
+local function explicitContextMessage(message)
+  if type(message) ~= "string" then return false end
+  message = message:lower():gsub("^%s*", ""):gsub("^error:%s*", ""):gsub("^the%s+", ""):gsub("^your%s+", "")
+  local prefix = message:match("^([a-z ]+ exceeded)%f[^a-z]")
+  local subject = message:match("^(%a+)%s")
+  local input = subject == "input" or subject == "prompt" or subject == "request"
+  local contextLimit = message:match("^this [^%.\n]*maximum context length is [%d,]+ tokens")
+    or message:match("^maximum context length is [%d,]+ tokens")
+  return overflowMessages[prefix] == true
+    or (input and (message:match("^[^%.\n]* exceeds? [^%.\n]*context length") ~= nil
+      or message:match("^[^%.\n]* exceeds? [^%.\n]*context window") ~= nil))
+    or (contextLimit ~= nil
+      and (message:find("you requested", 1, true) ~= nil or message:find("your messages resulted", 1, true) ~= nil))
+    or message:match("^prompt is too long:%s*[%d,]+ tokens%s*>%s*[%d,]+") ~= nil
+    or message:match("^input token count[^%.\n]* exceeds the maximum [^%.\n]*tokens") ~= nil
+end
+
+function _M.isContextOverflow(text, detail, streamError)
+  local status = tonumber(text:match("^HTTP (%d%d%d)$"))
+  if status == 401 or status == 403 then return false end
+  -- SSE errors pass only the provider error fields; ordinary streamed text
+  -- and transport exceptions never enter this structured fallback.
+  if not status and not streamError then return false end
+  local payload = decodeObject(streamError or detail)
+  local problem = payload and (type(payload.error) == "table" and payload.error or payload)
+  if problem and (isOverflowCode(problem.code) or isOverflowCode(problem.type)) then return true end
+  if not status then return problem and explicitContextMessage(problem.message) or false end
+  if status ~= 400 and status ~= 413 and status ~= 422 then return false end
+
+  if problem then
+    return explicitContextMessage(problem.message or problem.error)
+  end
+  local first = type(detail) == "string" and detail:match("^%s*(.)")
+  return first ~= "{" and first ~= "[" and first ~= "<" and explicitContextMessage(detail)
+end
+
+local usageFields = {
+  chat = { input_tokens = "prompt_tokens", output_tokens = "completion_tokens", total_tokens = "total_tokens" },
+  responses = { input_tokens = "input_tokens", output_tokens = "output_tokens", total_tokens = "total_tokens" },
+  -- Anthropic reports uncached input and the cache creation/read counts separately.
+  anthropic = { input_tokens = "input_tokens", output_tokens = "output_tokens",
+    cache_creation_input_tokens = "cache_creation_input_tokens", cache_read_input_tokens = "cache_read_input_tokens" },
+  gemini = { input_tokens = "promptTokenCount", output_tokens = "candidatesTokenCount",
+    total_tokens = "totalTokenCount", cache_read_input_tokens = "cachedContentTokenCount", reasoning_tokens = "thoughtsTokenCount" },
+}
+
+function _M.parseUsage(value, protocol)
+  local source = decodeObject(value)
+  if not source or not usageFields[protocol] then return nil end
+  local usage = {}
+  for name, field in pairs(usageFields[protocol]) do
+    local count = source[field]
+    if type(count) == "number" and count >= 0 and count % 1 == 0 then usage[name] = count end
+  end
+  if not next(usage) then return nil end
+  usage.protocol = protocol
+  return usage
+end
+
 function _M.parseReplay(encoded, target)
   if not target.origin or not encoded or encoded == "" then return nil end
   if not target.native then return OpenAI.parseResponseOutput(encoded) end

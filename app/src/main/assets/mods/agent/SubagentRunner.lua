@@ -236,6 +236,10 @@ function _M.run(task, lightweight, taskContext)
         local report = c().reportUsage
         if report and type(usage) == "table" and usage.used then pcall(report, usage.used) end
       end,
+      onUsage = function(usage)
+        local report = c().reportMeasuredUsage
+        if liveRequest() and report then pcall(report, usage) end
+      end,
       onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin)
         stopIfCancelled()
         if not liveRequest() or completed then return end
@@ -345,6 +349,7 @@ function _M.run(task, lightweight, taskContext)
         scope = taskContext.scope,
         parentId = taskContext.taskId or taskContext.parentId,
         toolCallId = tc.id,
+        mcpToolNames = {}, -- Subagents receive only their restricted built-in tool list.
         onWaitEnd = function(info)
           if state.done or accepted or current ~= state then return end
           state.taskInfo = info

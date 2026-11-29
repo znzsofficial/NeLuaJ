@@ -22,12 +22,17 @@ local expected = {
   append_file = "project_write", rename_file = "project_write",
   update_todos = "policy_only", run_subtask = "policy_only", get_env_info = "pure",
 }
+local fileMutations = {
+  create_file = "write", create_folder = "mkdir", delete_file = "delete", delete_folder = "delete",
+  apply_patch = "write", replace_in_file = "write", append_file = "write", rename_file = "rename",
+}
 local seen, count = {}, 0
 for index, entry in ipairs(registry.entries) do
   assert(not seen[entry.name], "duplicate name: " .. entry.name)
   seen[entry.name] = true
   assert(registry.get(entry.name) == entry)
   assert(entry.approval == expected[entry.name], "unexpected policy: " .. entry.name)
+  assert(entry.fileMutation == fileMutations[entry.name], "unexpected file mutation: " .. entry.name)
   assert(type(entry.labelKey) == "string" and entry.labelKey ~= "")
   assert(type(entry.readOnly) == "boolean" and type(entry.destructive) == "boolean")
   assert(type(entry.parallelSafe) == "boolean")
@@ -35,7 +40,8 @@ for index, entry in ipairs(registry.entries) do
   assert(entry.trustedDocs == (entry.name == "read_file" or entry.name == "read_files"))
   assert(schemas[index] == entry.schema and entry.schema["function"].name == entry.name)
   assert(entry.schema.type == "function" and entry.schema["function"].parameters.type == "object")
-  assert(entry.schema.approval == nil and entry.schema.labelKey == nil, "metadata leaked to public schema")
+  assert(entry.schema.approval == nil and entry.schema.labelKey == nil and entry.schema.fileMutation == nil,
+    "metadata leaked to public schema")
   assert(executor.isDestructiveTool(entry.name) == entry.destructive)
   assert(executor.isParallelSafe(entry.name) == entry.parallelSafe)
   count = count + 1
@@ -60,21 +66,34 @@ check("missing translation retains raw name", registry.displayName("read_file", 
 local handlers = {}
 for _, entry in ipairs(registry.entries) do
   local name = entry.name
-  registry.register(handlers, name, function(args) return name .. ":" .. tostring(args.value), args.ok end)
+  if not fileMutations[name] then
+    registry.register(handlers, name, function(args) return name .. ":" .. tostring(args.value), args.ok end)
+  end
 end
 check("duplicate handler rejected", not pcall(registry.register, handlers, "read_file", function() end))
 check("unknown handler rejected", not pcall(registry.register, handlers, "not_a_tool", function() end))
 check("incomplete handler map rejected", not pcall(registry.bind, {}))
 local dispatch = registry.bind(handlers)
-for _, entry in ipairs(registry.entries) do
+for name in pairs(fileMutations) do
+  assert(not pcall(registry.register, handlers, name, function() end), "registered platform mutation: " .. name)
+  local text, status = dispatch(name, {})
+  assert(status == nil and text:find("未知工具:", 1, true), "dispatched platform mutation: " .. name)
+end
+handlers.create_file = function() end
+check("binding rejects a file mutation handler supplied directly", not pcall(registry.bind, handlers))
+handlers.create_file = nil
+handlers.not_a_tool = function() end
+check("binding rejects an unknown handler supplied directly", not pcall(registry.bind, handlers))
+handlers.not_a_tool = nil
+for name in pairs(handlers) do
   for _, status in ipairs({ true, false, "legacy" }) do
     local ok = status ~= "legacy" and status or nil
     if status == false then ok = false end
-    local result, actual = dispatch(entry.name, { value = 42, ok = ok })
-    assert(result == entry.name .. ":42" and actual == ok, "status lost: " .. entry.name)
+    local result, actual = dispatch(name, { value = 42, ok = ok })
+    assert(result == name .. ":42" and actual == ok, "status lost: " .. name)
   end
 end
-check("bound handlers cover schemas and retain true/false/nil status", true)
+check("bound handlers cover platform tools and retain true/false/nil status", true)
 
 local settings = { ai_auto_approve = "1", ai_auto_approve_network = "1", ai_auto_run_sandbox = "1" }
 local policy = {}

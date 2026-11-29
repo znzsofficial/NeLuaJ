@@ -9,6 +9,7 @@ local AsyncScope = require("mods.agent.AsyncScope")
 local TodoManager = require("mods.agent.TodoManager")
 local SubagentRunner = require("mods.agent.SubagentRunner")
 local Contracts = require("mods.agent.Contracts")
+local ToolRegistry = require("mods.agent.ToolRegistry")
 local S = res.string
 
 
@@ -18,7 +19,7 @@ local hooks = {}
 
 -- ─── 回合状态 ──
 -- loading 与原 ChatUI.isLoading 语义一致；generation/stopRequested/
--- activeStream/failedToolCalls/retryPayloads 亦与原模块级状态一一对应。
+-- activeStream/failedToolCalls/retryInfo 亦与原模块级状态一一对应。
 
 local state = {
   loading = false,
@@ -27,7 +28,7 @@ local state = {
   activeStream = nil,
   activeModelRequest = nil,
   activeToolStop = nil,
-  retryPayloads = setmetatable({}, { __mode = "k" }),
+  retryInfo = setmetatable({}, { __mode = "k" }),
   failedToolCalls = {},
 }
 local nextStreamId = 0
@@ -158,7 +159,17 @@ function _M.bumpGeneration()
   return state.generation
 end
 
-function _M.retryPayloadFor(message) return state.retryPayloads[message] end
+local function retryInfoFor(message)
+  local info = message and message.request_error and state.retryInfo[message]
+  if info and info.conversationId == Session.id() and info.projectPath == Session.projectPath() then
+    return info
+  end
+end
+
+function _M.retryPayloadFor(message)
+  local info = retryInfoFor(message)
+  return info and info.payload
+end
 
 -- 用户主动停止：保持当前 generation，让取消回调能保存已生成的部分文本。
 function _M.requestStop()
@@ -179,6 +190,7 @@ function _M.invalidate()
   pcall(SubagentRunner.cancel)
   if hooks.cancelToolConfirm then hooks.cancelToolConfirm() end
   state.generation = state.generation + 1
+  state.editorMessage, state.editorContent = nil, nil
   state.stopRequested = false
   clearStream()
   cancelModelRequest()
@@ -269,7 +281,8 @@ local function executeToolCallsParallel(calls, toolCalls, results, onAllDone, ge
       local toolOk, fileResult = false, nil
       if entry then toolOk, fileResult = entry.ok, entry.fileResult end
       messages[#messages + 1] = { role = "tool", tool_call_id = calls[j].id, content = content,
-        tool_ok = toolOk, file_result = fileResult, task_info = entry and entry.taskInfo or taskInfos[j] }
+        tool_ok = toolOk, file_result = fileResult, file_read = entry and entry.readFact,
+        task_info = entry and entry.taskInfo or taskInfos[j] }
       results[#results + 1] = { tool_call_id = calls[j].id, content = content,
         tool_ok = toolOk, file_result = fileResult, task_info = entry and entry.taskInfo or taskInfos[j] }
       if entry then
@@ -292,10 +305,11 @@ local function executeToolCallsParallel(calls, toolCalls, results, onAllDone, ge
     local argsEncoded, encodedArgs = pcall(json.encode, call.args)
     local toolCallKey = call.name .. "\n"
       .. (argsEncoded and tostring(encodedArgs) or tostring(tc.arguments or ""))
-    local handle = AgentChat.executeToolAsync(call.name, call.args, function(resultStr, toolOk, fileResult, taskInfo)
+    local handle = AgentChat.executeToolAsync(call.name, call.args, function(resultStr, toolOk, fileResult, taskInfo, readFact)
       -- 严格时空守卫：世代或会话作用域已失效时，绝对禁止向活跃会话追加数据
       if settled or collected[i] or (generation and not isCurrent(generation)) or not isCurrentScope(turnScope) then return end
-      collected[i] = { id = call.id, result = resultStr, ok = toolOk, key = toolCallKey, fileResult = fileResult, taskInfo = taskInfo }
+      collected[i] = { id = call.id, result = resultStr, ok = toolOk, key = toolCallKey,
+        fileResult = fileResult, taskInfo = taskInfo, readFact = readFact }
       pending = pending - 1
       if taskInfo and taskInfo.waitState == "timed_out" then
         state.stopRequested = true
@@ -318,7 +332,7 @@ local function executeToolCallsParallel(calls, toolCalls, results, onAllDone, ge
   end
 end
 
-executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
+executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mcpContext)
   if generation and not isCurrent(generation) then return end
   if state.stopRequested then return end
   -- 首轮先尝试整批并行：全部为只读白名单且免确认时并发执行；
@@ -350,12 +364,13 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
     argsError = argsOk and "工具参数必须是 JSON 对象" or tostring(argsError)
   end
   tc.name = AgentChat.normalizeToolName(tc.name, args)
+  local mcp = tc.name:match("^mcp::") or tc.name:match("^mcp__")
   if tc.name == "run_lua" and (not args.code or args.code == "") and args.content then
     args.code = args.content
     args.content = nil
   end
   local argsEncoded, encodedArgs = pcall(json.encode, args)
-  local toolCallKey = tc.name .. "\n" .. (argsEncoded and tostring(encodedArgs) or tostring(tc.arguments or ""))
+  local toolCallKey = tc.name .. "\n" .. (not mcp and argsEncoded and tostring(encodedArgs) or tostring(tc.arguments or ""))
 
   _M.setLoadingStatus(S.ai_tool_pending .. " · " .. (hooks.toolDisplayName and hooks.toolDisplayName(tc.name) or tc.name))
   local stopped = false
@@ -401,10 +416,8 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
         taskInfo = AgentChat.getTaskSnapshot and AgentChat.getTaskSnapshot(taskHandle.taskId)
           or { taskId = taskHandle.taskId, scope = turnScope, toolCallId = tc.id }
       end
-      local writing = started and (tc.name == "create_file" or tc.name == "apply_patch"
-        or tc.name == "delete_file" or tc.name == "rename_file" or tc.name == "write_file"
-        or tc.name == "create_folder" or tc.name == "delete_folder"
-        or tc.name == "append_file" or tc.name == "replace_in_file"
+      local entry = ToolRegistry.get(tc.name)
+      local writing = started and ((entry and entry.fileMutation)
         or (taskInfo and taskInfo.fileMutation))
       local pendingNote = "，文件事务结果待确认；请先核对文件，不要重复提交同一修改"
       local text = writing and ("已请求取消" .. pendingNote) or nil
@@ -418,7 +431,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
     end
   end
 
-  local function proceedWithResult(resultStr, stopAfterResult, toolOk, fileResult, info)
+  local function proceedWithResult(resultStr, stopAfterResult, toolOk, fileResult, info, readFact)
     if not isCurrentScope(turnScope) then return end
     -- Cooperative cancellation may synchronously deliver the final file fact
     -- before requestStop invokes activeToolStop. Create its placeholder first.
@@ -454,6 +467,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
       content = resultStr,
       tool_ok = toolOk,
       file_result = fileResult,
+      file_read = readFact,
       task_info = info,
     }
     -- Persist each completed tool before proceeding. A later stop must not
@@ -465,6 +479,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
       content = resultStr,
       tool_ok = toolOk,
       file_result = fileResult,
+      file_read = readFact,
       task_info = info,
     }
     parentMessage = messages[#messages]
@@ -500,7 +515,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
       end
       return
     end
-    executeToolCalls(toolCalls, index + 1, results, onAllDone, generation)
+    executeToolCalls(toolCalls, index + 1, results, onAllDone, generation, mcpContext)
   end
 
   local function executeCurrentTool()
@@ -508,9 +523,13 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation)
     started = true
     stopHandle = finish
     state.activeToolStop = stopHandle
-    taskHandle = AgentChat.executeToolAsync(tc.name, args, function(resultStr, toolOk, fileResult, info)
-      proceedWithResult(resultStr, nil, toolOk, fileResult, info)
-    end, { scope = turnScope, toolCallId = tc.id, onLateFileResult = onLateFileResult, onWaitEnd = function(info)
+    taskHandle = AgentChat.executeToolAsync(tc.name, args, function(resultStr, toolOk, fileResult, info, readFact)
+      proceedWithResult(resultStr, nil, toolOk, fileResult, info, readFact)
+    end, {
+      scope = turnScope, toolCallId = tc.id, rawArguments = mcp and tc.arguments or nil,
+      mcpSnapshot = mcpContext and mcpContext.snapshot,
+      mcpToolNames = mcpContext and mcpContext.names,
+      onLateFileResult = onLateFileResult, onWaitEnd = function(info)
       if accepted or stopped or not isCurrentScope(turnScope) then return end
       taskInfo = info
       state.stopRequested = true
@@ -558,22 +577,143 @@ end
 
 -- ─── 请求生命周期 ──
 
-function _M.sendRaw(apiMessages, isContinue)
+local function latestUser(messages)
+  for i = #messages, 1, -1 do
+    if messages[i].role == "user" and not messages[i].compressed_summary then return messages[i] end
+  end
+end
+
+local function saveRequestError(message, err, retryPayload, kind, failedUsed)
+  _M.hideLoading()
+  clearStream()
+  if message then
+    message.request_error = tostring(err)
+    message.request_error_kind = kind
+    state.retryInfo[message] = (retryPayload or failedUsed) and {
+      payload = retryPayload, used = failedUsed, conversationId = Session.id(), projectPath = Session.projectPath(),
+    } or nil
+  end
+  hooks.saveHistory()
+  hooks.refreshMessageList()
+  if hooks.onRequestError then hooks.onRequestError(err) end
+end
+
+local function prepareContext(history, options, force, onResult)
   local generation = state.generation
-  captureScope()
+  local preparation = beginModelRequest()
+  local completed = false
+  local function complete(messages, compressed, candidate, errorCode)
+    if completed then return end
+    completed = true
+    finishModelRequest(preparation)
+    if not isCurrent(generation) or preparation.cancelled or state.stopRequested then return end
+    onResult(messages, compressed, candidate, errorCode)
+  end
+  local launched, handle = pcall(AgentChat.buildCompressedApiMessages, history, complete, force, options)
+  if not launched then complete(nil, false, nil, "prepare_failed")
+  else attachModelHandle(preparation, handle) end
+end
+
+local function copyRequestValue(value, seen)
+  if type(value) ~= "table" then return value end
+  if seen[value] then return seen[value] end
+  local copy = {}
+  seen[value] = copy
+  for key, item in pairs(value) do copy[key] = copyRequestValue(item, seen) end
+  return copy
+end
+
+local function captureContext(userMsg, includeEditor, overrideHistory)
   local messages = getMessages()
-  local requestUserIndex
-  -- 跳过压缩摘要合成的 user 消息，错误与重试要挂到真实的用户消息上
-  for index = #messages, 1, -1 do
-    local candidate = messages[index]
-    if candidate.role == "user" and not candidate.compressed_summary then
-      requestUserIndex = index
-      break
+  local user = latestUser(messages)
+  if user ~= state.editorMessage or (userMsg and userMsg ~= "") then
+    state.editorMessage, state.editorContent = user, userMsg
+  end
+
+  local history, original = overrideHistory, nil
+  if not history then
+    history = {}
+    original = {}
+    for i, message in ipairs(messages) do
+      local copy = copyRequestValue(message, {})
+      original[i] = copy
+      if includeEditor and message == user and state.editorContent and state.editorContent ~= "" then
+        history[i] = { role = "user", content = state.editorContent }
+      else
+        history[i] = copy
+      end
     end
   end
-  local requestMessage = requestUserIndex and messages[requestUserIndex]
+
+  local checkpoint = not overrideHistory and Session.checkpoint() or nil
+  local id, path, generation = Session.id(), Session.projectPath(), state.generation
+  local options = AgentChat.captureContextOptions(path, checkpoint)
+  local request = { history = history, options = options, user = user, transient = overrideHistory ~= nil }
+  options.isScopeCurrent = function() return isCurrent(generation) and not state.stopRequested end
+  options.isCheckpointCurrent = function(revision)
+    if not isCurrent(generation) or state.stopRequested then return false end
+    local current = Session.checkpoint()
+    return current and current.revision == revision
+  end
+  if options.summaryOptions then
+    options.summaryOptions.onPrepared = function(usage)
+      if isCurrent(generation) and not state.stopRequested and hooks.reportUsage then pcall(hooks.reportUsage, usage.used) end
+    end
+    options.summaryOptions.onUsage = function(usage)
+      if isCurrent(generation) and not state.stopRequested then Session.addReportedUsage(usage) end
+    end
+  end
+  if not overrideHistory then
+    options.onSummaryStart = function()
+      if isCurrent(generation) and not state.stopRequested then
+        local ok, basis, reason = pcall(AgentChat.captureCheckpointBasis, id, path, original)
+        request.basis = ok and basis or nil
+        request.basisError = ok and reason or "prepare_failed"
+      end
+    end
+  end
+  return request
+end
+
+local function persistCheckpoint(request, candidate)
+  if not request.basis then return false, request.basisError or "checkpoint_history_unavailable" end
+  local ok, saved, checkpoint = pcall(AgentChat.saveCheckpoint, Session.id(), Session.projectPath(), candidate,
+    request.basis, getMessages())
+  if not ok then return false, "prepare_failed" end
+  if not saved then return false, checkpoint end
+  Session.setCheckpoint(checkpoint)
+  request.options.checkpoint = checkpoint
+  return true
+end
+
+local function acceptCheckpoint(request, candidate)
+  if not candidate or request.transient then return true end
+  local saved, err = persistCheckpoint(request, candidate)
+  if saved then
+    print(S.ai_compress_auto_done:format(candidate.through))
+    return true
+  end
+  if err == "checkpoint_write_failed" then
+    print(S.ai_checkpoint_save_failed)
+    return true
+  end
+  return false
+end
+
+local function contextError(code)
+  if code == "context_budget_exceeded" then return S.ai_context_budget_exceeded end
+  if code == "context_changed" then return S.ai_request_expired end
+  return S.ai_context_preparation_failed
+end
+
+function _M.sendRaw(apiMessages, isContinue, request)
+  local generation = state.generation
+  captureScope()
+  local requestMessage = request and request.user or latestUser(getMessages())
   if requestMessage and requestMessage.request_error then
     requestMessage.request_error = nil
+    requestMessage.request_error_kind = nil
+    state.retryInfo[requestMessage] = nil
     hooks.saveHistory()
     hooks.refreshMessageList()
   end
@@ -586,27 +726,43 @@ function _M.sendRaw(apiMessages, isContinue)
   keepAliveAcquire()
 
   -- 上下文用量显示：估算本次将发送的 token 数
-  if hooks.updateContextUsage then
+  if hooks.updateContextUsage and not request then
     hooks.updateContextUsage(AgentChat.estimateApiMessagesUsage(apiMessages))
   end
 
   local fullResponse = ""
-  local toolsDispatched = false
+  local settled, preparedUsage
   nextStreamId = nextStreamId + 1
   local streamState = { id = nextStreamId, generation = generation, text = "" }
   local modelRequest = beginModelRequest()
   state.activeStream = streamState
   publishStream()
 
-  local handle = AgentChat.sendStream(apiMessages, {
+  local function settle()
+    if settled or not isCurrentRequest() then return false end
+    settled = true
+    finishModelRequest(modelRequest)
+    return true
+  end
+
+  local context = request and request.options
+  local callbacks = {
+    requestSnapshot = context and context.requestSnapshot,
+    validateRequest = context and context.validateToolSnapshot,
     onPrepared = function(usage)
-      if not isCurrentRequest() or type(usage) ~= "table" then return end
+      if settled or not isCurrentRequest() or modelRequest.cancelled or type(usage) ~= "table" then return end
+      preparedUsage = usage
       -- 会话用量统计：累计主请求数与估算输入 token（纯展示，不做限制）
       if hooks.reportUsage then pcall(hooks.reportUsage, usage.used) end
       if hooks.updateContextUsage then hooks.updateContextUsage(usage) end
     end,
+    onUsage = function(usage)
+      if settled or not isCurrentRequest() or modelRequest.cancelled then return end
+      Session.addReportedUsage(usage)
+      if preparedUsage and hooks.updateContextUsage then hooks.updateContextUsage(preparedUsage) end
+    end,
     onChunk = function(chunk)
-      if not isCurrentRequest() or modelRequest.cancelled then return end
+      if settled or not isCurrentRequest() or modelRequest.cancelled then return end
       _M.setLoadingStatus(S.ai_generating)
       fullResponse = fullResponse .. chunk
       streamState.text = fullResponse
@@ -614,16 +770,14 @@ function _M.sendRaw(apiMessages, isContinue)
     end,
     -- 自动重试前清空已流出的内容，避免失败段落重复拼接
     onRetry = function()
-      if not isCurrentRequest() or modelRequest.cancelled then return end
+      if settled or not isCurrentRequest() or modelRequest.cancelled then return end
       fullResponse = ""
       streamState.text = ""
       _M.setLoadingStatus(S.ai_retrying)
       publishStream()
     end,
-    onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin)
-      if toolsDispatched or not isCurrentRequest() or modelRequest.cancelled or state.stopRequested then return end
-      finishModelRequest(modelRequest)
-      toolsDispatched = true
+    onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin, advertisedTools)
+      if modelRequest.cancelled or state.stopRequested or not settle() then return end
       -- 不调用 hideLoading，保持加载状态直到续请求完成
       if text and text ~= "" and text ~= fullResponse then
         fullResponse = text
@@ -662,6 +816,8 @@ function _M.sendRaw(apiMessages, isContinue)
       hooks.refreshMessageList()
 
       -- 执行工具调用
+      local mcpContext = (context or advertisedTools)
+        and { snapshot = context and context.mcpSnapshot, names = advertisedTools or {} }
       executeToolCalls(toolCalls, 1, {}, function(results)
         if not isCurrentRequest() or state.stopRequested then return end
         -- 可选回合上限（ai_max_rounds，默认 0 = 不限制）：仅在工具续环时计数，
@@ -683,11 +839,10 @@ function _M.sendRaw(apiMessages, isContinue)
           return
         end
         _M.send(true)
-      end, generation)
+      end, generation, mcpContext)
     end,
     onEmptyAfterTools = function()
-      if not isCurrentRequest() or modelRequest.cancelled then return end
-      finishModelRequest(modelRequest)
+      if modelRequest.cancelled or not settle() then return end
       _M.hideLoading()
       clearStream()
       -- The tool result is already in history. Do not add a blank assistant
@@ -701,8 +856,7 @@ function _M.sendRaw(apiMessages, isContinue)
       hooks.refreshMessageList()
     end,
     onDone = function(text, incomplete, responseOutput, responseOrigin, reasoningContent)
-      if not isCurrentRequest() or modelRequest.cancelled then return end
-      finishModelRequest(modelRequest)
+      if modelRequest.cancelled or not settle() then return end
       _M.hideLoading()
       clearStream()
       local assistantMsg = { role = "assistant", content = text }
@@ -719,13 +873,12 @@ function _M.sendRaw(apiMessages, isContinue)
       hooks.saveHistory()
       hooks.refreshMessageList()
     end,
-    onError = function(err)
-      if toolsDispatched or not isCurrentRequest() then return end
-      finishModelRequest(modelRequest)
-      _M.hideLoading()
-      clearStream()
+    onError = function(err, metadata)
+      if not settle() then return end
       -- 用户主动停止：保留已生成部分，不显示错误
-      if tostring(err):lower():match("cancel") then
+      if modelRequest.cancelled or tostring(err) == "cancelled" then
+        _M.hideLoading()
+        clearStream()
         local messages = getMessages()
         local stateMessage = { role = "assistant", content = fullResponse, continuation_state = "stopped" }
         messages[#messages + 1] = stateMessage
@@ -735,30 +888,39 @@ function _M.sendRaw(apiMessages, isContinue)
         state.stopRequested = false
         return
       end
-      local messages = getMessages()
-      local requestMessage = requestUserIndex and messages[requestUserIndex]
-      if not requestMessage or requestMessage.role ~= "user" then
-        for i = #messages, 1, -1 do
-          if messages[i].role == "user" then
-            requestMessage = messages[i]
-            break
+      local code = type(metadata) == "table" and metadata.code or nil
+      local failedUsed = preparedUsage and preparedUsage.used
+      if code == "context_overflow" and request and not request.rebuilt then
+        request.rebuilt = true
+        clearStream()
+        _M.setLoadingStatus(S.ai_context_retrying)
+        local smaller = {}
+        for key, value in pairs(context) do smaller[key] = value end
+        smaller.overflow, smaller.overflowUsed = true, failedUsed
+        prepareContext(request.history, smaller, false, function(messages, _, candidate, errorCode)
+          if errorCode or type(messages) ~= "table" or #messages == 0 then
+            saveRequestError(requestMessage, err, nil, code, failedUsed)
+            return
           end
-        end
+          if not acceptCheckpoint(request, candidate) then
+            saveRequestError(requestMessage, contextError("context_changed"), nil, "context_changed")
+            return
+          end
+          _M.sendRaw(messages, isContinue, request)
+        end)
+        return
       end
-      if requestMessage and requestMessage.role == "user" then
-        requestMessage.request_error = tostring(err)
-        state.retryPayloads[requestMessage] = apiMessages
-      end
-      hooks.saveHistory()
-      hooks.refreshMessageList()
-      if hooks.onRequestError then hooks.onRequestError(err) end
+      if code == "context_changed" then err = contextError(code) end
+      saveRequestError(requestMessage, err, not request and apiMessages or nil, code or "request_failed",
+        code == "context_overflow" and failedUsed or nil)
     end,
-  })
-  attachModelHandle(modelRequest, handle)
+  }
+  local launched, handle = pcall(AgentChat.sendStream, apiMessages, callbacks)
+  if not launched then callbacks.onError(S.ai_context_preparation_failed)
+  else attachModelHandle(modelRequest, handle) end
 end
 
 function _M.send(isContinue, userMsg)
-  local generation = state.generation
   captureScope()
   -- 与旧 sendMessage/继续按钮的显式清位一致：上一回合的停止标记不能拦截新请求
   state.stopRequested = false
@@ -766,83 +928,54 @@ function _M.send(isContinue, userMsg)
   _M.showLoading()
   -- 摘要请求本身也是一次模型调用，先保活再压缩，避免息屏时被 Doze 挂起
   keepAliveAcquire()
-  local messages = getMessages()
-  local requestHistory = messages
-  -- Compression may be asynchronous; snapshot the continuation marker before
-  -- the continue button clears it on the original UI message.
-  if isContinue then
-    requestHistory = {}
-    for i, message in ipairs(messages) do
-      local copy = {}
-      for key, value in pairs(message) do copy[key] = value end
-      requestHistory[i] = copy
-    end
+  local captured, request = pcall(captureContext, userMsg, true)
+  if not captured then
+    saveRequestError(latestUser(getMessages()), contextError("prepare_failed"), nil, "prepare_failed")
+    return
   end
-  if userMsg and userMsg ~= "" then
-    requestHistory = {}
-    for i, message in ipairs(messages) do
-      requestHistory[i] = message
+  prepareContext(request.history, request.options, false, function(apiMessages, _, candidate, errorCode)
+    if errorCode or type(apiMessages) ~= "table" or #apiMessages == 0 then
+      saveRequestError(request.user, contextError(errorCode), nil, errorCode or "prepare_failed")
+      return
     end
-    local last = requestHistory[#requestHistory]
-    if last and last.role == "user" then
-      requestHistory[#requestHistory] = {}
-      for key, value in pairs(last) do
-        requestHistory[#requestHistory][key] = value
-      end
-      requestHistory[#requestHistory].content = userMsg
+    if not acceptCheckpoint(request, candidate) then
+      saveRequestError(request.user, contextError("context_changed"), nil, "context_changed")
+      return
     end
-  end
-  local modelRequest = beginModelRequest()
-  local handle = AgentChat.buildCompressedApiMessages(requestHistory, function(apiMessages, compressed, compressedHistory)
-    finishModelRequest(modelRequest)
-    if not isCurrent(generation) or modelRequest.cancelled or state.stopRequested then return end
-    -- 自动压缩结果持久化到会话：后续发送不再重复摘要，直到再次超出预算。
-    -- 带 userMsg 的重发基于请求副本压缩，副本里含编辑器上下文，不能落盘；
-    -- 仅当压缩确实让历史变小或首条被摘要替换时才替换，避免无意义的重复落盘。
-    if compressed and compressedHistory and #compressedHistory > 0 and not userMsg then
-      local changed = #compressedHistory ~= #messages
-        or not messages[1]
-        or tostring(compressedHistory[1].content) ~= tostring(messages[1].content)
-      if changed then
-        Session.setMessages(compressedHistory)
-        Session.resetTurns()
-        hooks.saveHistory()
-        hooks.refreshMessageList()
-        print(S.ai_compress_auto_done:format(#compressedHistory))
-      end
-    end
-    _M.sendRaw(apiMessages, isContinue)
+    _M.sendRaw(apiMessages, isContinue, request)
   end)
-  attachModelHandle(modelRequest, handle)
 end
 
 function _M.compress(onDone)
   if state.loading then return false end
-  state.generation = state.generation + 1
-  local generation = state.generation
+  if _M.hasPendingFileResult() then print(S.ai_file_result_pending); return false end
+  _M.bumpGeneration()
   captureScope()
   state.stopRequested = false
   _M.showLoading()
   keepAliveAcquire()
-  local modelRequest = beginModelRequest()
-  local handle = AgentChat.buildCompressedApiMessages(getMessages(), function(apiMessages, compressed)
-    finishModelRequest(modelRequest)
-    if not isCurrent(generation) or modelRequest.cancelled then return end
+  local captured, request = pcall(captureContext, nil, false)
+  if not captured then
     _M.hideLoading()
-    if not compressed then
+    print(contextError("prepare_failed"))
+    return false
+  end
+  prepareContext(request.history, request.options, true, function(_, compressed, candidate, errorCode)
+    if errorCode then
+      _M.hideLoading()
+      print(contextError(errorCode))
+    elseif not compressed or not candidate then
+      _M.hideLoading()
       print(S.ai_compress_unavailable)
-      return
+    elseif not persistCheckpoint(request, candidate) then
+      _M.hideLoading()
+      print(S.ai_checkpoint_save_failed)
+    else
+      _M.hideLoading()
+      print(S.ai_compress_done:format(candidate.through))
+      if onDone then pcall(onDone) end
     end
-    local compacted = {}
-    for i = 2, #apiMessages do compacted[#compacted + 1] = apiMessages[i] end
-    Session.setMessages(compacted)
-    Session.resetTurns()
-    hooks.saveHistory()
-    hooks.refreshMessageList()
-    print(S.ai_compress_done:format(#Session.messages()))
-    if onDone then pcall(onDone) end
-  end, true)
-  attachModelHandle(modelRequest, handle)
+  end)
   return true
 end
 
@@ -857,26 +990,39 @@ end
 
 function _M.compressAndRetry(payload)
   if state.loading then return false end
-  local generation = _M.bumpGeneration()
+  if _M.hasPendingFileResult() then print(S.ai_file_result_pending); return false end
+  _M.bumpGeneration()
   captureScope()
   state.stopRequested = false
   state.roundsThisTurn = 0
   _M.showLoading()
   keepAliveAcquire()
-  -- A captured retry payload may contain editor context. Compress only the
-  -- outgoing request; do not persist it as conversation history.
-  local modelRequest = beginModelRequest()
-  local handle = AgentChat.buildCompressedApiMessages(payload or getMessages(), function(apiMessages, compressed)
-    finishModelRequest(modelRequest)
-    if not isCurrent(generation) or modelRequest.cancelled or state.stopRequested then return end
-    if not compressed or type(apiMessages) ~= "table" or #apiMessages == 0 then
+  local captured, request = pcall(captureContext, nil, true, payload)
+  if not captured then
+    _M.hideLoading()
+    print(contextError("prepare_failed"))
+    return false
+  end
+  request.rebuilt = true
+  local previous = retryInfoFor(request.user)
+  request.options.manualRetry = {
+    used = previous and previous.payload == payload and previous.used or nil,
+    transient = request.transient,
+  }
+  prepareContext(request.history, request.options, true, function(apiMessages, compressed, candidate, errorCode)
+    if errorCode or not compressed or (not request.transient and not candidate)
+        or type(apiMessages) ~= "table" or #apiMessages == 0 then
       _M.hideLoading()
-      print(S.ai_compress_unavailable)
+      print(errorCode and contextError(errorCode) or S.ai_compress_unavailable)
       return -- Leave the error card and its retry payload intact.
     end
-    _M.sendRaw(apiMessages, false)
-  end, true)
-  attachModelHandle(modelRequest, handle)
+    if not acceptCheckpoint(request, candidate) then
+      _M.hideLoading()
+      print(contextError("context_changed"))
+      return
+    end
+    _M.sendRaw(apiMessages, false, request)
+  end)
   return true
 end
 

@@ -1,6 +1,6 @@
 package com.androlua.layout
 
-/** Metadata for tooling only. The legacy inflater's hot path does not consult this registry. */
+/** Metadata for tooling only. Runtime inflation does not consult this registry. */
 internal object LayoutSchema {
     data class Attribute(
         val name: String,
@@ -24,7 +24,8 @@ internal object LayoutSchema {
     // Only these shipped classes can be reflected. Never load a class named by untrusted source.
     private val packages = linkedMapOf(
         "android.view" to "View ViewGroup",
-        "android.widget" to "LinearLayout FrameLayout RelativeLayout ScrollView HorizontalScrollView TextView EditText Button ImageView ImageButton CheckBox RadioButton Switch ToggleButton ProgressBar SeekBar ListView GridView Spinner Space",
+        "android.widget" to "LinearLayout FrameLayout RelativeLayout AbsoluteLayout ScrollView HorizontalScrollView TextView EditText Button ImageView ImageButton CheckBox RadioButton Switch ToggleButton ProgressBar SeekBar ListView GridView Spinner Space",
+        "android.webkit" to "WebView",
         "androidx.appcompat.widget" to "AppCompatTextView AppCompatEditText AppCompatButton AppCompatImageView AppCompatImageButton AppCompatCheckBox SwitchCompat LinearLayoutCompat",
         "androidx.core.widget" to "NestedScrollView",
         "androidx.recyclerview.widget" to "RecyclerView",
@@ -91,6 +92,8 @@ internal object LayoutSchema {
         }
         add("layout_weight", "number", parents = "LinearLayout", example = "1", note = "Use 0dp on the parent's distribution axis for proportional sizing.")
         add("layout_gravity", "enum", parents = "LinearLayout FrameLayout CoordinatorLayout", flags = true)
+        add("layout_anchorGravity", "enum", parents = "CoordinatorLayout", flags = true)
+        for (name in listOf("layout_x", "layout_y")) add(name, "dimension", parents = "AbsoluteLayout", unit = "px")
         for (suffix in listOf("", "Left", "Top", "Right", "Bottom", "Start", "End", "Horizontal", "Vertical")) {
             add("layout_margin$suffix", "dimension", parents = "MarginLayoutParams", unit = "px", example = "16dp")
         }
@@ -126,7 +129,9 @@ internal object LayoutSchema {
         add("gravity", "enum", "TextView LinearLayout LinearLayoutCompat", flags = true,
             note = "Content alignment, not the child's alignment within its parent (layout_gravity).")
         add("orientation", "enum", "LinearLayout LinearLayoutCompat")
+        add("layoutDirection", "enum", example = "rtl")
         add("scaleType", "enum", "ImageView")
+        add("url", "string", "WebView", note = "Load the URL during ordinary layout inflation. The static checker never makes a request.")
         add("src", "image", "ImageView", example = "@drawable/save",
             note = "Drawable references do not apply tint; use iconTint separately. Paths/URLs load asynchronously.")
         add("background", "background", example = "?attr/colorSurface")

@@ -310,6 +310,9 @@ local function updateContextUsage(usage)
   if usage.requests > 0 then
     text = text .. " · " .. S.ai_usage_total:format(usage.requests, fmtTokens(usage.tokens))
   end
+  if usage.reportedRequests > 0 then
+    text = text .. " · " .. S.ai_usage_reported:format(fmtTokens(usage.reportedInputTokens), usage.reportedRequests)
+  end
   views.ctxUsage.setText(text)
 end
 
@@ -1018,8 +1021,9 @@ loadHistory = function(resetTurnHistory)
     if AgentChat.clearActiveSkill then AgentChat.clearActiveSkill() end
   end
   local conv = resumeConversation()
+  local projectPath = AgentChat.getCurrentProjectPath()
   if not conv then
-    Session.beginDraft(AgentChat.getCurrentProjectPath())
+    Session.beginDraft(projectPath)
     TodoManager.set(nil)
     if views.aiTitle then views.aiTitle.setText(S.ai_new_conv) end
     if updateProjectLabel then updateProjectLabel() end
@@ -1027,21 +1031,26 @@ loadHistory = function(resetTurnHistory)
     renderCards(true)
     return 0
   end
-  Session.activate(conv, AgentChat.getCurrentProjectPath())
-  -- 会话的任务计划随会话切换整体注入（空/缺失即清空）
-  TodoManager.set(conv and conv.todos or nil)
-  -- 会话激活技能恢复：按记录的技能名重查正文（无记录/找不到即保持清空）
-  if conv and type(conv.skills) == "table" and next(conv.skills) ~= nil then
-    pcall(function() AgentChat.restoreSkillFromConv(conv) end)
+  -- 同一会话重开面板时，回调仍持有工作集里的消息对象。
+  local keepWorkset = resetTurnHistory == false and Session.loaded()
+    and Session.id() == conv.id and Session.projectPath() == projectPath
+  if not keepWorkset then
+    Session.activate(conv, projectPath)
+    -- 会话的任务计划随会话切换整体注入（空/缺失即清空）
+    TodoManager.set(conv.todos)
+    -- 会话激活技能恢复：按记录的技能名重查正文（无记录/找不到即保持清空）
+    if type(conv.skills) == "table" and next(conv.skills) ~= nil then
+      pcall(function() AgentChat.restoreSkillFromConv(conv) end)
+    end
+    -- 上次会话的任务可能被应用退出打断：注入提示并清除标记
+    -- （必须在 activate 置位之后，saveHistory 才会真正落盘）
+    if conv.running and not AgentTurn.isActive() then
+      conv.running = false
+      messages()[#messages() + 1] = { role = "assistant", content = S.ai_task_interrupted }
+      saveHistory({ running = false })
+    end
+    Session.syncHadMessages()
   end
-  -- 上次会话的任务可能被应用退出打断：注入提示并清除标记
-  -- （必须在 activate 置位之后，saveHistory 才会真正落盘）
-  if conv and conv.running and not AgentTurn.isActive() then
-    conv.running = false
-    messages()[#messages() + 1] = { role = "assistant", content = S.ai_task_interrupted }
-    saveHistory({ running = false })
-  end
-  Session.syncHadMessages()
   if updateProjectLabel then updateProjectLabel() end
   if views.aiTitle and conv then views.aiTitle.setText(convName(conv)) end
   updatePlanStrip()
@@ -1302,7 +1311,7 @@ function _M.show(startDraft)
   -- 后台预取 MCP 工具缓存（避免主线程同步网络请求）
   pcall(function()
     if MCPClient and MCPClient.refreshToolsAsync then
-      MCPClient.refreshToolsAsync()
+      MCPClient.refreshToolsAsync(nil, AgentChat.getCurrentProjectPath())
     end
   end)
 
@@ -1376,10 +1385,12 @@ function _M.show(startDraft)
             local err = tostring(item.error or "")
             local lowerError = err:lower()
             local action = S.ai_retry
-            local opensSettings = lowerError:find("http 401", 1, true) or lowerError:find("http 403", 1, true)
+            local opensSettings = item.errorKind == "context_budget_exceeded"
+              or lowerError:find("http 401", 1, true) or lowerError:find("http 403", 1, true)
               or lowerError:find("api key", 1, true) or lowerError:find("unauthorized", 1, true)
-            local compresses = lowerError:find("context", 1, true) or lowerError:find("token", 1, true)
-              or lowerError:find("too large", 1, true)
+            local compresses = item.errorKind == "context_overflow"
+              or (item.errorKind == nil and (lowerError:find("context", 1, true)
+                or lowerError:find("token", 1, true) or lowerError:find("too large", 1, true)))
             if opensSettings then action = S.ai_open_settings
             elseif compresses then action = S.ai_compress_retry end
 
@@ -1456,6 +1467,7 @@ function _M.show(startDraft)
               if not message or message.role ~= "user" then return end
               editingMessageIndex = item.messageIndex
               message.request_error = nil
+              message.request_error_kind = nil
               saveHistory()
               refreshMessageList()
               if views.msgInput then
@@ -1690,12 +1702,11 @@ function _M.show(startDraft)
   end
 
   -- 恢复上次会话。显式新建只进入草稿，第一条消息才落盘。
-  local historyCount = 0
   if startDraft then
     newConversation()
-    historyCount = 0
   else
-    historyCount = loadHistory(not AgentTurn.isActive())
+    local keepWorkset = AgentTurn.isActive() or AgentTurn.hasPendingFileResult()
+    loadHistory(not keepWorkset)
   end
   updateContextChip()
 
@@ -1821,6 +1832,7 @@ SubagentRunner.configure({
     AgentTurn.setLoadingStatus(text)
   end,
   reportUsage = function(used) Session.addUsage(used) end,
+  reportMeasuredUsage = Session.addReportedUsage,
   onProgress = function(info)
     BubbleRenderer.syncSubtask(info)
     if not isRefreshing then
