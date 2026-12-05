@@ -300,21 +300,18 @@ internal class LayoutParamsApplier(
         }
     }
 
-    fun applyMargins(box: Box, params: LuaValue) {
+    fun applyMargins(box: Box, params: LuaValue, parseDimension: ((String, LuaValue) -> Int?)? = null) {
         if (!box.hasMargin) return
-        fun dim(v: LuaValue?): Int? =
-            if (v == null || v.isnil()) null else values.toLayoutSize(v)
-
-        val all = dim(box.marginAll)
-        val horizontal = dim(box.marginHorizontal)
-        val vertical = dim(box.marginVertical)
-        val left = dim(box.marginLeft) ?: horizontal ?: all
-        val top = dim(box.marginTop) ?: vertical ?: all
-        val right = dim(box.marginRight) ?: horizontal ?: all
-        val bottom = dim(box.marginBottom) ?: vertical ?: all
-        val start = dim(box.marginStart)
+        val all = boxDimension("layout_margin", box.marginAll, parseDimension)
+        val horizontal = boxDimension("layout_marginHorizontal", box.marginHorizontal, parseDimension)
+        val vertical = boxDimension("layout_marginVertical", box.marginVertical, parseDimension)
+        val left = boxDimension("layout_marginLeft", box.marginLeft, parseDimension) ?: horizontal ?: all
+        val top = boxDimension("layout_marginTop", box.marginTop, parseDimension) ?: vertical ?: all
+        val right = boxDimension("layout_marginRight", box.marginRight, parseDimension) ?: horizontal ?: all
+        val bottom = boxDimension("layout_marginBottom", box.marginBottom, parseDimension) ?: vertical ?: all
+        val start = boxDimension("layout_marginStart", box.marginStart, parseDimension)
             ?: if (box.marginLeft == null) (horizontal ?: all) else null
-        val end = dim(box.marginEnd)
+        val end = boxDimension("layout_marginEnd", box.marginEnd, parseDimension)
             ?: if (box.marginRight == null) (horizontal ?: all) else null
 
         // 热路径：直接写 MarginLayoutParams 字段，避免 params["leftMargin"]= 桥
@@ -341,18 +338,15 @@ internal class LayoutParamsApplier(
         end?.let { params["setMarginEnd"]?.ifNotNil()?.jcall(it) }
     }
 
-    fun applyPadding(box: Box, host: View) {
+    fun applyPadding(box: Box, host: View, parseDimension: ((String, LuaValue) -> Int?)? = null) {
         if (!box.hasPadding) return
-        fun dim(v: LuaValue?): Int? =
-            if (v == null || v.isnil()) null else values.toLayoutSize(v)
-
-        val all = dim(box.paddingAll)
-        val left = dim(box.paddingLeft)
-        val top = dim(box.paddingTop)
-        val right = dim(box.paddingRight)
-        val bottom = dim(box.paddingBottom)
-        val start = dim(box.paddingStart)
-        val end = dim(box.paddingEnd)
+        val all = boxDimension("padding", box.paddingAll, parseDimension)
+        val left = boxDimension("paddingLeft", box.paddingLeft, parseDimension)
+        val top = boxDimension("paddingTop", box.paddingTop, parseDimension)
+        val right = boxDimension("paddingRight", box.paddingRight, parseDimension)
+        val bottom = boxDimension("paddingBottom", box.paddingBottom, parseDimension)
+        val start = boxDimension("paddingStart", box.paddingStart, parseDimension)
+        val end = boxDimension("paddingEnd", box.paddingEnd, parseDimension)
 
         if (all == null && left == null && top == null && right == null &&
             bottom == null && start == null && end == null
@@ -375,6 +369,11 @@ internal class LayoutParamsApplier(
                 bottom ?: all ?: host.paddingBottom
             )
         }
+    }
+
+    private fun boxDimension(key: String, value: LuaValue?, parseDimension: ((String, LuaValue) -> Int?)?): Int? {
+        if (value == null || value.isnil()) return null
+        return if (parseDimension == null) values.toLayoutSize(value) else parseDimension(key, value)
     }
 
     /** 兼容：仍从 layout 表读（测试 / 外部调用） */
@@ -424,12 +423,16 @@ internal class LayoutParamsApplier(
         params: LuaValue
     ) {
         when {
-            tValue.isboolean() && tValue.toboolean() ->
-                params["addRule"].jcall(rule)
+            tValue.isboolean() -> {
+                if (tValue.toboolean()) params["addRule"].jcall(rule)
+                else params["removeRule"].ifNotNil()?.jcall(rule)
+            }
             tValue.isstring() -> {
                 val s = tValue.asString()
                 if (s == "true") {
                     params["addRule"].jcall(rule)
+                } else if (s == "false" && (keyString.startsWith("layout_alignParent") || keyString.startsWith("layout_center"))) {
+                    params["removeRule"].ifNotNil()?.jcall(rule)
                 } else {
                     val targetId = ids[s]
                     if (targetId != null) {

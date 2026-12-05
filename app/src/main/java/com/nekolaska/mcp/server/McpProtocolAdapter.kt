@@ -15,7 +15,7 @@ class McpProtocolAdapter(private val backend: Backend) {
         fun readResource(uri: String): JSONObject
     }
 
-    data class Reply(val status: Int, val body: JSONObject?, val initialized: Boolean = false)
+    data class Reply(val status: Int, val body: JSONObject?, val initialized: Boolean = false, val tool: String? = null)
 
     private data class RequestKey(val sessionId: String, val id: Any)
 
@@ -57,6 +57,7 @@ class McpProtocolAdapter(private val backend: Backend) {
             return Reply(202, null)
         }
         val params = message.optJSONObject("params") ?: JSONObject()
+        var tool: String? = null
         return try {
             val result = when (method) {
                 "initialize" -> {
@@ -77,6 +78,7 @@ class McpProtocolAdapter(private val backend: Backend) {
                     val tools = backend.tools()
                     if ((0 until tools.length()).none { tools.getJSONObject(it).optString("name") == name })
                         return error(id, -32602, "Unknown tool")
+                    tool = name
                     // A legacy request has no session identity to share with another HTTP request.
                     val key = if (sessionId == null) Any() else RequestKey(sessionId, requestId)
                     try { backend.callWithRequestId(key, name, params.optJSONObject("arguments") ?: JSONObject()) }
@@ -91,7 +93,7 @@ class McpProtocolAdapter(private val backend: Backend) {
                 else -> return error(id, -32601, "Method not found")
             }
             Reply(200, JSONObject().put("jsonrpc", "2.0").put("id", id).put("result", result),
-                initialized = method == "initialize")
+                initialized = method == "initialize", tool = tool)
         } catch (_: IllegalArgumentException) { error(id, -32602, "Invalid params") }
         catch (_: Exception) { error(id, -32603, "Internal error") }
     }

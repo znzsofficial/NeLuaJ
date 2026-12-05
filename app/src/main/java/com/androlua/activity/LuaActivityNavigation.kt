@@ -38,7 +38,8 @@ class LuaActivityNavigation(private val activity: LuaActivity) {
             launcherActivityResultDispatched = true
             val pending = pendingResults.pollFirst()
             val requestCode = pending?.requestCode ?: 0
-            val name = pending?.name
+            // The result can outlive the original Activity and its in-memory queue.
+            val name = pending?.name ?: result.data?.takeIf { result.resultCode == Activity.RESULT_OK }?.getStringExtra(NAME)
             dispatchActivityResult(requestCode, result.resultCode, result.data, name)
         }
     

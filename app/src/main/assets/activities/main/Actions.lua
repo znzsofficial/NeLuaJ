@@ -10,8 +10,10 @@ import "mods.utils.EditorUtil"
 import "mods.utils.ActivityUtil"
 
 local RunLauncher = require "mods.project.RunLauncher"
+local ProjectContext = require "mods.project.ProjectContext"
+local LayoutDraftStore = require "activities.layouthelper.LayoutDraftStore"
+local Session = require "mods.editor.EditorSession"
 local DecelerateInterpolator = luajava.newInstance "android.view.animation.DecelerateInterpolator"
-local loadlayout = loadlayout
 
 local VISIBLE = 0
 local GONE = 8
@@ -22,6 +24,8 @@ local BUILDER_PACKAGE = "com.nekolaska.Builder"
 local BUILDER_ACTIVITY = "com.nekolaska.MainActivity"
 local BUILDER_OPEN_PROJECT = "com.nekolaska.Builder.action.OPEN_PROJECT"
 local BUILDER_PROJECT_PATH = "com.nekolaska.Builder.extra.PROJECT_PATH"
+local layoutLaunch, pendingLayoutRefresh
+local reloadPublishedLayout
 
 local function snack(msg)
   MainActivity.Public.snack(msg)
@@ -302,26 +306,146 @@ function Actions.openProjectSettings(projectDir)
   ActivityUtil.open("project_settings", dir)
 end
 
-function Actions.openJavaEditor()
-  MaterialAlertDialogBuilder(this)
-    .setTitle(res.string.file_to_open)
-    .setView(loadlayout(res.layout.dialog_fileinput))
-    .setPositiveButton(android.R.string.ok, function()
-      ActivityUtil.open("java", file_name.text)
-    end)
-    .setNegativeButton(android.R.string.cancel, nil)
-    .show()
-  file_name.setHint(res.string.path)
-  file_name.setText(EditorUtil.currentFile()).setSingleLine(false)
-end
-
 function Actions.openLayoutHelper()
   if not requireOpenFile() then return end
-  if not savedForUse() then return end
-  activity.newActivity(ActivityUtil.path("layouthelper"), {
-    EditorUtil.currentFile(),
-    Bean.Path.app_root_pro_dir .. "/" .. mToolBar.getTitle()
-  })
+  if pendingLayoutRefresh then
+    if Session.isBinding(pendingLayoutRefresh.snapshot) then
+      reloadPublishedLayout(pendingLayoutRefresh)
+      return
+    end
+    pendingLayoutRefresh = nil
+  end
+  local saved = savedForUse()
+  local snapshot = saved and EditorUtil.captureLayoutEdit()
+  local path = snapshot and snapshot.path or EditorUtil.currentFile()
+  if not snapshot then
+    if saved then snack(res.string.layout_helper_source_changed) end
+    -- A stale editor can still open the workspace to copy a retained draft.
+    local ok, draft = pcall(function() return LayoutDraftStore.open(activity, path).read() end)
+    if not ok or not draft then return end
+  end
+  local projectDir = ProjectContext.projectKeyOf(path)
+  if not projectDir then
+    local parent = File(path).getParentFile()
+    local directory = parent
+    while directory and not File(directory, "init.lua").isFile() do directory = directory.getParentFile() end
+    projectDir = tostring((directory or parent).getPath())
+  end
+  local ticket = snapshot and tostring(luajava.bindClass("java.util.UUID").randomUUID()) or nil
+  local ok, opened = pcall(ActivityUtil.open, "layouthelper", path, projectDir, ticket)
+  if ok and opened then
+    layoutLaunch = snapshot and { snapshot = snapshot, ticket = ticket } or nil
+  else
+    snack(res.string.layout_helper_wrong_format)
+  end
+end
+
+local function matchingLayoutLaunch(path, ticket)
+  local launch = layoutLaunch
+  if launch and ticket == launch.ticket and path == launch.snapshot.path then
+    return launch
+  end
+end
+
+local function readLayoutDelivery(path, ticket, version, text)
+  local store = LayoutDraftStore.open(activity, path, ticket)
+  local record = store.read(true)
+  if record and record.ticket == ticket and record.session.version == version and record.session.text == text then
+    return store, record
+  end
+end
+
+local function showLayoutIssue(text, detail, actionLabel, action)
+  local dialog = MaterialAlertDialogBuilder(activity)
+    .setTitle(res.string.layout_helper)
+    .setMessage(detail)
+    .setNegativeButton(android.R.string.cancel, nil)
+  if text then
+    dialog.setPositiveButton(res.string.layout_helper_copy_candidate, function()
+      local ClipData = luajava.bindClass "android.content.ClipData"
+      activity.getSystemService(this.CLIPBOARD_SERVICE).setPrimaryClip(ClipData.newPlainText(res.string.layout_helper, text))
+      snack(res.string.copy_success)
+    end)
+  end
+  if action then dialog.setNeutralButton(actionLabel, action) end
+  dialog.show()
+end
+
+reloadPublishedLayout = function(pending, text, successMessage)
+  local function reload()
+    if pendingLayoutRefresh ~= pending then return end
+    local ok, loaded, reason = pcall(EditorUtil.reloadLayoutEdit, pending.snapshot, pending.version)
+    if ok and loaded then
+      pendingLayoutRefresh = nil
+      snack(successMessage or res.string.layout_helper_applied)
+    else
+      showLayoutIssue(text, tostring(ok and reason or loaded), res.string.layout_helper_reload_editor, reload)
+    end
+  end
+  showLayoutIssue(text, res.string.layout_helper_published_reload, res.string.layout_helper_reload_editor, reload)
+end
+
+function Actions.applyLayoutEdit(name, path, ticket, version, text)
+  if name ~= ActivityUtil.path("layouthelper") or type(path) ~= "string" or path == ""
+      or type(ticket) ~= "string" or ticket == "" or type(version) ~= "string" or version == ""
+      or type(text) ~= "string" or #text > 128 * 1024 then return true end
+  local launch = matchingLayoutLaunch(path, ticket)
+  if launch then
+    if launch.received then return true end
+    launch.received = true
+  end
+
+  local function apply()
+    local read, store, record = pcall(readLayoutDelivery, path, ticket, version, text)
+    local retained = read and record ~= nil
+    if not launch or layoutLaunch ~= launch then
+      showLayoutIssue(text, retained and res.string.layout_helper_apply_conflict_draft or res.string.layout_helper_source_changed)
+      return
+    end
+    if not retained then
+      showLayoutIssue(text, res.string.layout_helper_draft_unavailable)
+      return
+    end
+
+    local ok, applied, status, publishedVersion = pcall(EditorUtil.applyLayoutEdit, launch.snapshot, version, text)
+    if ok and applied == true then
+      local cleared, deleted = pcall(store.clear, record)
+      local message = cleared and deleted and res.string.layout_helper_applied or res.string.layout_helper_draft_clear_failed
+      if status == "refresh_pending" then
+        pendingLayoutRefresh = { snapshot = launch.snapshot, version = publishedVersion }
+        if not (cleared and deleted) then snack(message) end
+        reloadPublishedLayout(pendingLayoutRefresh, text, message)
+      else
+        snack(message)
+      end
+    elseif ok and status == "busy" then
+      local used = false
+      showLayoutIssue(text, res.string.file_ops_busy, res.string.layout_helper_retry_apply, function()
+        if used then return end
+        used = true
+        apply()
+      end)
+    else
+      showLayoutIssue(text, ok and status == "stale" and res.string.layout_helper_apply_conflict_draft
+        or res.string.layout_helper_apply_failed_draft)
+    end
+  end
+  apply()
+  return true
+end
+
+function Actions.openLayoutSource(name, path, ticket, version, line)
+  if name ~= ActivityUtil.path("layouthelper") then return true end
+  local launch = matchingLayoutLaunch(path, ticket)
+  if launch and launch.received then return true end
+  if launch then
+    launch.received = true
+    local row = type(line) == "string" and line:match("^%d+$") and tonumber(line)
+    local ok, selected = pcall(EditorUtil.openLayoutSource, launch.snapshot, version, row)
+    if ok and selected == true then return true end
+  end
+  snack(res.string.layout_helper_source_location_stale)
+  return true
 end
 
 function Actions.runCurrent()

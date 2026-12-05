@@ -40,10 +40,10 @@ local function options(render)
   }
 end
 local function reset(render)
-  Session.activate({ id = "conv", messages = { { role = "user", content = "hello" } } }, "/proj")
   published, saved, refreshes, released = {}, 0, 0, 0
   turn.configure(options(render))
   turn.invalidate()
+  Session.activate({ id = "conv", messages = { { role = "user", content = "hello" } } }, "/proj")
   turn.sendRaw(Session.messages(), false)
 end
 
@@ -335,13 +335,13 @@ print("PASS timeout of a normalized write alias preserves the pending fact and n
 
 reset(nil)
 callbacks.onToolCalls({ { id = "stale", name = "create_file", arguments = "{}" } }, "")
-turn.requestStop()
-local oldPlaceholder = Session.messages()[3]
 turn.invalidate()
+local oldPlaceholder = Session.messages()[3]
+assert(not turn.isActive() and oldPlaceholder.tool_call_id == "stale" and oldPlaceholder.tool_ok == false)
 Session.activate({ id = "another", messages = {} }, "/other")
 late("stale commit", true, fact)
 assert(#Session.messages() == 0 and oldPlaceholder.file_result == nil)
-print("PASS late file facts cannot cross scope or generation")
+print("PASS invalidation closes the old tool batch and late file facts cannot cross scope or generation")
 
 reset(nil)
 agent.shouldAutoApprove = function() return false end
@@ -583,4 +583,85 @@ turn.send(false, "private editor copy\nlatest goal")
 assert(#sentRequests == 3 and not turn.isActive(), "stale checkpoint was sent")
 assert(Session.messages()[1] == edited and user.request_error_kind == "context_changed")
 print("PASS async compaction takes its basis from the frozen original and never sends stale summaries")
+
+do
+  reset(nil)
+  local writes = 0
+  agent.executeToolAsync = function(_, _, done)
+    writes = writes + 1
+    late = done
+  end
+  local failSave, settled = false, 0
+  local wiring = options(nil)
+  wiring.saveHistory = function()
+    if failSave then error("simulated history write error") end
+  end
+  wiring.onTurnSettled = function() settled = settled + 1 end
+  turn.configure(wiring)
+  callbacks.onToolCalls({ { id = "published", name = "create_file", arguments = "{}" },
+    { id = "never-dispatched", name = "read_file", arguments = "{}" } }, "")
+  failSave = true
+  late("committed", true, fact)
+  local history = Session.messages()
+  assert(writes == 1 and settled == 1 and not turn.isActive() and turn.activeStream() == nil)
+  assert(history[3].tool_ok == true and history[3].file_result == fact)
+  assert(history[4].tool_call_id == "never-dispatched" and history[4].tool_ok == false
+    and history[4].continuation_state == "stopped")
+
+  reset(nil)
+  agent.classifyParallelBatch = function(calls)
+    return { { id = calls[1].id, name = calls[1].name, args = {} },
+      { id = calls[2].id, name = calls[2].name, args = {} } }
+  end
+  pending = {}
+  agent.executeToolAsync = function(_, _, done) pending[#pending + 1] = done end
+  local failRefresh = false
+  wiring = options(nil)
+  wiring.refreshMessageList = function()
+    if failRefresh then return false end
+  end
+  turn.configure(wiring)
+  callbacks.onToolCalls({ { id = "read-a", name = "read_file", arguments = "{}" },
+    { id = "read-b", name = "read_file", arguments = "{}" } }, "")
+  pending[2]("b", true)
+  failRefresh = true
+  pending[1]("a", true)
+  history = Session.messages()
+  assert(not turn.isActive() and #history == 4 and history[3].content == "a" and history[4].content == "b")
+  assert(history[4].continuation_state == "stopped")
+  print("PASS tool settlement preserves real results and pairs unstarted calls even if save or refresh throws")
+end
+
+do
+  reset(nil)
+  agent.classifyParallelBatch = function() return nil end
+  local rawCalls = {
+    [=[ { "obj": { "a": 9007199254740992, "b": {} }, "arr": [] } ]=],
+    '{"arr":{},"obj":{"a":9007199254740992,"b":{}}}',
+    '{"arr":[],"obj":{"a":9007199254740993,"b":{}}}',
+    '{"arr":[],"obj":{"a":9007199254740992,"b":[]}}',
+    '{"arr":[1,2],"obj":{}}',
+    '{"arr":[2,1],"obj":{}}',
+    [=[{"arr" : [ ], "obj" : { "b": { }, "\u0061": 9007199254740992 }}]=],
+    '{"must_not_execute":true}',
+  }
+  local toolCalls = {}
+  for i, raw in ipairs(rawCalls) do
+    toolCalls[i] = { id = "mcp-" .. i, name = "mcp__demo__tool", arguments = raw }
+  end
+  local dispatches = 0
+  agent.executeToolAsync = function(name, _, done, opts)
+    dispatches = dispatches + 1
+    assert(name == toolCalls[dispatches].name and opts.rawArguments == rawCalls[dispatches])
+    done("remote failure " .. dispatches, false)
+  end
+  callbacks.onToolCalls(toolCalls, "")
+  local history = Session.messages()
+  assert(dispatches == 6 and not turn.isActive() and #history == 11)
+  assert(history[2].tool_calls[1]["function"].arguments == rawCalls[1])
+  assert(history[9].content:find("remote failure 1", 1, true))
+  assert(history[10].tool_call_id == "mcp-8" and history[10].tool_ok == false
+    and history[10].content == res.string.ai_tool_skipped_repeated_failure)
+  print("PASS MCP duplicate failures ignore formatting and object key order, preserve wire arguments, and close the batch")
+end
 print("ALL-PASS")

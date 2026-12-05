@@ -62,7 +62,7 @@ luajava = { newInstance = returnsSelf, kotlinObject = function(name)
     }
 end }
 this = { themeUtil = returnsSelf(), getImageLoader = noop, dpToPx = noop }
-res = { drawable = noop, string = {
+res = { drawable = function(name) return { name = name, setBounds = noop } end, string = {
     file_cut_ok = "Cut %d", file_paste_ok = "Done %d / failed %d", file_ops_busy = "Busy",
     file_cut_pending = "Original target %s", media_delete_n = "Delete %d?",
     media_delete_result = "Deleted %d / failed %d", delete = "Delete",
@@ -73,7 +73,13 @@ mRecycler, swipeRefresh = returnsSelf(), returnsSelf()
 fileNormalBar, fileSelectBar, btnFileSelect, btnFilePaste = returnsSelf(), returnsSelf(), returnsSelf(), returnsSelf()
 filetab = returnsSelf()
 RecyclerView, LinearLayoutManager, LayoutInflater = {}, noop, { from = noop }
-PopupRecyclerAdapter = setmetatable({ PopupCreator = function(callbacks) return callbacks end }, { __call = returnsSelf })
+local rowCallbacks
+PopupRecyclerAdapter = setmetatable({ PopupCreator = function(callbacks) return callbacks end }, {
+    __call = function(_, _, callbacks)
+        rowCallbacks = callbacks
+        return returnsSelf()
+    end,
+})
 xTask = function(run, receive) receive(run()) end
 Bean = { Path = { this_dir = "/dest", system_root = "/", app_root_pro_dir = "/projects" } }
 
@@ -217,4 +223,26 @@ assert(not public.deleteFile(sourceDir))
 assert(message == "Deleted 0 / failed 1" and #closes == 1 and current == activePath)
 assert(not held)
 print("PASS confirmed bulk and single delete use disk outcomes and preserve partially removed tabs")
+
+Bean.Path.this_dir = "/dest"
+listed = { "/dest/A.java", "/dest/B.JAVA", "/dest/C.class", "/dest/D.jar" }
+local opened, external = {}, {}
+EditorUtil.load = function(path)
+    assert(EditorUtil.fromRecy)
+    opened[#opened + 1] = path
+end
+this.openFile = function(path) external[#external + 1] = path end
+package.loaded["activities.main.Init"] = { isTabletMode = function() return true end }
+browser.update()
+for position, path in ipairs(listed) do -- row 0 is the parent directory
+    local view = { name = returnsSelf(), check = returnsSelf(), contents = returnsSelf() }
+    local icon
+    view.name.setCompoundDrawables = function(drawable) icon = drawable and drawable.name end
+    rowCallbacks.onBindViewHolder({ bind = function() return view end }, position)
+    assert(icon == "file_java", "expected Java icon for " .. path)
+    view.contents.onClick()
+end
+assert(table.concat(opened, ",") == "/dest/A.java,/dest/B.JAVA")
+assert(table.concat(external, ",") == "/dest/C.class,/dest/D.jar")
+print("PASS Java source opens in the editor while files sharing its icon still open externally")
 print("ALL-PASS")

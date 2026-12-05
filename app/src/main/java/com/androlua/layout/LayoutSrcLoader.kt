@@ -6,9 +6,9 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.view.View
 import android.widget.ImageView
-import androidx.core.content.ContextCompat
 import coil3.ImageLoader
 import coil3.asDrawable
+import coil3.executeBlocking
 import coil3.imageLoader
 import coil3.request.Disposable
 import coil3.request.ImageRequest
@@ -17,34 +17,46 @@ import com.androlua.LuaContext
 import github.znzsofficial.neluaj.R
 import org.luaj.LuaError
 import org.luaj.LuaValue
+import org.luaj.android.res
 import java.io.File
 
 /**
- * loadlayout `src`：R.drawable 同步；工程位图 / 路径 / URL Coil 异步；`.lua` 同步。
- * 解析顺序对齐 [org.luaj.android.res]。
+ * `src` and project-scoped `background`: share drawable discovery with [res].
+ * Project files resolve before publishing the preview; remote requests stay asynchronous.
  */
 internal class LayoutSrcLoader(
     private val context: Context,
     private val luaContext: LuaContext,
+    private val projectRoot: File?,
+    private val drawableForView: (Drawable) -> Drawable,
 ) {
     private val imageLoader: ImageLoader by lazy(LazyThreadSafetyMode.NONE) { context.imageLoader }
-    private val fileCache = HashMap<String, Any>(16)
+    private val fileCache = HashMap<String, File?>(16)
 
-    fun apply(rawValue: LuaValue, hostView: View, viewLua: LuaValue) {
+    fun apply(rawValue: LuaValue, hostView: View, viewLua: LuaValue, background: Boolean = false) {
         when {
-            rawValue.isuserdata(Bitmap::class.java) ->
-                viewLua.jset("ImageBitmap", rawValue.touserdata(Bitmap::class.java))
+            rawValue.isuserdata(Bitmap::class.java) -> {
+                val bitmap = rawValue.touserdata(Bitmap::class.java) as Bitmap
+                if (background) hostView.background = BitmapDrawable(context.resources, bitmap)
+                else viewLua.jset("ImageBitmap", bitmap)
+            }
             rawValue.isuserdata(Drawable::class.java) -> {
-                val d = rawValue.touserdata(Drawable::class.java) as Drawable
-                // ImageView 直接 set，避免 jset 属性名/setter 解析偶发丢图
-                if (hostView is ImageView) hostView.setImageDrawable(d)
-                else viewLua.jset("ImageDrawable", d)
+                val drawable = rawValue.touserdata(Drawable::class.java) as Drawable
+                applyDrawable(hostView, viewLua, drawableForView(drawable), background)
             }
             rawValue.isstring() || rawValue.isnumber() -> {
                 val raw = rawValue.tojstring()?.trim().orEmpty()
                 if (raw.isEmpty()) return
-                if (isDrawableResourceRef(raw)) applyDrawableRef(raw, hostView, viewLua)
-                else enqueue(raw, hostView, viewLua)
+                when {
+                    isDrawableResourceRef(raw) -> applyDrawableRef(raw, hostView, viewLua, background)
+                    projectRoot == null || uriScheme.containsMatchIn(raw) -> enqueue(raw, hostView, viewLua, background)
+                    else -> {
+                        val path = File(raw)
+                        val file = if (path.isAbsolute) path else File(projectRoot, raw)
+                        if (!file.isFile) throw LuaError("未找到图片 '$raw'")
+                        applyFile(file, hostView, viewLua, background)
+                    }
+                }
             }
             else -> throw LuaError(
                 "src 需要 Bitmap / Drawable / 路径 / URL / @drawable/name，实际为 ${rawValue.typename()}"
@@ -67,78 +79,60 @@ internal class LayoutSrcLoader(
         else -> raw to false
     }
 
-    private fun applyDrawableRef(raw: String, hostView: View, viewLua: LuaValue) {
-        resolveAndroidRes(raw)?.let {
-            applyDrawable(hostView, viewLua, it)
-            return
+    private fun applyDrawableRef(raw: String, hostView: View, viewLua: LuaValue, background: Boolean) {
+        val (name, framework) = resourceName(raw)
+        if (name.isNotBlank()) {
+            res.loadAndroidDrawable(context, name, framework)?.let {
+                applyDrawable(hostView, viewLua, it, background)
+                return
+            }
+            if (!framework) {
+                findProjectFile(name)?.let {
+                    if (applyFile(it, hostView, viewLua, background)) return
+                }
+            }
         }
-        val (name, isAndroid) = resourceName(raw)
-        if (isAndroid || name.isBlank()) {
-            throw LuaError("src 未找到 android drawable「$raw」")
-        }
-        findProjectFile(name)?.let {
-            enqueue(it, hostView, viewLua)
-            return
-        }
-        loadProjectLua(name)?.let {
-            applyDrawable(hostView, viewLua, it)
-            return
-        }
+        val key = if (background) "background" else "src"
         throw LuaError(
-            "src 未找到 drawable「$raw」" +
-                "（已查 R.drawable / 工程 res/drawable 位图与 .lua）"
+            if (framework) "$key 未找到 android drawable「$raw」"
+            else "$key 未找到 drawable「$raw」（已查 R.drawable / 工程 res/drawable）"
         )
     }
 
-    private fun resolveAndroidRes(raw: String): Drawable? {
-        val (name, isAndroid) = resourceName(raw)
-        if (name.isBlank()) return null
-        if (isAndroid) {
-            val id = context.resources.getIdentifier(name, "drawable", "android")
-            if (id != 0) return ContextCompat.getDrawable(context, id)?.mutate()
-            return null
-        }
-        val pkg = context.packageName
-        for (n in arrayOf(name, "ic_$name")) {
-            val id = context.resources.getIdentifier(n, "drawable", pkg)
-            if (id != 0) return ContextCompat.getDrawable(context, id)?.mutate()
-        }
-        return null
-    }
-
     private fun projectBase(name: String): String? = try {
-        luaContext.getLuaPath("res/drawable", name)
+        projectRoot?.resolve("res/drawable/$name")?.absolutePath
+            ?: luaContext.getLuaPath("res/drawable", name)
     } catch (_: Exception) {
         null
     }
 
     private fun findProjectFile(name: String): File? {
-        val cached = fileCache[name]
-        if (cached === MISS) return null
-        if (cached is File) return cached
-        val base = projectBase(name) ?: run {
-            fileCache[name] = MISS
-            return null
-        }
-        for (ext in org.luaj.android.res.imageExtensions) {
-            val f = File("$base.$ext")
-            if (f.isFile) {
-                fileCache[name] = f
-                return f
-            }
-        }
-        fileCache[name] = MISS
-        return null
+        if (fileCache.containsKey(name)) return fileCache[name]
+        val file = projectBase(name)?.let { res.findDrawableFile(it) }
+        if (projectRoot != null || (file != null && file.extension != "lua")) fileCache[name] = file
+        return file
     }
 
-    private fun loadProjectLua(name: String): Drawable? {
-        val base = projectBase(name) ?: return null
-        val luaFile = File("$base.lua")
-        if (!luaFile.isFile) return null
+    private fun applyFile(file: File, hostView: View, viewLua: LuaValue, background: Boolean): Boolean {
+        val drawable = when {
+            file.extension.equals("lua", ignoreCase = true) -> {
+                if (projectRoot == null) runCatching { loadProjectLua(file) }.getOrNull() ?: return false
+                else loadProjectLua(file) ?: throw LuaError("图片脚本 '${file.name}' 未返回 Drawable 或 Bitmap")
+            }
+            projectRoot == null -> {
+                enqueue(file, hostView, viewLua, background)
+                return true
+            }
+            else -> imageLoader.executeBlocking(ImageRequest.Builder(context).data(file).build())
+                .image?.asDrawable(context.resources) ?: throw LuaError("无法解码图片 '${file.name}'")
+        }
+        applyDrawable(hostView, viewLua, drawableForView(drawable), background)
+        return true
+    }
+
+    private fun loadProjectLua(file: File): Drawable? {
         val globals = luaContext.luaState
-        val v = runCatching {
-            globals.loadfile(luaFile.absolutePath, globals).call()
-        }.getOrNull() ?: return null
+        val v = globals.loadfile(file.absolutePath, globals).call()
         return when {
             v.isnil() -> null
             v.isuserdata(Drawable::class.java) ->
@@ -152,7 +146,15 @@ internal class LayoutSrcLoader(
         }
     }
 
-    private fun enqueue(data: Any, hostView: View, viewLua: LuaValue) {
+    private fun enqueue(data: Any, hostView: View, viewLua: LuaValue, background: Boolean) {
+        if (background) {
+            imageLoader.enqueue(
+                ImageRequest.Builder(context).data(data)
+                    .target { hostView.background = it.asDrawable(context.resources) }
+                    .build()
+            )
+            return
+        }
         if (hostView is ImageView) {
             imageLoader.enqueue(
                 ImageRequest.Builder(context)
@@ -184,12 +186,15 @@ internal class LayoutSrcLoader(
         hostView.setTag(R.id.tag_layout_src_disposable, disposable)
     }
 
-    private fun applyDrawable(hostView: View, viewLua: LuaValue, d: Drawable) {
-        if (hostView is ImageView) hostView.setImageDrawable(d)
-        else viewLua.jset("ImageDrawable", d)
+    private fun applyDrawable(hostView: View, viewLua: LuaValue, d: Drawable, background: Boolean) {
+        when {
+            background -> hostView.background = d
+            hostView is ImageView -> hostView.setImageDrawable(d)
+            else -> viewLua.jset("ImageDrawable", d)
+        }
     }
 
     companion object {
-        private val MISS = Any()
+        private val uriScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
     }
 }

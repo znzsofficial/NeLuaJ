@@ -140,7 +140,7 @@ end
 modules["mods.agent.Contracts"] = loadModule("Contracts")
 modules["mods.agent.SessionState"] = loadModule("SessionState")
 modules["mods.agent.ToolRegistry"] = loadModule("ToolRegistry")
-loadModule("ChatUI")
+local chat = loadModule("ChatUI")
 local bubble = assert(captured["mods.agent.BubbleRenderer"])
 assert(type(bubble.onRegenerate) == "function", "missing regenerate hook")
 assert(type(bubble.onEditRequest) == "function", "missing edit hook")
@@ -552,6 +552,8 @@ for _, locale in ipairs({ "en", "zh" }) do
     "ai_mcp_connection_info", "ai_mcp_catalog_info", "ai_mcp_error_info", "ai_mcp_project_access_title",
     "ai_compress_done", "ai_compress_auto_done", "ai_compress_unavailable", "ai_checkpoint_save_failed",
     "ai_context_budget_exceeded", "ai_context_retrying", "ai_context_preparation_failed",
+    "ai_tool_result_unconfirmed", "ai_tool_skipped_confirmation", "ai_tool_skipped_history",
+    "ai_tool_skipped_repeated_failure", "ai_tool_turn_history_failed",
   }) do
     assert(type(strings[key]) == "string" and strings[key] ~= "", "Missing " .. locale .. " text: " .. key)
   end
@@ -562,13 +564,13 @@ print("PASS both locales provide protocol, MCP settings and context checkpoint t
 env.res.string.ai_confirm_code = "%s"
 local turnConfig = assert(captured["mods.agent.AgentTurn"])
 agent.normalizeToolName = function(name) return name end
-assert(pcall(turnConfig.addToolBubble, "read_file", {}, "stopped"), "tool stop must resolve local refresh functions")
-assert(pcall(turnConfig.addToolBubble, "update_todos", {}, "stopped"), "todo stop must resolve local plan-strip updater")
-print("PASS tool-stop callbacks resolve their actual local UI functions")
 local function upvalue(fn, wanted)
-  for i = 1, 30 do
+  local i = 1
+  while true do
     local name, value = debug.getupvalue(fn, i)
+    if not name then break end
     if name == wanted then return value, i end
+    i = i + 1
   end
   error("Missing upvalue " .. wanted)
 end
@@ -576,8 +578,7 @@ local refresh = upvalue(turnConfig.refreshMessageList, "refreshMessageList")
 local visible = upvalue(refresh, "isPanelVisible")
 local oldDialog, dialogSlot = upvalue(visible, "dialog")
 debug.setupvalue(visible, dialogSlot, { isShowing = function() return true end })
-local toolBubble = upvalue(turnConfig.addToolBubble, "addToolBubble")
-local updatePlan = upvalue(toolBubble, "updatePlanStrip")
+local updatePlan = upvalue(refresh, "updatePlanStrip")
 local planViews = upvalue(updatePlan, "views")
 planViews.planStrip, planViews.planLabel, planViews.planProgress = widget(), widget(), widget()
 local plan = { { status = "pending" }, { status = "completed" } }
@@ -591,6 +592,10 @@ assert(planViews.planProgress.text == "2/2", "ordinary tool-result refresh must 
 plan = {}
 turnConfig.refreshMessageList()
 assert(planViews.planStrip.visibility == 8, "cleared plan strip must be hidden")
+local savedFlattener = modules["mods.agent.MessageItemFlattener"].flatten
+modules["mods.agent.MessageItemFlattener"].flatten = function() error("simulated render failure") end
+assert(turnConfig.refreshMessageList() == false, "the turn must see a real panel render exception")
+modules["mods.agent.MessageItemFlattener"].flatten = savedFlattener
 planViews.planStrip, planViews.planLabel, planViews.planProgress = nil, nil, nil
 debug.setupvalue(visible, dialogSlot, oldDialog)
 print("PASS committed todo progress and clearing are reflected by ordinary message refresh")
@@ -606,6 +611,56 @@ assert(textNode.textIsSelectable == true, "Code tool text should be selectable")
 assert(#textNode.text < #longCode, "Oversized run_lua code was not truncated")
 assert(textNode.text:find("…"), "Truncated code missing ellipsis")
 print("PASS showToolConfirm uses ScrollView, monospace font, and truncates long input")
+
+do
+  local loadHistory = upvalue(chat.show, "loadHistory")
+  local session = modules["mods.agent.SessionState"]
+  local project = "/projects/reopen"
+  local old = { id = "old", name = "old", messages = { { role = "user", content = "running" } } }
+  local completed = { role = "tool", tool_call_id = "done", content = "committed", tool_ok = true }
+  local nextConv = { id = "next", name = "next", running = true, messages = {
+    { role = "assistant", tool_calls = { { id = "done", name = "create_file" }, { id = "missing", name = "read_file" } } },
+    completed,
+  } }
+  local selected, active, cleared = old, true, {}
+  session.activate(old, project)
+  local oldWorkset = session.messages()
+  agent.getCurrentConv = function() return selected end
+  agent.getCurrentProjectPath = function() return project end
+  agent.setCurrentConv = function() error("reopening must preserve the selected conversation") end
+  agent.saveConversation = function(id, _, updates)
+    if updates.running == false then cleared[#cleared + 1] = id end
+    return true
+  end
+  turn.isActive = function() return active end
+  turn.invalidate = function()
+    assert(session.id() == old.id and session.messages() == oldWorkset)
+    active = false
+    turnConfig.setConversationRunning(false)
+  end
+  turn.activeStream = function() end
+  modules["mods.agent.MessageItemFlattener"].flatten = flattener.flatten
+  modules["mods.agent.SubagentRunner"].isRunning = function() return false end
+  modules["mods.agent.TodoManager"].set = function() end
+  modules["mods.agent.BubbleRenderer"].syncSubtask = function() end
+  assert(loadHistory(false) == 1 and active and session.messages() == oldWorkset)
+  selected = nextConv
+  assert(loadHistory(false) == 4 and not active and selected == nextConv and session.id() == nextConv.id)
+  assert(cleared[1] == old.id and cleared[2] == nextConv.id)
+  local history = session.messages()
+  assert(history[2] == completed and history[3].tool_call_id == "missing" and history[3].tool_ok == false)
+  local cards = flattener.flatten(history)
+  assert(cards[2].toolOk == false and cards[2].result == env.res.string.ai_tool_result_unconfirmed)
+  local staleConv = { id = nextConv.id, name = "新对话", messages = {} }
+  selected = staleConv
+  agent.deleteConversation = function() error("unsaved work must not delete its empty persisted record") end
+  agent.saveConversation = function() error("storage unavailable") end
+  assert(turnConfig.saveHistory() == false)
+  assert(loadHistory(true) == #history and session.messages() == history and history[2] == completed)
+  agent.saveConversation = function() return true end
+  assert(loadHistory(true) == #history and turnConfig.saveHistory())
+  print("PASS reopening keeps a live workset only for the selected session and closes unmatched historical cards")
+end
 
 -- 验证 ConvUi 会话管理器的置顶常驻新建按钮、独立滚动列表与空状态
 agent.listConversations = function() return {} end

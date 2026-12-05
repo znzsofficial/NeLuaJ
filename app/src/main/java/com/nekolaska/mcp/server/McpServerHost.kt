@@ -25,8 +25,17 @@ class McpServerHost @JvmOverloads constructor(
     private val maxConnections: Int = 4,
     private val requestTimeoutMillis: Int = 30_000,
     private val allowedOrigins: Set<String> = emptySet(),
-    private val requireToken: Boolean = true
+    private val requireToken: Boolean = true,
+    private val recordToolReply: (ToolReply) -> Unit = {},
 ) {
+    data class ToolReply(val traceId: String, val tool: String, val httpStatus: Int, val success: Boolean,
+                         val errorCode: String?, val deadlineReached: Boolean = false)
+
+    private class ConnectionTrace {
+        @Volatile var deadlineReached = false
+        var reply: ToolReply? = null
+    }
+
     private val expectedTokenHash = digest(token)
     private val adapter = McpProtocolAdapter(backend)
     private var server: NanoHTTPD? = null
@@ -41,9 +50,9 @@ class McpServerHost @JvmOverloads constructor(
     @Synchronized fun start() {
         if (server != null) return
         val sessionIds = SessionIds()
-        val bounded = BoundedRunner(maxConnections, requestTimeoutMillis)
+        val bounded = BoundedRunner(maxConnections, requestTimeoutMillis, recordToolReply)
         val http = object : NanoHTTPD("127.0.0.1", port) {
-            override fun serve(session: IHTTPSession): Response = handle(session, listeningPort, sessionIds)
+            override fun serve(session: IHTTPSession): Response = handle(session, listeningPort, sessionIds, bounded.trace.get())
             // The loopback endpoint always sends one length-delimited JSON response.
             override fun useGzipWhenAccepted(response: Response): Boolean = false
         }
@@ -72,7 +81,7 @@ class McpServerHost @JvmOverloads constructor(
     @Synchronized fun isRunning(): Boolean = server?.isAlive == true
     @Synchronized fun getPort(): Int = server?.listeningPort ?: port
 
-    private fun handle(session: NanoHTTPD.IHTTPSession, boundPort: Int, sessionIds: SessionIds): NanoHTTPD.Response {
+    private fun handle(session: NanoHTTPD.IHTTPSession, boundPort: Int, sessionIds: SessionIds, trace: ConnectionTrace?): NanoHTTPD.Response {
         val headers = session.headers
         if (headers["host"] !in setOf("127.0.0.1:$boundPort", "localhost:$boundPort")) return response(403)
         val origin = headers["origin"]
@@ -109,6 +118,15 @@ class McpServerHost @JvmOverloads constructor(
             val reply = adapter.handle(body, headers["mcp-protocol-version"], sessionId)
             response(reply.status, reply.body?.toString().orEmpty()).apply {
                 if (reply.initialized) addHeader("Mcp-Session-Id", sessionId ?: sessionIds.create())
+                if (trace != null && reply.tool != null) {
+                    val result = reply.body?.optJSONObject("result")
+                    val success = result?.optBoolean("isError") == false
+                    val code = result?.optJSONObject("structuredContent")?.optJSONObject("error")?.optString("code")
+                        ?.takeIf { ERROR_CODE.matches(it) }
+                    val traceId = UUID.randomUUID().toString()
+                    addHeader(TRACE_HEADER, traceId)
+                    trace.reply = ToolReply(traceId, reply.tool, reply.status, success, code ?: if (success) null else "TOOL_ERROR")
+                }
             }
         } catch (_: Exception) { response(400) }
     }
@@ -154,19 +172,31 @@ class McpServerHost @JvmOverloads constructor(
         }
     }
 
-    private class BoundedRunner(limit: Int, private val timeout: Int) : NanoHTTPD.AsyncRunner {
+    private class BoundedRunner(limit: Int, private val timeout: Int, private val record: (ToolReply) -> Unit) : NanoHTTPD.AsyncRunner {
         private val slots = Semaphore(limit)
         private val active = ConcurrentHashMap<NanoHTTPD.ClientHandler, ScheduledFuture<*>>()
         private val workers = Executors.newFixedThreadPool(limit) { r -> Thread(r, "mcp-http").apply { isDaemon = true } }
         private val deadlines = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "mcp-deadline").apply { isDaemon = true } }
+        val trace = ThreadLocal<ConnectionTrace>()
 
         override fun exec(clientHandler: NanoHTTPD.ClientHandler) {
             if (!slots.tryAcquire()) { clientHandler.close(); return }
             try {
-                active[clientHandler] = deadlines.schedule({ clientHandler.close() }, timeout.toLong(), TimeUnit.MILLISECONDS)
+                val connection = ConnectionTrace()
+                active[clientHandler] = deadlines.schedule({
+                    connection.deadlineReached = true
+                    clientHandler.close()
+                }, timeout.toLong(), TimeUnit.MILLISECONDS)
                 workers.execute {
+                    trace.set(connection)
                     try { clientHandler.run() }
-                    finally { closed(clientHandler); slots.release() }
+                    finally {
+                        trace.remove()
+                        closed(clientHandler)
+                        slots.release()
+                        // A prepared response and a server-side deadline are observable; client receipt is not.
+                        connection.reply?.let { runCatching { record(it.copy(deadlineReached = connection.deadlineReached)) } }
+                    }
                 }
             } catch (_: RuntimeException) { closed(clientHandler); slots.release(); clientHandler.close() }
         }
@@ -182,6 +212,8 @@ class McpServerHost @JvmOverloads constructor(
     }
 
     companion object {
+        internal const val TRACE_HEADER = "X-NeLuaJ-Trace-Id"
+        private val ERROR_CODE = Regex("[a-zA-Z][a-zA-Z0-9_]{0,47}")
         private fun digest(value: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
     }
 }

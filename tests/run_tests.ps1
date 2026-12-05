@@ -8,8 +8,7 @@
 #
 # 依赖：
 #   - JDK（java/javac 在 PATH 上）
-#   - luajpp.jar：优先 tests/libs/luajpp.jar（仓库内纯 JSE 精简版），
-#     缺失时自动回退兄弟仓库完整版 / 本仓库 nocglib（仅 -Check）
+#   - 行为测试默认使用仓库内的 JSE JAR；-Check 默认由 Gradle 生成与 App 语法一致的编译器。
 param(
   [string]$Suite,
   [string[]]$Check,
@@ -25,27 +24,27 @@ $root = Split-Path -Parent $testsDir
 # Some Lua suites use TEMP; Unix hosts normally only expose TMPDIR (or neither).
 if (-not $env:TEMP) { $env:TEMP = [System.IO.Path]::GetTempPath() }
 
-# ── 定位 luajpp.jar ──
-# 优先 tests/libs/luajpp.jar（随仓库分发的纯 JSE 精简版）；
-# 其次兄弟仓库 NeLuaJ+Builder 的完整版；
-# 最后本仓库 luajpp_nocglib.jar（仅支持 -Check 语法检查）
 if (-not $Luajpp) {
-  $bundled = Join-Path $testsDir "libs/luajpp.jar"
-  $sibling = Join-Path (Split-Path -Parent $root) "NeLuaJ+Builder/app/libs/luajpp.jar"
-  if (Test-Path $bundled) {
-    $Luajpp = $bundled
-  } elseif (Test-Path $sibling) {
-    $Luajpp = $sibling
-  } else {
-    $local = Join-Path $root "app/libs/luajpp_nocglib.jar"
-    if (Test-Path $local) {
-      Write-Warning "未找到完整版 luajpp.jar，回退到 luajpp_nocglib.jar（仅支持 -Check 语法检查）"
-      $Luajpp = $local
+  $Luajpp = Join-Path $testsDir "libs/luajpp.jar"
+  if ($Check) {
+    # Let Gradle check the compiler inputs so a changed patch cannot reuse stale grammar.
+    $wrapperName = if ($env:OS -eq "Windows_NT") { "gradlew.bat" } else { "gradlew" }
+    $wrapper = Join-Path $root $wrapperName
+    if (-not (Test-Path -LiteralPath $wrapper -PathType Leaf)) {
+      throw "未找到 Gradle wrapper。请从完整工程生成桌面编译器，或用 -Luajpp 显式指定。"
     }
+    Push-Location $root
+    try {
+      & $wrapper ':app:patchLuajppCompilerJar' --quiet --console=plain "-PluajppCompilerJar=$Luajpp" '-PluajppCompilerOverlay=false'
+      if ($LASTEXITCODE -ne 0) { throw "LuaJ++ 桌面编译器构建失败，未执行语法检查。" }
+    } finally {
+      Pop-Location
+    }
+    $Luajpp = Join-Path $root "app/build/runtime-patch/luajpp-compiler-patched.jar"
   }
 }
-if (-not $Luajpp -or -not (Test-Path $Luajpp)) {
-  throw "未找到 luajpp.jar，请用 -Luajpp 指定完整版（NeLuaJ+Builder/app/libs/luajpp.jar）"
+if (-not (Test-Path -LiteralPath $Luajpp -PathType Leaf)) {
+  throw "未找到 LuaJ++ JAR：$Luajpp。请用 -Luajpp 显式指定可用的 JAR。"
 }
 Write-Host "luajpp.jar: $Luajpp" -ForegroundColor DarkGray
 

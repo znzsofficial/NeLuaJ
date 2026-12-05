@@ -10,6 +10,7 @@ local TodoManager = require("mods.agent.TodoManager")
 local SubagentRunner = require("mods.agent.SubagentRunner")
 local Contracts = require("mods.agent.Contracts")
 local ToolRegistry = require("mods.agent.ToolRegistry")
+local McpJson = require("mods.agent.McpJson")
 local S = res.string
 
 
@@ -40,7 +41,7 @@ local function streamSnapshot()
 end
 
 local function publishStream()
-  if hooks.onStreamChanged then hooks.onStreamChanged(streamSnapshot()) end
+  if hooks.onStreamChanged then pcall(hooks.onStreamChanged, streamSnapshot()) end
 end
 
 local function clearStream()
@@ -109,11 +110,11 @@ function _M.showLoading()
   state.loading = true
   -- 会话级“任务进行中”标记：进程被杀后用于中断提示；仅在状态翻转时落盘
   if not was and hooks.setConversationRunning then pcall(hooks.setConversationRunning, true) end
-  if hooks.showViews then hooks.showViews() end
+  if hooks.showViews then pcall(hooks.showViews) end
 end
 
 function _M.setLoadingStatus(text)
-  if hooks.setLoadingStatusView then hooks.setLoadingStatusView(text, state.loading) end
+  if hooks.setLoadingStatusView then pcall(hooks.setLoadingStatusView, text, state.loading) end
 end
 
 function _M.hideLoading()
@@ -123,7 +124,7 @@ function _M.hideLoading()
   if was and hooks.setConversationRunning then pcall(hooks.setConversationRunning, false) end
   -- 回合从进行中转为空闲时通知 UI（会话标题生成等收尾动作）
   if was and hooks.onTurnSettled then pcall(hooks.onTurnSettled) end
-  if hooks.hideViews then hooks.hideViews() end
+  if hooks.hideViews then pcall(hooks.hideViews) end
 end
 
 function _M.isActive() return state.loading end
@@ -171,34 +172,37 @@ function _M.retryPayloadFor(message)
   return info and info.payload
 end
 
--- 用户主动停止：保持当前 generation，让取消回调能保存已生成的部分文本。
-function _M.requestStop()
-  state.stopRequested = true
-  pcall(SubagentRunner.cancel)
-  if hooks.cancelToolConfirm then hooks.cancelToolConfirm() end
+local function finishActiveTool()
   local stopTool = state.activeToolStop
   state.activeToolStop = nil
   if stopTool then pcall(stopTool) end
+end
+
+-- 用户主动停止：保持当前 generation，让取消回调能保存已生成的部分文本。
+function _M.requestStop()
+  state.stopRequested = true
+  finishActiveTool()
+  pcall(SubagentRunner.cancel)
+  if hooks.cancelToolConfirm then pcall(hooks.cancelToolConfirm) end
   cancelModelRequest()
-  if AgentChat.cancelPendingTools then AgentChat.cancelPendingTools() end
+  if AgentChat.cancelPendingTools then pcall(AgentChat.cancelPendingTools) end
   _M.hideLoading()
 end
 
 -- 彻底作废当前回合：切工程、清空会话、新建会话时调用。
 function _M.invalidate()
   state.stopRequested = true
-  pcall(SubagentRunner.cancel)
-  if hooks.cancelToolConfirm then hooks.cancelToolConfirm() end
+  -- 旧会话仍绑定时先配对已声明的工具，再拒绝旧回调。
+  finishActiveTool()
   state.generation = state.generation + 1
   state.editorMessage, state.editorContent = nil, nil
-  state.stopRequested = false
   clearStream()
+  pcall(SubagentRunner.cancel)
+  if hooks.cancelToolConfirm then pcall(hooks.cancelToolConfirm) end
   cancelModelRequest()
-  if AgentChat.cancelPendingTools then AgentChat.cancelPendingTools() end
-  local stopTool = state.activeToolStop
-  state.activeToolStop = nil
-  if stopTool then pcall(stopTool) end
+  if AgentChat.cancelPendingTools then pcall(AgentChat.cancelPendingTools) end
   _M.hideLoading()
+  state.stopRequested = false
   return state.generation
 end
 
@@ -206,44 +210,59 @@ end
 
 local executeToolCalls
 
-local function finishStopped(toolCalls, index, args, turnScope, pendingText, taskInfo)
-  -- 严格时空守卫：Fail-Closed 原则，未携带有效当前会话作用域一律禁止落盘
-  if not isCurrentScope(turnScope) then return end
+local function appendStoppedTools(toolCalls, index, pendingText, taskInfo, remainingText)
   local messages = getMessages()
   local placeholder
   -- Responses API 要求每个 function_call 都有配对的 function_call_output，
   -- 即使中途停止也要为剩余调用补上结果。
   for remaining = index, #toolCalls do
     local call = toolCalls[remaining]
-    local callArgs = args
-    if remaining ~= index or type(callArgs) ~= "table" then
-      callArgs = {}
-      pcall(function() callArgs = json.decode(call.arguments) end)
-      if type(callArgs) ~= "table" then callArgs = {} end
-    end
-    local content = remaining == index and pendingText or S.ai_stopped
-    if hooks.addToolBubble then
-      hooks.addToolBubble(call.name, callArgs, content)
-    end
     messages[#messages + 1] = {
       role = "tool",
       tool_call_id = call.id,
-      content = content,
+      content = remaining == index and pendingText or remainingText or S.ai_stopped,
       tool_ok = false,
       task_info = remaining == index and taskInfo or nil,
     }
     if remaining == index then placeholder = messages[#messages] end
   end
+  return placeholder
+end
+
+local function markToolsStopped()
+  local messages = getMessages()
   local stateMessage = messages[#messages]
   if stateMessage and stateMessage.role == "tool" then
     stateMessage.continuation_state = "stopped"
   end
-  hooks.saveHistory()
-  hooks.refreshMessageList()
+end
+
+local function refreshEditor()
   pcall(function()
     if MainActivity and MainActivity.RecyclerView then MainActivity.RecyclerView.update() end
   end)
-  return placeholder
+end
+
+local function publishToolHistory()
+  local called, saved = pcall(hooks.saveHistory)
+  local refreshed, rendered = pcall(hooks.refreshMessageList)
+  return called and saved ~= false and refreshed and rendered ~= false
+end
+
+local function stopToolTurn(turnScope)
+  if not isCurrentScope(turnScope) then return end
+  state.stopRequested = true
+  _M.hideLoading()
+  if isCurrentScope(turnScope) then clearStream() end
+end
+
+local function stopForHistoryError(toolCalls, index, turnScope)
+  if not isCurrentScope(turnScope) then return end
+  appendStoppedTools(toolCalls, index, nil, nil, S.ai_tool_skipped_history)
+  markToolsStopped()
+  stopToolTurn(turnScope)
+  publishToolHistory()
+  if hooks.onRequestError then pcall(hooks.onRequestError, S.ai_tool_turn_history_failed) end
 end
 
 -- 并行批次执行：整批只读工具并发调度，结果全部回调后按调用顺序落盘，
@@ -289,10 +308,12 @@ local function executeToolCallsParallel(calls, toolCalls, results, onAllDone, ge
         state.failedToolCalls[entry.key] = entry.ok == false and content:sub(1, 1000) or nil
       end
     end
-    if stopping and messages[#messages] then messages[#messages].continuation_state = "stopped" end
-    hooks.saveHistory()
-    hooks.refreshMessageList()
-    if not stopping then onAllDone(results) end
+    if stopping then markToolsStopped() end
+    local published = publishToolHistory()
+    if not stopping then
+      if published then onAllDone(results)
+      else stopForHistoryError(toolCalls, total + 1, turnScope) end
+    end
   end
   stopBatch = function() flush(true) end
   state.activeToolStop = stopBatch
@@ -338,7 +359,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
   -- 首轮先尝试整批并行：全部为只读白名单且免确认时并发执行；
   -- 混批、含写入/需确认/重复失败调用时自动回退串行路径，语义不变
   if index == 1 and AgentChat.classifyParallelBatch then
-    local calls = AgentChat.classifyParallelBatch(toolCalls, state.failedToolCalls)
+    local calls = AgentChat.classifyParallelBatch(toolCalls, { failedToolCalls = state.failedToolCalls })
     if calls then
       local parallelScope = AsyncScope.capture(Session.projectPath(), Session.id(), generation or state.generation)
       executeToolCallsParallel(calls, toolCalls, results, onAllDone, generation, parallelScope)
@@ -347,11 +368,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
   end
   if index > #toolCalls then
     -- 文件操作后刷新编辑器
-    pcall(function()
-      if MainActivity and MainActivity.RecyclerView then
-        MainActivity.RecyclerView.update()
-      end
-    end)
+    refreshEditor()
     onAllDone(results)
     return
   end
@@ -369,15 +386,20 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     args.code = args.content
     args.content = nil
   end
-  local argsEncoded, encodedArgs = pcall(json.encode, args)
-  local toolCallKey = tc.name .. "\n" .. (not mcp and argsEncoded and tostring(encodedArgs) or tostring(tc.arguments or ""))
+  local argumentKey = tostring(tc.arguments or "")
+  if mcp then
+    local key = McpJson.argumentKey(tc.arguments)
+    argumentKey = key and ("json:" .. key) or ("raw:" .. argumentKey)
+  else
+    local encoded, value = pcall(json.encode, args)
+    if encoded then argumentKey = tostring(value) end
+  end
+  local toolCallKey = tc.name .. "\n" .. argumentKey
 
-  _M.setLoadingStatus(S.ai_tool_pending .. " · " .. (hooks.toolDisplayName and hooks.toolDisplayName(tc.name) or tc.name))
   local stopped = false
   local accepted = false
   local started = false
   local taskHandle, taskInfo, placeholder
-  local stopHandle
   local turnScope = AsyncScope.capture(Session.projectPath(), Session.id(), generation or state.generation)
   local parentMessage, parentBaseContent
   local childFacts = {}
@@ -407,10 +429,10 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     end
     if not replaced then childFacts[#childFacts + 1] = entry end
     applyChildFacts()
-    if parentMessage then hooks.saveHistory(); hooks.refreshMessageList() end
+    if parentMessage then publishToolHistory() end
   end
-  local function finish()
-    if not stopped then
+  local function finish(pendingText)
+    if not stopped and not accepted and isCurrentScope(turnScope) then
       stopped = true
       if not taskInfo and type(taskHandle) == "table" then
         taskInfo = AgentChat.getTaskSnapshot and AgentChat.getTaskSnapshot(taskHandle.taskId)
@@ -420,21 +442,23 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       local writing = started and ((entry and entry.fileMutation)
         or (taskInfo and taskInfo.fileMutation))
       local pendingNote = "，文件事务结果待确认；请先核对文件，不要重复提交同一修改"
-      local text = writing and ("已请求取消" .. pendingNote) or nil
+      local text = pendingText or (writing and ("已请求取消" .. pendingNote) or nil)
       if taskInfo and taskInfo.waitState == "timed_out" then
         text = "等待超时，已请求取消" .. (writing and pendingNote or "")
       end
-      placeholder = finishStopped(toolCalls, index, args, turnScope, text, taskInfo)
+      placeholder = appendStoppedTools(toolCalls, index, text, taskInfo)
+      markToolsStopped()
       parentMessage = placeholder
       applyChildFacts()
-      if placeholder and #childFacts > 0 then hooks.saveHistory(); hooks.refreshMessageList() end
+      publishToolHistory()
+      refreshEditor()
     end
   end
 
   local function proceedWithResult(resultStr, stopAfterResult, toolOk, fileResult, info, readFact)
     if not isCurrentScope(turnScope) then return end
-    -- Cooperative cancellation may synchronously deliver the final file fact
-    -- before requestStop invokes activeToolStop. Create its placeholder first.
+    -- The final file fact may arrive during cancellation. Keep it in the
+    -- stopped output rather than advancing the batch.
     if state.stopRequested and not stopped and not accepted and fileResult then
       taskInfo = info or taskInfo
       finish()
@@ -443,7 +467,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       taskInfo = info
       state.stopRequested = true
       finish()
-      if state.activeToolStop == stopHandle then state.activeToolStop = nil end
+      if state.activeToolStop == finish then state.activeToolStop = nil end
       _M.hideLoading()
     end
     if stopped then
@@ -451,17 +475,14 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
         accepted = true
         placeholder.content, placeholder.tool_ok = resultStr, toolOk
         placeholder.file_result, placeholder.task_info = fileResult, info or taskInfo
-        hooks.saveHistory()
-        hooks.refreshMessageList()
+        publishToolHistory()
       end
       return
     end
     -- 仅清属于自己的停止句柄：过期回调不得抹掉当前回合的句柄
-    if state.activeToolStop == stopHandle then state.activeToolStop = nil end
+    if state.activeToolStop == finish then state.activeToolStop = nil end
     if stopped or accepted or state.stopRequested or not isCurrentScope(turnScope) then return end
     accepted = true
-    local failed = toolOk == false
-    if toolOk == nil then failed = hooks.isToolError(tc.name, resultStr) end
     results[#results + 1] = {
       tool_call_id = tc.id,
       content = resultStr,
@@ -488,41 +509,41 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     -- 此处与下方 saveHistory 合并为一次落盘（携带 tool 结果与新计划）
     if tc.name == "update_todos" then pcall(TodoManager.commitPending) end
     -- 执行器的结构化标志优先（true=成功，false=失败）；旧式工具（nil）回退到文本嗅探
+    local failed = toolOk == false
+    if toolOk == nil then
+      local classified, isError = pcall(hooks.isToolError, tc.name, resultStr)
+      failed = classified and isError
+    end
     if failed then
       state.failedToolCalls[toolCallKey] = tostring(resultStr):sub(1, 1000)
     else
       state.failedToolCalls[toolCallKey] = nil
     end
-    hooks.saveHistory()
-    hooks.refreshMessageList()
     if stopAfterResult then
-      _M.hideLoading()
-      clearStream()
-      local messages2 = getMessages()
-      messages2[#messages2 + 1] = {
+      appendStoppedTools(toolCalls, index + 1, nil, nil, S.ai_tool_skipped_repeated_failure)
+      messages[#messages + 1] = {
         role = "assistant",
         content = "工具调用已停止：相同的工具名和参数已失败，未继续重复执行。请检查上一次错误并修改请求。",
       }
-      hooks.saveHistory()
-      hooks.refreshMessageList()
+      stopToolTurn(turnScope)
+      publishToolHistory()
       return
     end
-    if state.stopRequested then
+    if not publishToolHistory() then
+      stopForHistoryError(toolCalls, index + 1, turnScope)
+    elseif state.stopRequested and isCurrentScope(turnScope) then
       -- 当前调用的真实结果已在上文落盘，补齐从下一条开始的停止占位
-      if not stopped then
-        stopped = true
-        finishStopped(toolCalls, index + 1, nil, turnScope)
-      end
-      return
+      appendStoppedTools(toolCalls, index + 1)
+      markToolsStopped()
+      publishToolHistory()
+    else
+      executeToolCalls(toolCalls, index + 1, results, onAllDone, generation, mcpContext)
     end
-    executeToolCalls(toolCalls, index + 1, results, onAllDone, generation, mcpContext)
   end
 
   local function executeCurrentTool()
     if started or accepted or stopped or state.stopRequested or not isCurrentScope(turnScope) then return end
     started = true
-    stopHandle = finish
-    state.activeToolStop = stopHandle
     taskHandle = AgentChat.executeToolAsync(tc.name, args, function(resultStr, toolOk, fileResult, info, readFact)
       proceedWithResult(resultStr, nil, toolOk, fileResult, info, readFact)
     end, {
@@ -534,11 +555,16 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       taskInfo = info
       state.stopRequested = true
       finish()
-      if state.activeToolStop == stopHandle then state.activeToolStop = nil end
+      if state.activeToolStop == finish then state.activeToolStop = nil end
       _M.hideLoading()
     end })
   end
 
+  state.activeToolStop = finish
+  local named, displayName
+  if hooks.toolDisplayName then named, displayName = pcall(hooks.toolDisplayName, tc.name) end
+  _M.setLoadingStatus(S.ai_tool_pending .. " · " .. (named and displayName or tc.name))
+  if stopped or not isCurrentScope(turnScope) then return end
   if argsError then
     local errorText = "工具参数 JSON 无效，未执行 " .. tostring(tc.name) .. ": " .. tostring(argsError)
     state.failedToolCalls[toolCallKey] = errorText
@@ -556,7 +582,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     executeCurrentTool()
   elseif (AgentChat.requiresConfirmation and AgentChat.requiresConfirmation(tc.name, args))
       or AgentChat.isDestructiveTool(tc.name) then
-    hooks.showToolConfirm(tc.name, args, function()
+    local shown = pcall(hooks.showToolConfirm, tc.name, args, function()
       if (generation and not isCurrent(generation)) or state.stopRequested then
         finish()
         return
@@ -570,6 +596,12 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       end
       proceedWithResult(S.ai_user_denied, nil, false)
     end)
+    if not shown and not started and not accepted and not stopped and isCurrentScope(turnScope) then
+      state.activeToolStop = nil
+      state.stopRequested = true
+      finish(S.ai_tool_skipped_confirmation)
+      stopToolTurn(turnScope)
+    end
   else
     executeCurrentTool()
   end
@@ -778,6 +810,7 @@ function _M.sendRaw(apiMessages, isContinue, request)
     end,
     onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin, advertisedTools)
       if modelRequest.cancelled or state.stopRequested or not settle() then return end
+      local turnScope = state.scope
       -- 不调用 hideLoading，保持加载状态直到续请求完成
       if text and text ~= "" and text ~= fullResponse then
         fullResponse = text
@@ -811,9 +844,17 @@ function _M.sendRaw(apiMessages, isContinue, request)
       end
       local messages = getMessages()
       messages[#messages + 1] = assistantMsg
-      hooks.saveHistory()
       clearStream()
-      hooks.refreshMessageList()
+      if not publishToolHistory() then
+        stopForHistoryError(toolCalls, 1, turnScope)
+        return
+      end
+      if state.stopRequested and isCurrentScope(turnScope) then
+        appendStoppedTools(toolCalls, 1)
+        markToolsStopped()
+        publishToolHistory()
+        return
+      end
 
       -- 执行工具调用
       local mcpContext = (context or advertisedTools)
@@ -1034,7 +1075,7 @@ function _M.configure(options)
     "saveHistory", "refreshMessageList", "isToolError", "showToolConfirm",
   }, {
     "showViews", "hideViews", "setLoadingStatusView", "isPanelVisible",
-    "scrollDown", "updateContextUsage", "addToolBubble", "cancelToolConfirm",
+    "scrollDown", "updateContextUsage", "cancelToolConfirm",
     "toolDisplayName", "reportUsage", "onTurnSettled",
     "setConversationRunning", "onRequestError", "onStreamChanged",
   })

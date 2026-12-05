@@ -53,6 +53,25 @@ class ScopedFileMutationBackendTest {
     private fun resultId(result: JSONObject) = result.getString("transactionId")
     private fun error(result: JSONObject) = result.getJSONObject("error").getString("code")
 
+    @Test fun requestLookupReportsTheJournalWithoutAttributingLaterExternalEdits() {
+        val scoped = McpProjectRegistry(scopeId, true).fileBackend(storage)
+        val requestId = "interrupted write"
+        val tx = reserve(scoped, requestId)
+        val path = project.resolve("main.lua")
+        val operation = request(path, tx = tx).toString()
+        engine.checkpoint = { if (it == "prepared") throw InterruptedPublication() }
+        assertThrows(InterruptedPublication::class.java) { scoped.execute(token, storage, operation) }
+        engine.checkpoint = null
+        Files.writeString(path, "outside edit")
+
+        val recorded = checkNotNull(scoped.getResultByRequestId(requestId))
+        assertEquals(tx, recorded.getString("transactionId"))
+        assertEquals("result_pending", recorded.getString("status"))
+        assertEquals("PREPARED", recorded.getString("commitState"))
+        assertFalse(recorded.has("changes"))
+        assertEquals("outside edit", Files.readString(path))
+    }
+
     @Test fun sharedHistoryKeepsExactHeadAndRefusesPathsOutsideProject() {
         val scoped = McpProjectRegistry(scopeId, true).fileBackend(storage)
         val inside = resultId(local(request(project.resolve("inside.lua"))))

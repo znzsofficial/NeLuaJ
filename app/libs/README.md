@@ -34,7 +34,22 @@ Known local provenance, not verified upstream attribution:
   source revision or reproducible trimming recipe was recorded. This JAR is
   only a behavioral-test dependency, not the Android runtime dependency.
 
+The bundled `assets/libs/PhotoView.dex` still serves the in-app image preview.
+The draft Java editor and its `JavaEditor.dex` were retired. `LuaString.dex`
+contained `com.open.lua.util.LuaString`, last used by editor search before
+`4c1fb60`; the current search uses `java.lang.String`. The `org.luaj` core
+string classes are separate. `SplashWelcome.kt` removes known, hash-matched
+old bundled copies on upgrade; removing an asset from the APK alone does not
+remove the file already extracted by an older install.
+
 ## Runtime source takeover gate
+
+`:app:patchLuajppRuntime` reads the original, SHA-256-pinned JAR and applies
+the try-loop transfer backport and App runtime fixes with ASM. The patch tool
+checks that each transformed class keeps its existing members and access
+flags. The original JAR remains checked in unchanged. The desktop compiler
+and Builder overlay are generated from their own pinned baselines and only
+receive the shared compiler/VM changes. See [LuaJRuntime.md](../../docs/LuaJRuntime.md).
 
 `app/build.gradle.kts` has one `runtimeTakeoverClasses` registry covering
 `LuaString`, `LuaUtf8String` and the in-tree JSE bridge/platform replacements.
@@ -46,10 +61,10 @@ from the original nocglib JAR; keeping them registered protects future updates.
 same-path Java/Kotlin source file, that source/JAR class-family collisions are
 registered, and that the actual filtered JAR contains exactly the original
 class entries minus registered families. It runs through `preBuild` and `check`
-as well as explicitly in CI. This is a source-layout/archive consistency check,
-**not** compiled ABI verification, behavioral equivalence or proof that every
-possible generated Kotlin class has been enumerated. The existing Java source
-and manifest inherited by user-built APKs remain additive-only.
+as well as explicitly in CI. The separate `RuntimeTakeoverAbiTest` verifies
+that compiled replacements preserve the baseline public and protected members.
+Behavior and device compatibility still require their own tests. The existing
+Java source and manifest inherited by user-built APKs remain additive-only.
 
 ## Updating a binary deliberately
 

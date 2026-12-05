@@ -58,6 +58,10 @@
         android:usesCleartextTraffic="true"
         tools:targetApi="tiramisu">
 
+        <meta-data
+            android:name="com.nekolaska.luajpp.try_loop_transfer"
+            android:value="1" />
+
         <activity
             android:name="com.androlua.LuaActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"

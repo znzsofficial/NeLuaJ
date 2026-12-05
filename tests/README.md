@@ -29,6 +29,8 @@ UI 套件模拟视图/宿主接口，只验证其调用与装配，不验证 And
 
 对外工具的 [McpProjectWorkflowTest](../app/src/test/java/com/nekolaska/mcp/server/McpProjectWorkflowTest.kt) 用同一跨文件夹具走真实桌面 loopback HTTP：路径搜索／整读和行号搜索／批量局部读取使用相同的小补丁和布局检查。统计工具往返和 UTF-8 响应体字节，另检验片段之外的变化会使旧版本写入失败。补丁使用真实 `PatchEngine` 与固定目录的原生事务，夹具不启动 Android Activity 或生产 Lua 宿主。
 
+[McpDocumentationTest](../app/src/test/java/com/nekolaska/mcp/server/McpDocumentationTest.kt) 使用随包文档验证搜索、语言回退、章节续读和真实 HTTP 工具调用。[LayoutEditorSourceTest](../app/src/test/java/com/androlua/layout/LayoutEditorSourceTest.kt) 验证布局属性局部修改、源码保真及 Lua 桥；真机上的画布手势、主题和布局效果单独验证。
+
 ## 快速开始
 
 ```powershell
@@ -41,11 +43,7 @@ UI 套件模拟视图/宿主接口，只验证其调用与装配，不验证 And
 
 脚本会自动做三件事：
 
-1. 定位 luajpp.jar——按顺序找 `tests/libs/luajpp.jar`（仓库内置的纯 JSE 精简版，
-   含 LuaC 编译器与 `org/luaj/lib/jse` 平台层，`com/androlua`、`org/luaj/android`
-   等 Android 类已剔除）→ 兄弟仓库 `NeLuaJ+Builder/app/libs/luajpp.jar` 完整版 →
-   本仓库 `app/libs/luajpp_nocglib.jar`（仅够 `-Check` 语法检查，行为测试会因缺
-   `JavaClass` 报 `NoClassDefFoundError`）；也可用 `-Luajpp <路径>` 显式指定
+1. 选择 LuaJ++ JAR：行为套件默认用随仓库固定的 `tests/libs/luajpp.jar`。`-Check` 会调用 `:app:patchLuajppCompilerJar`，由 Gradle 增量生成与 App 运行时语法一致的桌面编译器；生成失败就停止。两种模式都可用 `-Luajpp <路径>` 显式指定。App 专有的运行时行为补丁用 App JVM 测试验证。
 2. 编译 `Run.java` / `SyntaxCheck.java` 到 `tests/out/`（已 gitignore）；编译失败立即停止，不沿用旧 class
 3. 自动发现 `tests/Test*.lua`，逐套件执行，末尾输出 `ALL SUITES PASS` 或失败清单并以非零码退出；共享 bootstrap 在套件前设置 assets 模块搜索路径
 
@@ -130,11 +128,13 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestFileMutationService | `mods/files/FileMutationService.lua` | 统一入口、固定作用域、版本候选、取消收尾、恢复重播与主线程通知；进程级队列路由及无 UI 回调时释放令牌 |
 | TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 目标重名耗尽、剪切重试与部分失败、共享写入令牌、剪贴板和标签结果 |
 | TestExternalFileFacade | `mods/files/ExternalFileFacade.lua` | 固定授权工程、客户端版本前置条件、持久请求去重、无 UI 恢复和提交后取消通知 |
-| TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空 |
+| TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空；布局应用检查原标签和版本，验证刷新失败后旧文本不能回写 |
 | TestLayoutTools | `mods/agent/ToolSchemas.lua`、`mods/agent/ToolExecutor.lua`、`mods/agent/AgentChat.lua` | 布局工具 schema、策略和分发；不执行 Android 布局分析器 |
 | TestToolRegistry | `mods/agent/ToolRegistry.lua`、`mods/agent/ToolSchemas.lua` | 注册元数据、兼容 schema、执行器策略和双语标签 |
 | TestProjectContext | `mods/project/ProjectContext.lua`、`mods/utils/PathManager.lua` | 项目快照、路径与工程边界、过期归属；平台依赖用替身 |
-| TestLayoutPreview | `activities/layouthelper/LayoutHelperActivity$loadlayout.lua`、`activities/layouthelper/LayoutHelperActivity$preview.lua` | 生产与显式旧版预览的共享准备、样式与资源、源表和节点绑定、失败编辑回滚；不证明 Android 渲染 |
+| TestLayoutPreview | `activities/layouthelper/LayoutEditSession.lua`、`activities/layouthelper/LayoutDocument.lua`、`activities/layouthelper/LayoutPreviewTree.lua` | 正式与旧版预览、模板包装器和别名、控件选择与增删重排、绝对布局双轴拖动的单次撤销、基线诊断、同版本草稿与历史；不证明 Android 渲染 |
+| TestLayoutPreviewPosition | `activities/layouthelper/LayoutPreviewPosition.lua` | 滚动、分页及页内位置的捕获和恢复；首次布局与连续重建；不证明 Android 手势 |
+| TestLayoutWorkspace | `activities/layouthelper/LayoutHelperActivity.lua` | 宿主生命周期、草稿恢复及动态预览；一键回传版本化源码、差异复核与独立入口复制 |
 | TestHomeShell | `activities/home/HomeActivity.lua`、`res/layout/home_layout.lua` | 首页命名宿主、生命周期分发、帮助回收列表的恒定壳加载、页面销毁重建；Android 依赖用替身 |
 | TestHomeRows | `activities/home/HomeRows.lua` | 不变快照跳过绑定、行复用、连续区间通知与随机增删改重排回放；不代表帧率实测 |
 | TestHomeNavigation | `activities/home/HomeNavigation.lua` | 独立创建页结果与 pending 去重、保存确认失败重试、请求归属与销毁抑制 |
@@ -151,7 +151,7 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestTemplateAnimator | `templates/shared/modules/ObjectAnimator.lua` | 动画类型分派、配置校验与启动顺序；不替代 Android 动画渲染验收 |
 | TestHomeTranslations | `res/string/zh.lua`、`res/string/en.lua` | 双语键、格式参数与首页/编辑器资源引用 |
 | TestEditorLeave | `mods/editor/LeaveGuard.lua`、`activities/main/MainActivity.lua` | 保存失败阻止离开、重试、取消、明确放弃与过期确认 |
-| TestPendingNavigation | `mods/utils/ActivityUtil.lua` | 成功确认消费、失败保留、过期与替换请求 |
+| TestPendingNavigation | `mods/utils/ActivityUtil.lua` | 成功确认消费、失败保留、过期与替换请求；布局助手过期回传只提供复制，刷新重试保留已提交版本 |
 | TestConversationRecovery | `mods/agent/ConversationStore.lua` | 迁移失败保源、索引和读取错误；普通保存和改标题只访问目标记录与索引，保留检查点及其他会话 |
 | TestProjectRename | `mods/project/ProjectPersistence.lua` | 工程改名的关联状态与失败恢复 |
 | TestSettingsAccessibility | `mods/settings/SettingsWiring.lua` | 设置开关与排序控件接线；不代替 TalkBack 实测 |
@@ -192,10 +192,7 @@ JVM 模型回归还覆盖 Chat／Responses 的结束帧和工具增量、Claude�
 
 ## 已知注意事项
 
-- jar 查找顺序见「快速开始」；报 `NoClassDefFoundError: org/luaj/lib/jse/JavaClass`
-  说明回退到了 nocglib 版。行为测试要求的 jar 必备项：`org/luaj` 核心 + `LuaC` 编译器
-  （必须 luajpp 方言）+ `org/luaj/lib/jse` 平台层；Android 侧类（`com/androlua`、
-  `org/luaj/android`）非必需，惰性类加载保证不触碰即无害
+- 如果显式指定的 JAR 在行为测试时报 `NoClassDefFoundError: org/luaj/lib/jse/JavaClass`，检查它是否含有 `org/luaj`、LuaJ++ 的 `LuaC` 和 `org/luaj/lib/jse` 平台层；行为套件不需要 Android 侧的类。
 - 控制台中文显示乱码多为代码页问题，不影响断言（字符串比较在 JVM 内部按 UTF-8 进行）
 - 手动执行单条命令的等价形式：
   ```powershell

@@ -42,8 +42,11 @@ import org.luaj.LuaTable
 import org.luaj.LuaValue
 import org.luaj.LuaValue.NIL
 import org.luaj.Varargs
+import org.luaj.android.res
 import org.luaj.lib.VarArgFunction
 import org.luaj.lib.jse.CoerceLuaToJava
+import java.io.File
+import java.util.IdentityHashMap
 import java.util.Locale
 import androidx.core.graphics.drawable.toDrawable
 
@@ -56,9 +59,11 @@ fun LuaValue.toView(): View = this.touserdata(View::class.java)
  * - [LayoutSrcLoader] src / @drawable
  * - [LayoutTint] / [LayoutTextSupport] / [LayoutReflection]
  */
-class LuaLayout(private val initialContext: Context) {
+class LuaLayout @JvmOverloads constructor(private val initialContext: Context, projectRoot: String? = null) {
     private companion object {
         val scaleTypes = ScaleType.entries
+        val luaIdentity = Regex("\\b(table|function|userdata):\\s*(?:0x)?[0-9a-fA-F]+\\b")
+        val javaIdentity = Regex("\\b((?:[\\w$]+\\.)+[\\w$]+)(?:@[0-9a-fA-F]+\\b|\\{[0-9a-fA-F]+(?=[ }]))")
     }
 
     private val dm = initialContext.resources.displayMetrics
@@ -66,14 +71,27 @@ class LuaLayout(private val initialContext: Context) {
     private val luaValueContext: LuaValue = initialContext.toLuaInstance()
     private val luaContext = luaValueContext.touserdata(LuaContext::class.java)
 
-    private val values = LayoutValueParser(initialContext, luaContext, dm)
-    private val viewFactory = LayoutViewFactory(initialContext, luaContext, luaValueContext)
-    private val paramsApplier = LayoutParamsApplier(luaContext, values, ids)
-    private val srcLoader = LayoutSrcLoader(initialContext, luaContext)
-
     // Scoped to an explicit editor load, including its recursively loaded children/pages.
     // Ordinary load() calls have no decorations and keep their existing behaviour.
     private var decorationHooks: LuaTable? = null
+    private var diagnosticCallback: LuaValue? = null
+    private var diagnosticSite: DiagnosticSite? = null
+
+    private data class DiagnosticSite(val layout: LuaValue, val key: String)
+
+    private val reportingContext = object : LuaContext by luaContext {
+        override fun sendMsg(msg: String?) {
+            val site = diagnosticSite
+            if (site == null || !reportDiagnostic(site.layout, site.key, msg.orEmpty(), "warning")) luaContext.sendMsg(msg)
+        }
+    }
+    private val values = LayoutValueParser(initialContext, reportingContext, dm)
+    private val viewFactory = LayoutViewFactory(initialContext, reportingContext, luaValueContext)
+    private val paramsApplier = LayoutParamsApplier(reportingContext, values, ids)
+    // The resource table marks the project scope for nested loadlayout calls and adapters.
+    private val projectDirectory = projectRoot?.takeUnless { it.isBlank() }?.let { File(it).absoluteFile }
+        ?: luaContext?.luaState?.rawget("res")?.let { res.projectRoot(it) }
+    private val srcLoader = LayoutSrcLoader(initialContext, luaContext, projectDirectory, ::drawableForView)
 
     /**
      * User-invoked layout editors may decorate views without reimplementing inflation.
@@ -82,6 +100,9 @@ class LuaLayout(private val initialContext: Context) {
      * layoutParamsFactory(paramsClass, layout) may return a constructor callable for
      * unusual editor containers (e.g. AbsoluteLayout's four-argument LayoutParams),
      * or nil to retain the production constructor. Attribute application is unchanged.
+     * strict=true retains fail-fast inflation. A tolerant editor can supply
+     * onDiagnostic(layout, key, message, severity) to collect recoverable errors and warnings
+     * instead of logging them. severity is "error" or "warning".
      * Hooks are restored even on failure or a nested decorated load. This is not a sandbox.
      */
     @JvmOverloads
@@ -92,17 +113,65 @@ class LuaLayout(private val initialContext: Context) {
         params: LuaValue = ViewGroup.LayoutParams::class.java.toLuaValue(),
     ): LuaValue {
         val previous = decorationHooks
-        decorationHooks = hooks
+        val previousDiagnostic = diagnosticCallback
+        val previousSite = diagnosticSite
         try {
+            decorationHooks = hooks
+            diagnosticCallback = hooks["onDiagnostic"].takeUnless { it.isnil() }
+            diagnosticSite = null
             return load(layout, env, params)
         } finally {
             decorationHooks = previous
+            diagnosticCallback = previousDiagnostic
+            diagnosticSite = previousSite
         }
     }
 
     private fun decorate(name: String, view: LuaValue, layout: LuaValue) {
         val callback = decorationHooks?.get(name) ?: return
         if (!callback.isnil()) callback.call(view, layout)
+    }
+
+    private fun strictPreview() = decorationHooks?.get("strict")?.toboolean() == true
+
+    private inline fun <T> atDiagnosticSite(layout: LuaValue, key: String, action: () -> T): T {
+        if (diagnosticCallback == null) return action()
+        val previous = diagnosticSite
+        diagnosticSite = DiagnosticSite(layout, key)
+        try {
+            return action()
+        } finally {
+            diagnosticSite = previous
+        }
+    }
+
+    private fun reportDiagnostic(layout: LuaValue, key: String, message: String, severity: String = "error"): Boolean {
+        val callback = diagnosticCallback ?: return false
+        // Bridge messages can contain temporary table / Java instance identities.
+        val stable = javaIdentity.replace(luaIdentity.replace(message) { it.groupValues[1] }) { it.groupValues[1] }
+        callback.invoke(LuaValue.varargsOf(arrayOf(layout, LuaValue.valueOf(key), LuaValue.valueOf(stable), LuaValue.valueOf(severity))))
+        return true
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun drawableForView(original: Drawable): Drawable {
+        val references = decorationHooks?.get("drawableReferences")?.touserdata(IdentityHashMap::class.java)
+            as? IdentityHashMap<Drawable, Boolean>
+        if (references == null && projectDirectory == null) return original
+        val previous = decorationHooks?.get("previousDrawableReferences")?.touserdata(IdentityHashMap::class.java)
+        val inUse = original.callback != null || references?.containsKey(original) == true ||
+            previous?.containsKey(original) == true
+        val drawable = if (inUse) {
+            val message = "项目布局复用了无法安全复制的 Drawable。"
+            val copy = original.constantState?.newDrawable(initialContext.resources) ?: throw LuaError(message)
+            if (copy === original || copy.callback != null) throw LuaError(message)
+            copy.mutate().also {
+                if (it === original || it.callback != null || references?.containsKey(it) == true ||
+                    previous?.containsKey(it) == true) throw LuaError(message)
+            }
+        } else original
+        references?.put(drawable, true)
+        return drawable
     }
 
     val id: Map<String, Int> get() = ids
@@ -152,7 +221,7 @@ class LuaLayout(private val initialContext: Context) {
                     "布局表内容: ${layout.checktable().dump()}"
             )
         }
-        val view = viewFactory.create(viewClass, layout)
+        val view = atDiagnosticSite(layout, "1") { viewFactory.create(viewClass, layout) }
         decorate("onCreated", view, layout)
         val nativeView: View? = try {
             view.touserdata(View::class.java)
@@ -169,6 +238,16 @@ class LuaLayout(private val initialContext: Context) {
         lp = paramsApplier.create(lp)
         // 首遍收集 margin/padding 原值，结束时一次应用（不再二次 layout["…"]）
         val box = LayoutParamsApplier.Box()
+        val boxKeys = if (diagnosticCallback == null) null else ArrayList<String>()
+        val readBoxDimension: ((String, LuaValue) -> Int?)? = if (boxKeys == null || strictPreview()) null
+        else { key, value ->
+            try {
+                atDiagnosticSite(layout, key) { values.toLayoutSize(value) }
+            } catch (e: Exception) {
+                reportDiagnostic(layout, key, errorDetail(e))
+                null
+            }
+        }
         try {
             var key = NIL
             var next: Varargs
@@ -187,14 +266,13 @@ class LuaLayout(private val initialContext: Context) {
                     } else if (key.isstring()) {
                         val keyString = key.asString()
                         val value = next.secondArg()
-                        when {
-                            box.accept(keyString, value) -> Unit
-                            keyString.startsWith("layout_") -> paramsApplier.applyLayoutParam(keyString, value, lp)
-                            else -> applyAttribute(keyString, value, view, nativeView, env, key)
+                        if (box.accept(keyString, value)) {
+                            boxKeys?.add(keyString)
+                        } else atDiagnosticSite(layout, keyString) {
+                            if (keyString.startsWith("layout_")) paramsApplier.applyLayoutParam(keyString, value, lp)
+                            else applyAttribute(keyString, value, view, nativeView, env, key)
                         }
                     }
-                } catch (e: LuaError) {
-                    reportAttrError(layout, viewClass, next, e)
                 } catch (e: Exception) {
                     reportAttrError(layout, viewClass, next, e)
                 }
@@ -202,22 +280,25 @@ class LuaLayout(private val initialContext: Context) {
 
             if (box.hasMargin) {
                 try {
-                    paramsApplier.applyMargins(box, lp)
+                    paramsApplier.applyMargins(box, lp, readBoxDimension)
                 } catch (e: Exception) {
-                    luaContext.sendError("loadlayout margin 解析错误 ${layoutIdTag(layout)}", e)
+                    reportBoxError(layout, boxKeys, "margin", "layout_margin", e)
                 }
             }
 
             assignLayoutParams(view, nativeView, lp)
             if (box.hasPadding) {
                 try {
-                    paramsApplier.applyPadding(box, nativeView ?: view.toView())
+                    paramsApplier.applyPadding(box, nativeView ?: view.toView(), readBoxDimension)
                 } catch (e: Exception) {
-                    luaContext.sendError("loadlayout padding 解析错误 ${layoutIdTag(layout)}", e)
+                    reportBoxError(layout, boxKeys, "padding", "padding", e)
                 }
             }
         } catch (e: Exception) {
-            luaContext.sendError("loadlayout 布局错误 ${layoutIdTag(layout)}", e)
+            if (strictPreview()) throw e
+            if (!reportDiagnostic(layout, "<layout>", errorDetail(e))) {
+                luaContext.sendError("loadlayout 布局错误 ${layoutIdTag(layout)}", e)
+            }
         }
         decorate("onLoaded", view, layout)
         return view
@@ -250,22 +331,35 @@ class LuaLayout(private val initialContext: Context) {
         next: Varargs,
         e: Exception
     ) {
+        val detail = errorDetail(e)
+        if (!strictPreview() && reportDiagnostic(layout, next.firstArg().tojstring(), detail)) return
         val viewId = layout["id"].let {
             if (it.isstring()) it.asString() else viewClass.toString()
         }
-        val root = e as? Throwable ?: return
-        val cause = root.cause
-        val detail = buildString {
-            append(root.message ?: root.javaClass.simpleName)
-            if (cause != null && cause !== root) {
+        val message = "loadlayout 属性错误 [$viewId] ${next.firstArg()}=${next.secondArg()}: $detail"
+        if (strictPreview()) throw LuaError(message)
+        luaContext.sendError(message, e)
+    }
+
+    private fun reportBoxError(layout: LuaValue, keys: List<String>?, section: String, prefix: String, e: Exception) {
+        if (strictPreview()) throw LuaError("loadlayout: $section ${layoutIdTag(layout)}: ${e.message}")
+        if (keys == null) {
+            luaContext.sendError("loadlayout $section 解析错误 ${layoutIdTag(layout)}", e)
+        } else {
+            val detail = errorDetail(e)
+            for (key in keys) if (key.startsWith(prefix)) reportDiagnostic(layout, key, detail)
+        }
+    }
+
+    private fun errorDetail(e: Exception): String {
+        val cause = e.cause
+        return buildString {
+            append(e.message ?: e.javaClass.simpleName)
+            if (cause != null && cause !== e) {
                 append(" | cause: ")
                 append(cause.message ?: cause.javaClass.simpleName)
             }
         }
-        luaContext.sendError(
-            "loadlayout 属性错误 [$viewId] ${next.firstArg()}=${next.secondArg()}: $detail",
-            e
-        )
     }
 
     private fun addChild(
@@ -332,6 +426,12 @@ class LuaLayout(private val initialContext: Context) {
     ) {
         fun requireView(): View = nativeView ?: view.toView()
         var tValue = rawValue
+        if ((projectDirectory != null || decorationHooks != null) && keyString != "src" && keyString != "background" &&
+            rawValue.isuserdata(Drawable::class.java)) {
+            val drawable = rawValue.touserdata(Drawable::class.java) as Drawable
+            val prepared = drawableForView(drawable)
+            if (prepared !== drawable) tValue = prepared.toLuaValue()
+        }
 
         when (keyString) {
             "style", "styleAttr", "styleRes", "theme" -> return
@@ -651,7 +751,7 @@ class LuaLayout(private val initialContext: Context) {
             "background" -> {
                 when {
                     tValue.isuserdata(Drawable::class.java) ->
-                        view.jset("background", tValue.touserdata(Drawable::class.java))
+                        view.jset("background", drawableForView(tValue.touserdata(Drawable::class.java) as Drawable))
                     tValue.isuserdata(Bitmap::class.java) -> {
                         val bmp = tValue.touserdata(Bitmap::class.java) as Bitmap
                         view.jset(
@@ -665,8 +765,9 @@ class LuaLayout(private val initialContext: Context) {
                         val str = tValue.asString().trim()
                         when {
                             str.isEmpty() -> { /* ignore */ }
-                            str.startsWith("#") || str.startsWith("?") ->
-                                requireView().setBackgroundColor(values.toColorIntValue(tValue))
+                             str.startsWith("#") || str.startsWith("?") ->
+                                 requireView().setBackgroundColor(values.toColorIntValue(tValue))
+                             projectDirectory != null -> srcLoader.apply(tValue, requireView(), view, background = true)
                             else -> view.jset(
                                 "background",
                                 LuaBitmapDrawable(luaContext, str)

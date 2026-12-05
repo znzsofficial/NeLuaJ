@@ -1,7 +1,6 @@
 local _M = {}
 local bindClass = luajava.bindClass
 local newInstance = luajava.newInstance
-local table = table
 local find = table.find
 local remove = table.remove
 local insert = table.insert
@@ -12,34 +11,15 @@ local type = type
 local ipairs = ipairs
 local tostring = tostring
 local tonumber = tonumber
-local loadlayout2 = require "activities.layouthelper.LayoutHelperActivity$loadlayout"
--- require 会从已经载入的里面取，所以不用担心卡顿
+local loadLegacyLayout = require "activities.layouthelper.LayoutHelperActivity$legacyloadlayout"
 local MaterialAlertDialogBuilder = bindClass "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 local String = bindClass "java.lang.String"
 local ExpandableListView = newInstance("android.widget.ExpandableListView",activity)
-local ExpandableListDialog = MaterialAlertDialogBuilder(activity)
+local expandableListDialog
 local ArrayExpandableListAdapter = bindClass "com.androlua.adapter.ArrayExpandableListAdapter"
-
-import "androidx.appcompat.widget.*"
 
 local dialog = MaterialAlertDialogBuilder(activity)
 local dialog_title
-
-setmetatable(_M,{
-  __newindex = function(self,key,value)
-    local f = function(...)
-      dialog.setTitle(key)
-      dialog_title = key
-      value(...)
-    end
-    rawset(self,key,f)
-  end,
-  __index = function(self,key)
-    dialog.setTitle(key)
-    dialog_title = key
-    return ChooseTypeSetMethodParameterDialog(key)
-  end
-})
 
 local getCurrentView = function()
   return LayoutHelperActivity.data.current_view
@@ -84,9 +64,7 @@ local recreateMethods = {
 }
 
 local refreshLayout = function()
-  activity.setContentView(loadlayout2(
-  LayoutHelperActivity.data.current_layout_table,{}
-  ))
+  activity.setContentView(loadLegacyLayout(LayoutHelperActivity.data.current_layout_table, {}))
 end
 
 local canApplyDirectly = function(method, parameter)
@@ -197,46 +175,39 @@ local notSupported = function()
   print(old_res.string.not_support)
 end
 
-local unknownType
+local parameterTypes = { "string", "number", "boolean" }
+local parameterEditors = {
+  string = setStringParameterMethod,
+  number = setNumberParameterMethod,
+  boolean = setBooleanParameterMethod,
+}
 
-ChooseTypeSetMethodParameterDialog = function(method)
-
-  local t = {
-    "string",
-    "number",
-    "boolean"
-  }
-
-  local func = {
-    string = setStringParameterMethod,
-    number = setNumberParameterMethod,
-    boolean = setBooleanParameterMethod
-  }
-
-  setmetatable(func,{
-    __index = function(self,key)
-      if key=="nil" then
-
-        unknownType = function()
-          dialog.setItems(t,function(dialog,position)
-            func[t[position+1]](dialog_title)
-          end)
-          .show()
-        end
-
-        return unknownType
-
-       else
-        return notSupported
-      end
-    end
-  })
-
-  local tag = type(getCurrentViewTag()[method])
-
-  return func[tag]
-
+local function getParameterEditor(method)
+  local kind = type(getCurrentViewTag()[method])
+  if kind ~= "nil" then return parameterEditors[kind] or notSupported end
+  return function()
+    dialog.setItems(parameterTypes,function(_,position)
+      parameterEditors[parameterTypes[position+1]](method)
+    end)
+    .show()
+  end
 end
+
+setmetatable(_M,{
+  __newindex = function(self,key,value)
+    local function action(...)
+      dialog.setTitle(key)
+      dialog_title = key
+      value(...)
+    end
+    rawset(self,key,action)
+  end,
+  __index = function(_,key)
+    dialog.setTitle(key)
+    dialog_title = key
+    return getParameterEditor(key)
+  end
+})
 
 --------------------
 
@@ -250,7 +221,6 @@ local w_h = function()
 
   dialog.setItems(t,function(alert_dialog,position)
 
-    local tag = getCurrentViewTag()
     local item = t[position+1]
 
     if item == "Fixed size..." then
@@ -416,18 +386,25 @@ _M["•"..old_res.string.delete] = function()
   old_res.string.confirm_delete:format(view.class.getSimpleName())
   )
   .setPositiveButton(old_res.string.delete,function()
-    local gp=view.getParent().Tag
-    if gp==nil then
+    local parent = view.getParent()
+    local children = parent and parent.Tag
+    if children == nil then
       print(old_res.string.already_topview)
       return
     end
-    for k,v in ipairs(gp) do
-      if v==view.Tag then
-        remove(gp,k)
-        break
+    local tag = view.Tag
+    for index, child in ipairs(children) do
+      if rawequal(child, tag) then
+        remove(children, index)
+        try
+          refreshLayout()
+         catch(e)
+          insert(children, index, child)
+          showErrorDialog(e)
+        end
+        return
       end
     end
-    activity.setContentView(loadlayout2(LayoutHelperActivity.data.current_layout_table,{}))
   end)
   .setNegativeButton(android.R.string.cancel,nil)
   .show()
@@ -435,10 +412,13 @@ _M["•"..old_res.string.delete] = function()
 end
 
 _M["•"..old_res.string.add] = function()
-  ExpandableListDialog = ExpandableListDialog.setTitle(dialog_title)
-  .setView(ExpandableListView)
-  .show()
-  .create()
+  if not expandableListDialog then
+    expandableListDialog = MaterialAlertDialogBuilder(activity)
+    .setTitle(dialog_title)
+    .setView(ExpandableListView)
+    .create()
+  end
+  expandableListDialog.show()
 end
 --
 
@@ -519,16 +499,18 @@ end
 ExpandableListView.setAdapter(mAdapter)
 
 ExpandableListView.onChildClick=function(view,item,parent_position,child_position)
+  expandableListDialog.dismiss()
   local class = classes[wds[parent_position+1][child_position+1]]
+  if not class then return true end
   local tag = getCurrentViewTag()
   insert(tag,{class})
   try
-    activity.setContentView(loadlayout2(LayoutHelperActivity.data.current_layout_table,{}))
+    refreshLayout()
    catch(e)
     remove(tag)
     showErrorDialog(e)
   end
-  ExpandableListDialog.hide()
+  return true
 end
 --
 _M["•"..old_res.string.parent_view] = function()
@@ -557,11 +539,5 @@ _M["•"..old_res.string.child_view] = function()
   end)
   .show()
 end
---
---[[_M["•"..old_res.string.other_methods] = function()
-  
-end]]
---
-collectgarbage("collect")
 
 return _M

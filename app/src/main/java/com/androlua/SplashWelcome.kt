@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -43,7 +44,10 @@ class SplashWelcome : ComponentActivity() {
             LuaApplication.instance.setSharedData("UnZiped", false)
             lifecycleScope.launch {
                 val ok = withContext(Dispatchers.IO) {
-                    runCatching { unApk("assets/", localDir) }
+                    runCatching {
+                        unApk("assets/", localDir)
+                        removeRetiredBundledAssets(File(localDir))
+                    }
                         .onFailure { Log.e(TAG, "unApk failed", it) }
                         .isSuccess
                 }
@@ -245,5 +249,26 @@ class SplashWelcome : ComponentActivity() {
     companion object {
         private const val TAG = "SplashWelcome"
         private const val BUFFER_SIZE = 16 * 1024
+    }
+}
+
+// Upgrades overwrite packaged assets but do not otherwise remove old files.
+private val retiredBundledAssets = listOf(
+    Triple("libs/JavaEditor.dex", 141_524L, "57476a0604f3a18c659ee321f885e4575e1903a900e5bb11aaa5bd1439aa24f2"),
+    Triple("libs/LuaString.dex", 2_416L, "77d036c389a2e27e9095250d4031f21af841390bf124f3d111c42519c2e521a7"),
+    Triple("activities/java/JavaEditorActivity.lua", 1_508L, "c712ecef0c9ddb11de53731546907d4cb9884cb95fc66fbba6eb70b9f642d617"),
+    Triple("res/layout/java_layout.lua", 92L, "069bb714940181009b70ab532576cd8c3e3fed9d7b760323004ce166791d9913"),
+)
+
+internal fun removeRetiredBundledAssets(root: File) {
+    val directory = root.canonicalFile
+    for ((path, size, expectedHash) in retiredBundledAssets) {
+        val target = File(directory, path)
+        if (!target.isFile || target.length() != size || target != target.canonicalFile) continue
+        val hash = MessageDigest.getInstance("SHA-256").digest(target.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        if (hash == expectedHash && !target.delete() && target.exists()) {
+            throw IOException("Cannot remove retired bundled asset: $path")
+        }
     }
 }

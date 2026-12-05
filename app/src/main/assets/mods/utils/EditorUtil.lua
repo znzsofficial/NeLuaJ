@@ -372,6 +372,32 @@ local function noteEmptySave()
     end)
 end
 
+local function writeText(path, text, expectedVersion, token)
+    local ok, result = pcall(function()
+        return decode(storage().saveText(token or "", path, text, expectedVersion))
+    end)
+    if not ok then return nil, tostring(result) end
+    if type(result) ~= "table" then return nil, "save_rejected" end
+    return result
+end
+
+local function committedVersion(result, path)
+    -- This version belongs to the commit, independent of a subsequent read.
+    local version = result.version
+    for _, change in ipairs(result.changes or {}) do
+        if change.path == path then version = change.afterVersion or change.version or (change.after and change.after.version) or version end
+    end
+    return version
+end
+
+local function noteSave(path, text, editor)
+    if #text == 0 then noteEmptySave() end
+    local selectionEnd = editor.getSelectionEnd()
+    Session.setCursor(path, selectionEnd)
+    this.setSharedData("lastFile", path)
+    this.setSharedData("lastSelect", selectionEnd)
+end
+
 --- 返回 nil（无法保存）、"same"（不用写）或写入是否成功。
 --- 只写当前缓冲区对应的文件。非空文件读成空时拒绝覆盖。
 function _M.save(path, str, editor, token)
@@ -391,18 +417,12 @@ function _M.save(path, str, editor, token)
 
     Session.observeText(str)
     if loadedPath ~= path or not diskVersion then return false, "missing_baseline" end
-    local ok, result = pcall(function()
-        return decode(storage().saveText(token or "", path, str, diskVersion))
-    end)
-    if not ok then return false, tostring(result) end
+    local result, reason = writeText(path, str, diskVersion, token)
+    if not result then return false, reason end
     if result.outcome ~= "committed" and result.outcome ~= "unchanged" then
         return false, result.error or "save_rejected"
     end
-    -- The version must belong to the committed text, not to a later observe.
-    local version = result.version
-    for _, change in ipairs(result.changes or {}) do
-        if change.path == path then version = change.afterVersion or change.version or (change.after and change.after.version) or version end
-    end
+    local version = committedVersion(result, path)
     if not version then
         local value = observe(path)
         if value and value.text == str then version = value.version end
@@ -411,11 +431,106 @@ function _M.save(path, str, editor, token)
     loadedPath, loadedText = path, str
     if result.outcome == "unchanged" then return "same" end
 
-    if #str == 0 then noteEmptySave() end
-    local selectionEnd = editor.getSelectionEnd()
-    Session.setCursor(path, selectionEnd)
-    this.setSharedData("lastFile", path)
-    this.setSharedData("lastSelect", selectionEnd)
+    noteSave(path, str, editor)
+    return true
+end
+
+function _M.captureLayoutEdit()
+    local path = Session.current()
+    if not path or loadedPath ~= path or not diskVersion or not mLuaEditor then return nil end
+    local text = editorText(mLuaEditor)
+    if text ~= loadedText then return nil end
+    local snapshot = Session.identity(text)
+    snapshot.text, snapshot.diskVersion, snapshot.cursor = text, diskVersion, mLuaEditor.getSelectionEnd()
+    return snapshot
+end
+
+local function layoutEditor(snapshot, version)
+    local editor = mLuaEditor
+    if not editor or not Session.isBinding(snapshot) or loadedPath ~= snapshot.path
+        or type(version) ~= "string" or version ~= snapshot.diskVersion or diskVersion ~= version then
+        return nil
+    end
+    local text = editorText(editor)
+    local revision = Session.observeText(text)
+    if text == snapshot.text and revision == snapshot.bufferRevision then return editor end
+end
+
+--- Jump to a one-based line in the launch source, using the editor's UTF-16 offset.
+function _M.openLayoutSource(snapshot, version, line)
+    local editor = layoutEditor(snapshot, version)
+    if not editor or type(line) ~= "number" or line < 1 or line % 1 ~= 0 then return false end
+    local actual = observe(snapshot.path)
+    if not actual or actual.version ~= version or actual.text ~= snapshot.text then return false end
+    if layoutEditor(snapshot, version) ~= editor then return false end
+    local start, source = 1, snapshot.text
+    for _ = 2, line do
+        local at = source:find("[\r\n]", start)
+        if not at then return false end
+        local pair = source:sub(at, at + 1)
+        start = at + ((pair == "\r\n" or pair == "\n\r") and 2 or 1)
+    end
+    local prefix = source:sub(1, start - 1)
+    local _, continuationBytes = prefix:gsub("[\128-\191]", "")
+    local _, supplementaryCharacters = prefix:gsub("[\240-\244]", "")
+    _M.setSelection(#prefix - continuationBytes + supplementaryCharacters, editor)
+    return true
+end
+
+--- Apply the reviewed source to the same saved binding. Never select another tab.
+function _M.applyLayoutEdit(snapshot, version, text)
+    local editor = layoutEditor(snapshot, version)
+    if not editor or type(text) ~= "string" or #text > 128 * 1024 then return false, "stale" end
+    local path, before = snapshot.path, snapshot.text
+    if text == before then
+        local actual = observe(path)
+        if actual and actual.version == version and actual.text == before then return true end
+        return false, "stale"
+    end
+
+    -- The candidate is not the editor buffer yet. A rejected write must leave its revision alone.
+    local cursor = editor.getSelectionEnd()
+    local result = writeText(path, text, version)
+    if not result then return false, "save_failed" end
+    local publishedVersion
+    if result.outcome == "committed" or result.outcome == "unchanged" then
+        publishedVersion = committedVersion(result, path)
+    elseif result.outcome ~= "partial" then
+        local code = type(result.error) == "table" and tostring(result.error.code):upper()
+        if code == "CONFLICT" then return false, "stale" end
+        if code == "LOCK_REQUIRED" or code == "BUSY" then return false, "busy" end
+        return false, "save_failed"
+    end
+
+    -- The writer can report a late failure after its atomic move, or another writer can
+    -- replace a committed file before the editor refresh. Check the actual source first.
+    local actual = observe(path)
+    if not actual then
+        if publishedVersion then return true, "refresh_pending", publishedVersion end
+        return false, "save_failed"
+    end
+    if actual.text ~= text or (publishedVersion and actual.version ~= publishedVersion) then return false, "stale" end
+
+    -- replaceText is one undo batch in LuaEditor. Keep the caret and the tab.
+    local ok, refreshed = pcall(function()
+        if layoutEditor(snapshot, version) ~= editor then return false end
+        pcall(function() editor.replaceText(0, editor.getText().length(), text) end)
+        local shown = editorText(editor)
+        if shown == before then
+            editor.setText(text)
+            shown = editorText(editor)
+        end
+        Session.observeText(shown)
+        return shown == text
+    end)
+    if not ok or not refreshed then
+        -- Keep a stale save baseline if the editor failed to adopt the committed source.
+        -- Auto-save must not be able to overwrite it with the old buffer.
+        return true, "refresh_pending", actual.version
+    end
+    loadedText, diskVersion = text, actual.version
+    pcall(function() editor.setSelection(math.min(cursor, editor.getText().length())) end)
+    if result.outcome ~= "unchanged" then pcall(noteSave, path, text, editor) end
     return true
 end
 
@@ -472,6 +587,15 @@ function _M.finishExternalWrite(snapshot, target, force, expectedVersion)
     if not selected then return false, tostring(err) end
     pcall(function() mLuaEditor.setSelection(snapshot.cursor or 0) end)
     return true
+end
+
+function _M.reloadLayoutEdit(snapshot, publishedVersion)
+    if not Session.isBinding(snapshot) or type(publishedVersion) ~= "string" then
+        return false, res.string.layout_helper_source_changed
+    end
+    -- A later editor change must be preserved as a draft, and a newer disk version
+    -- must not be treated as the source that was approved in the layout helper.
+    return _M.finishExternalWrite(snapshot, nil, true, publishedVersion)
 end
 
 local function within(path, root)

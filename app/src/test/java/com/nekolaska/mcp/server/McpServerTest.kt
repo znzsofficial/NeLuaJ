@@ -113,15 +113,20 @@ class McpServerTest {
             override fun callWithRequestId(requestId: Any, name: String, args: JSONObject): JSONObject {
                 val error = args.getBoolean("fail")
                 val text = if (error) "文件版本已变化，请重新读取" else "Ready"
-                return JSONObject().put("isError", error).put("content", JSONArray().put(
+                val result = JSONObject().put("isError", error).put("content", JSONArray().put(
                     JSONObject().put("type", "text").put("text", text)
                 ))
+                if (error) result.put("structuredContent", JSONObject().put("error", JSONObject().put("code", "CONFLICT")))
+                return result
             }
         }
-        val host = McpServerHost(token, responding, 0)
+        val traces = ConcurrentLinkedQueue<McpServerHost.ToolReply>()
+        val recorded = CountDownLatch(4)
+        val host = McpServerHost(token, responding, 0, recordToolReply = { traces.add(it); recorded.countDown() })
         host.start()
         try {
             val sessionId = initializeSession(host)
+            val expectedStates = mutableMapOf<String, Boolean>()
             for (gzip in listOf(false, true)) {
                 for (fail in listOf(false, true)) {
                     val id = "call-$gzip-$fail"
@@ -137,6 +142,7 @@ class McpServerTest {
                     assertEquals(body.toByteArray(Charsets.UTF_8).size.toString(), headers["content-length"])
                     assertFalse(headers.containsKey("transfer-encoding"))
                     assertFalse(headers.containsKey("content-encoding"))
+                    expectedStates[checkNotNull(headers[McpServerHost.TRACE_HEADER.lowercase()])] = fail
                     val envelope = JSONObject(body)
                     assertEquals(id, envelope.getString("id"))
                     val result = envelope.getJSONObject("result")
@@ -144,6 +150,15 @@ class McpServerTest {
                     val expected = if (fail) "文件版本已变化，请重新读取" else "Ready"
                     assertEquals(expected, result.getJSONArray("content").getJSONObject(0).getString("text"))
                 }
+            }
+            assertTrue(recorded.await(2, TimeUnit.SECONDS))
+            assertEquals(4, expectedStates.size)
+            for (trace in traces) {
+                val fail = expectedStates.getValue(trace.traceId)
+                assertEquals(200, trace.httpStatus)
+                assertEquals(!fail, trace.success)
+                assertEquals(if (fail) "CONFLICT" else null, trace.errorCode)
+                assertFalse(trace.deadlineReached)
             }
         } finally { host.stop() }
     }
@@ -348,7 +363,10 @@ class McpServerTest {
                 return JSONObject().put("content", JSONArray())
             }
         }
-        val host = McpServerHost(token, blocking, 0, maxConnections = 1, requestTimeoutMillis = 500)
+        val traces = ConcurrentLinkedQueue<McpServerHost.ToolReply>()
+        val recorded = CountDownLatch(1)
+        val host = McpServerHost(token, blocking, 0, maxConnections = 1, requestTimeoutMillis = 500,
+            recordToolReply = { traces.add(it); recorded.countDown() })
         host.start()
         try {
             val thread = Thread { try { exchange(host, request("tools/call", JSONObject().put("name", "echo"))) } catch (_: Exception) { } }
@@ -365,6 +383,11 @@ class McpServerTest {
                 excess.soTimeout = 1500
                 assertEquals(-1, excess.getInputStream().read())
             }
+            release.countDown()
+            assertTrue(recorded.await(2, TimeUnit.SECONDS))
+            val trace = traces.single()
+            assertEquals("echo", trace.tool)
+            assertTrue(trace.deadlineReached)
         } finally { release.countDown(); host.stop() }
     }
 }

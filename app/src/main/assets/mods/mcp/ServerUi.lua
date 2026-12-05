@@ -208,12 +208,19 @@ function M.show()
         local timestamp = tonumber(tostring(entry.optLong("time", 0))) or 0
         local time = timestamp > 0 and os.date("%H:%M:%S", math.floor(timestamp / 1000)) or ""
         local success = entry.optBoolean("success", false)
+        local deadlineReached = entry.optBoolean("deadlineReached", false)
+        local trace = tostring(entry.optString("traceId", ""))
+        local code = tostring(entry.optString("errorCode", ""))
+        local detail = time .. (time ~= "" and " · " or "") .. (success and S.mcp_call_success or S.mcp_call_failed)
+        if deadlineReached then detail = detail .. " · " .. S.mcp_call_deadline end
+        if entry.has("httpStatus") then detail = detail .. " · HTTP " .. tostring(entry.optLong("httpStatus", 0)) end
+        if code ~= "" then detail = detail .. " · " .. code end
+        if trace ~= "" then detail = detail .. " · #" .. trace:sub(1, 8) end
         views.recent.addView(loadlayout({ Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
           paddingTop = "4dp", paddingBottom = "8dp",
           { Text, text = tostring(entry.optString("tool", "")), textSize = "14sp", textColor = onSurface,
             layout_width = "match", layout_height = "wrap" },
-          { Text, text = time .. (time ~= "" and " · " or "") .. (success and S.mcp_call_success or S.mcp_call_failed),
-            textSize = "12sp", textColor = success and muted or colors.getColorError(),
+          { Text, text = detail, textSize = "12sp", textColor = success and muted or colors.getColorError(),
             layout_width = "match", layout_height = "wrap" },
         }))
       end

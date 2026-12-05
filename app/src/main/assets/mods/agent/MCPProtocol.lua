@@ -79,7 +79,7 @@ end
 
 function M.argumentSnapshot(args, raw)
   if raw ~= nil then
-    local values = Json.decode(raw, 1024 * 1024, true)
+    local values = Json.decode(raw, Json.ARGUMENT_LIMIT, true)
     if not Json.isObject(values) then return nil, "MCP_INVALID_ARGUMENTS" end
     return { values = values, raw = raw }
   end

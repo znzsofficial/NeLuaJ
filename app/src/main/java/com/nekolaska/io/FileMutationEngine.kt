@@ -1117,12 +1117,37 @@ object FileMutationEngine {
         boundary?.checkBinding(storageDir, boundary.scopeId)
         boundary?.directory?.requireActive()
         val root = if (boundary == null) storage(storageDir) else path(storageDir)
-        val p = journalPath(root, transactionId)
-        if (!Files.exists(p)) return "null"
-        val j = readJournal(p, boundary)
+        val j = findJournal(root, transactionId, boundary) ?: return "null"
         val answer = j.optJSONObject("result") ?: actualEffects(j, result(transactionId, j.getString("scopeId"), "partial", j.getString("state")), boundary)
         boundary?.directory?.requireActive()
         return answer.toString()
+    }
+
+    /** Inspect only the existing reservation or journal; never acquire a writer or run recovery. */
+    @Synchronized internal fun getResultByRequestId(storageDir: String, requestId: String, boundary: ScopedFileMutationBackend): JSONObject? {
+        val scope = boundary.scopeId
+        boundary.checkBinding(storageDir, scope)
+        boundary.directory.requireActive()
+        if (requestId.isBlank()) fail("INVALID_REQUEST", "Request ID is required")
+        val root = path(storageDir)
+        val tx = externalId(scope, requestId)
+        val journal = findJournal(root, tx, boundary)
+        val answer = if (journal != null) {
+            // A live file may have changed since the request. Report only the journal's recorded state.
+            journal.optJSONObject("result") ?: obj("found" to true, "transactionId" to tx, "status" to "result_pending",
+                "commitState" to journal.getString("state"), "recoveryRequired" to true)
+        } else if (Files.exists(reservationPath(root, tx), NOFOLLOW_LINKS)) {
+            val record = reservation(root, tx, scope)
+            val status = if (record.getString("ownerToken") == owner) "pending" else "interrupted"
+            obj("found" to true, "transactionId" to tx, "status" to status)
+        } else null
+        boundary.directory.requireActive()
+        return answer
+    }
+
+    private fun findJournal(root: Path, transactionId: String, boundary: ScopedFileMutationBackend?): JSONObject? {
+        val p = journalPath(root, transactionId)
+        return if (Files.exists(p)) readJournal(p, boundary) else null
     }
 
     /** Durable UI replay source, including compacted result tombstones. The Lua service

@@ -1,6 +1,7 @@
 import com.android.build.api.dsl.Packaging
 import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.tasks.Jar
+import org.gradle.jvm.toolchain.JavaToolchainService
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -138,10 +139,61 @@ val runtimeTakeoverExcludes = runtimeTakeoverClasses.flatMap {
     listOf("$it.class", "$it\$*.class")
 }
 val runtimeBaseJar = layout.projectDirectory.file("libs/luajpp_nocglib.jar")
+val runtimePatchClasspath by configurations.creating {
+    isCanBeConsumed = false
+    isCanBeResolved = true
+}
+val runtimePatchToolchains = extensions.getByType<JavaToolchainService>()
+val runtimePatchLauncher = runtimePatchToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(17)) }
+val compileRuntimePatch = tasks.register<JavaCompile>("compileRuntimePatch") {
+    source(rootProject.fileTree("gradle/runtime-patch/src/main/java") { include("**/*.java") })
+    classpath = runtimePatchClasspath
+    destinationDirectory.set(layout.buildDirectory.dir("runtime-patch/classes"))
+    javaCompiler.set(runtimePatchToolchains.compilerFor { languageVersion.set(JavaLanguageVersion.of(17)) })
+    options.release.set(17)
+    options.encoding = "UTF-8"
+}
+val patchedRuntimeJar = layout.buildDirectory.file("runtime-patch/luajpp_nocglib_patched.jar")
+val patchLuajppRuntime = tasks.register<JavaExec>("patchLuajppRuntime") {
+    group = "build"
+    description = "Apply maintenance patches to the pinned Android LuaJ++ runtime JAR."
+    mainClass.set("neluaj.build.runtime.RuntimeJarPatch")
+    classpath = files(compileRuntimePatch.flatMap { it.destinationDirectory }, runtimePatchClasspath)
+    javaLauncher.set(runtimePatchLauncher)
+    inputs.file(runtimeBaseJar).withPathSensitivity(PathSensitivity.NONE)
+    outputs.file(patchedRuntimeJar)
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf("--app", runtimeBaseJar.asFile.absolutePath, patchedRuntimeJar.get().asFile.absolutePath)
+    })
+}
+val compilerRuntimeJar = providers.gradleProperty("luajppCompilerJar").map(rootProject::file)
+    .orElse(rootProject.layout.projectDirectory.file("tests/libs/luajpp.jar").asFile)
+val compilerOverlay = providers.gradleProperty("luajppCompilerOverlay").map(String::toBoolean).orElse(false)
+val patchedCompilerJar = layout.buildDirectory.file(compilerOverlay.map { overlay ->
+    if (overlay) "runtime-patch/luajpp-try-transfer.jar" else "runtime-patch/luajpp-compiler-patched.jar"
+})
+tasks.register<JavaExec>("patchLuajppCompilerJar") {
+    group = "build"
+    description = "Generate a patched desktop or Builder compiler JAR from a supported baseline."
+    mainClass.set("neluaj.build.runtime.RuntimeJarPatch")
+    classpath = files(compileRuntimePatch.flatMap { it.destinationDirectory }, runtimePatchClasspath)
+    javaLauncher.set(runtimePatchLauncher)
+    inputs.file(compilerRuntimeJar).withPathSensitivity(PathSensitivity.NONE)
+    inputs.property("overlay", compilerOverlay)
+    outputs.file(patchedCompilerJar)
+    argumentProviders.add(CommandLineArgumentProvider {
+        listOf(
+            if (compilerOverlay.get()) "--overlay" else "--compiler",
+            compilerRuntimeJar.get().absolutePath,
+            patchedCompilerJar.get().asFile.absolutePath
+        )
+    })
+}
 val filteredLuajppJar = tasks.register<Jar>("filteredLuajppJar") {
+    dependsOn(patchLuajppRuntime)
     archiveFileName.set("luajpp_nocglib_without_luajava.jar")
     destinationDirectory.set(layout.buildDirectory.dir("filtered-libs"))
-    from(zipTree(runtimeBaseJar)) {
+    from(patchedRuntimeJar.map { zipTree(it.asFile) }) {
         exclude(runtimeTakeoverExcludes)
     }
 }
@@ -190,9 +242,13 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
 // while the desktop JVM used for local unit tests requires verification to be disabled.
 tasks.withType<Test>().configureEach {
     jvmArgs("-noverify")
+    inputs.file(runtimeBaseJar).withPathSensitivity(PathSensitivity.NONE)
+    systemProperty("neluaj.luaRuntimeBaseline", runtimeBaseJar.asFile.absolutePath)
+    systemProperty("neluaj.luaRuntimeTakeovers", runtimeTakeoverClasses.sorted().joinToString(","))
 }
 
 dependencies {
+    runtimePatchClasspath(libs.asm.tree)
     implementation(fileTree("libs") {
         include("*.jar")
         exclude("luajpp_nocglib.jar")
@@ -206,6 +262,7 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    testImplementation(libs.asm.tree)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.espresso.core)
 

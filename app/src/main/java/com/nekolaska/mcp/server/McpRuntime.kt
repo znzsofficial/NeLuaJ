@@ -36,8 +36,8 @@ object McpRuntime {
             val host = mutations
             val credential = if (requireToken) newToken() else ""
             val backend = McpProjectBackend(authorization, host.storageDir, { name, args, cancelled -> host.execute(name, args, cancelled) },
-                { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } }, ::record)
-            val server = McpServerHost(credential, backend, requireToken = requireToken)
+                { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } })
+            val server = McpServerHost(credential, backend, requireToken = requireToken, recordToolReply = ::record)
             server.start()
             session = Session(authorization, host, server, credential, agentRoot, app, requireToken)
             lastError = null
@@ -92,8 +92,10 @@ object McpRuntime {
                 }))).toString(2)
     }
 
-    private fun record(name: String, success: Boolean) = synchronized(recent) {
-        recent.addFirst(JSONObject().put("tool", name).put("success", success).put("time", System.currentTimeMillis()))
+    private fun record(reply: McpServerHost.ToolReply) = synchronized(recent) {
+        recent.addFirst(JSONObject().put("tool", reply.tool).put("success", reply.success).put("time", System.currentTimeMillis())
+            .put("traceId", reply.traceId).put("httpStatus", reply.httpStatus).put("errorCode", reply.errorCode)
+            .put("deadlineReached", reply.deadlineReached))
         while (recent.size > 20) recent.removeLast()
     }
 

@@ -13,7 +13,6 @@ local CATALOG = {
   { id = "check_error", titleKey = "check_error" },
   { id = "compile", titleKey = "compile" },
   { id = "analysis_import", titleKey = "analysis_import" },
-  { id = "java_editor", titleKey = "java_editor" },
   { id = "layout_helper", titleKey = "layout_helper" },
   { id = "api", titleKey = "api_title" },
   { id = "resource", titleKey = "resource_browser" },
@@ -42,9 +41,6 @@ end
 
 function _M.resolveTitle(item)
   if not item then return "" end
-  if item.titleKey == "java_editor" then
-    return "Java" .. res.string.editor
-  end
   local t = res.string[item.titleKey]
   if t and t ~= "" then return t end
   return item.id

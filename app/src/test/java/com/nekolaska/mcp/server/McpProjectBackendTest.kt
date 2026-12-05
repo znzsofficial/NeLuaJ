@@ -56,6 +56,62 @@ class McpProjectBackendTest {
         assertTrue(backend.call("server_info", JSONObject().put("unknown", true)).getBoolean("isError"))
     }
 
+    @Test fun originalRequestLookupIsScopedAndDoesNotReplayTheWrite() {
+        val base = temporary.root.toPath().toRealPath()
+        val scope = McpProjectRegistry(Files.createDirectory(base.resolve("project")).toString(), true)
+        val storage = base.resolve("history").toString()
+        fun backend(project: McpProjectRegistry) = McpProjectBackend(project, storage,
+            { _, _, _ -> error("Lookup must not dispatch a write") }, { "docs" })
+        val subject = backend(scope)
+        fun args(key: String, value: String, project: McpProjectRegistry = scope) =
+            JSONObject().put("projectHandle", project.handle).put(key, value)
+        fun lookup(request: JSONObject) = successful(subject.call("get_transaction", request))
+        val requestId = "original write"
+        val original = args("requestId", requestId)
+        assertFalse(lookup(original).getBoolean("found"))
+        assertFalse(Files.exists(base.resolve("history")))
+        assertTrue(subject.call("get_transaction", JSONObject().put("projectHandle", scope.handle)).getBoolean("isError"))
+        assertTrue(subject.call("get_transaction", args("requestId", requestId).put("transactionId", "both")).getBoolean("isError"))
+
+        val files = scope.fileBackend(storage)
+        val path = scope.resolve("new.lua")
+        val token = files.tryAcquire(requestId)
+        val interruptedTx = try {
+            val reserved = JSONObject(files.beginExternal(token, storage, scope.projectRoot, requestId, "{}"))
+            val tx = reserved.getString("transactionId")
+            val pending = lookup(original)
+            assertEquals("pending", pending.getString("status"))
+            assertEquals(tx, pending.getString("transactionId"))
+            assertFalse(Files.exists(path))
+
+            val version = JSONObject(files.observe(path.toString())).getString("version")
+            val operation = JSONObject().put("kind", "write").put("path", path.toString()).put("content", "return 1")
+            val expected = JSONObject().put("path", path.toString()).put("version", version)
+            val transaction = JSONObject().put("transactionId", tx).put("scopeId", scope.projectRoot)
+                .put("operation", operation).put("expected", JSONArray().put(expected))
+            assertEquals("committed", JSONObject(files.execute(token, storage, transaction.toString())).getString("outcome"))
+            val saved = lookup(original)
+            assertEquals("committed", saved.getString("outcome"))
+            assertEquals(tx, saved.getString("transactionId"))
+            assertEquals(saved.toString(), lookup(args("transactionId", tx)).toString())
+            assertEquals("return 1", Files.readString(path))
+
+            val other = McpProjectRegistry(Files.createDirectory(base.resolve("other-project")).toString(), false)
+            val otherBackend = backend(other)
+            assertFalse(successful(otherBackend.call("get_transaction", args("requestId", requestId, other))).getBoolean("found"))
+            assertTrue(otherBackend.call("get_transaction", args("transactionId", tx, other)).getBoolean("isError"))
+
+            JSONObject(files.beginExternal(token, storage, scope.projectRoot, "interrupted", "{}"))
+                .getString("transactionId")
+        } finally {
+            files.release(token)
+        }
+        assertEquals("interrupted", lookup(args("requestId", "interrupted")).getString("status"))
+        assertFalse(lookup(args("transactionId", interruptedTx)).getBoolean("found"))
+        scope.revoke()
+        assertTrue(subject.call("get_transaction", original).getBoolean("isError"))
+    }
+
     @Test fun renewingCannotGrantASameNameReplacement() {
         val base = temporary.root.toPath().toRealPath()
         val root = Files.createDirectory(base.resolve("project"))

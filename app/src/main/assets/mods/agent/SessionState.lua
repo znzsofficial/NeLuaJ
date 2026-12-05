@@ -119,6 +119,40 @@ function _M.activate(conv, projectPath)
   return state.messages
 end
 
+--- 历史记录里的工具可能在回合中断前已派发；没有结果时保留这一不确定性。
+function _M.closeInterruptedTools(content)
+  local messages, repaired = state.messages, {}
+  local index = 1
+  while index <= #messages do
+    local message = messages[index]
+    repaired[#repaired + 1] = message
+    index = index + 1
+    local calls = message.role == "assistant" and message.tool_calls
+    if type(calls) == "table" and #calls > 0 then
+      local paired, anonymous = {}, 0
+      while messages[index] and messages[index].role == "tool" do
+        local result = messages[index]
+        local id = result.tool_call_id
+        if id and id ~= "" then paired[id] = true else anonymous = anonymous + 1 end
+        repaired[#repaired + 1] = result
+        index = index + 1
+      end
+      for _, call in ipairs(calls) do
+        if type(call) == "table" and not paired[call.id] then
+          if anonymous > 0 then
+            anonymous = anonymous - 1
+          else
+            repaired[#repaired + 1] = { role = "tool", tool_call_id = call.id, content = content, tool_ok = false }
+          end
+        end
+      end
+    end
+  end
+  if #repaired == #messages then return false end
+  _M.setMessages(repaired)
+  return true
+end
+
 function _M.resetTurns()
   state.undo = {}
   state.redo = {}

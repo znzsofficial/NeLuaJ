@@ -77,7 +77,10 @@ package.loaded["mods.utils.RunKeyConfig"]={getMode=function()return "off" end,la
 package.loaded["mods.utils.RunWindowConfig"]={getMode=function()return "off" end,label=function()return "Off" end}
 package.loaded["mods.utils.EditorUtil"]={notifyPrefsChanged=function()end}
 package.loaded["activities.main.TabletMode"]={isLargeScreen=function()return false end}
-package.loaded["mods.utils.FunctionBarConfig"]=assert(loadfile(assets.."mods/utils/FunctionBarConfig.lua"))()
+local FunctionBarConfig = assert(loadfile(assets .. "mods/utils/FunctionBarConfig.lua"))()
+package.loaded["mods.utils.FunctionBarConfig"] = FunctionBarConfig
+assert(FunctionBarConfig.parseIds("java_editor") == nil, "a retired-only configuration must use the defaults")
+saved.function_bar = "save\njava_editor\nredo\nbackup"
 loadlayout(assert(loadfile(assets.."res/layout/setting_layout.lua"))())
 assert(FunctionBarItem.node[3].layout_width == "0dp" and FunctionBarItem.node[3].layout_weight == 1,
   "settings text must share the remaining width with its icon, not overflow a match-parent column")
@@ -85,6 +88,7 @@ assert(FunctionBarItem.node[3][3].layout_marginTop == "4dp")
 local group = layouts[1][2][4]
 assert(group.radius == "16dp" and group.layout_marginLeft == "20dp", "home settings keeps the shared gutter and shape scale")
 assert(loadfile(assets.."mods/settings/SettingsWiring.lua"))().apply()
+assert(FunctionBarItemDesc.text == "save_file · redo · backup", "retired actions must preserve the remaining custom actions and order")
 assert(#bindings==8, "every settings switch must install the supported native delegate")
 for _, pair in ipairs(bindings) do
   local row,toggle=pair[1],pair[2]
@@ -107,7 +111,7 @@ assert(first[4].contentDescription=="Move save_file down")
 first[4].onClick()
 local after={}
 for _,node in ipairs(layouts)do if node[2] and node[2].id=="enabled" then after[#after+1]=node end end
-assert(after[#rows+1][2].text=="backup", "reorder did not operate the actual list")
+assert(after[#rows+1][2].text=="redo", "reorder did not operate the actual list")
 assert(after[#rows+2][2].text=="save_file")
 -- Confirm rebuilt control receives keyboard AND accessibility focus.
 local focused

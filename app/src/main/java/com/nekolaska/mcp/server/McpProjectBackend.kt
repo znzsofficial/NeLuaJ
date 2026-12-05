@@ -17,7 +17,6 @@ class McpProjectBackend(
     private val storageDir: String,
     private val mutate: (String, JSONObject, () -> Boolean) -> JSONObject,
     private val document: (String) -> String,
-    private val record: (String, Boolean) -> Unit = { _, _ -> }
 ) : McpProtocolAdapter.Backend {
     private companion object {
         const val MAX_BATCH_FILES = 8
@@ -41,9 +40,10 @@ class McpProjectBackend(
         }
     }
     private val docs = linkedMapOf(
-        "neluaj://docs/agent" to "res/doc/agent_docs.md",
+        "neluaj://docs/agent" to MCP_AGENT_DOC_CATALOG,
         "neluaj://docs/layout" to "res/doc/layout_ai.md"
     )
+    private val documentation = McpDocumentation(document)
     private val writes = linkedMapOf(
         "create_file" to "create_file", "apply_patch" to "apply_patch",
         "replace_in_file" to "replace_in_file", "append_file" to "append_file",
@@ -65,6 +65,8 @@ class McpProjectBackend(
         val path = handle + mapOf("path" to "string")
         add("server_info", "Connection capabilities; call project_info to obtain the explicitly authorized project handle.", emptyMap(), emptyList())
         add("project_info", "Get this connection's authorized project and opaque projectHandle.", emptyMap(), emptyList())
+        addSchema("search_docs", "Find NeLuaJ+ documentation bundled in the installed app. Search titles, catalog keywords, headings and section text; omit query to browse. Pass a hit's docId, language and section.id to read_doc. No projectHandle needed.", searchDocsSchema())
+        addSchema("read_doc", "Read a bundled NeLuaJ+ documentation section by docId from search_docs. Omit section to get the first section and its outline. Follow nextOffset within a section or nextSection after finishing it. No projectHandle needed.", readDocSchema())
         add("list_files", "List one directory, with bounded offset pagination. Paths are project-relative.", path + mapOf("offset" to "integer", "limit" to "integer"), listOf("projectHandle"))
         addSchema("read_file", "Read one path and its whole-file SHA-256 version. Use format=text or an inclusive line range for compact UTF-8 reads, or format=base64 for binary. Missing paths return a version for conditional creation.", readSchema(withHandle = true))
         val batch = inputSchema(handle + ("files" to "array"), listOf("projectHandle", "files"))
@@ -74,7 +76,7 @@ class McpProjectBackend(
         add("search_files", "Literal filename search. Set content=true for matching source lines and snippets. Paths are paginated; scan and hit truncation are reported separately.", path + mapOf("query" to "string", "content" to "boolean", "offset" to "integer", "limit" to "integer"), listOf("projectHandle", "query"))
         add("check_lua_syntax", "Compile a project Lua source file with the LuaJ++ syntax checker without executing it. Returns diagnostics and the checked whole-file version.", path, listOf("projectHandle", "path"))
         add("layout_check", "Check literal Lua layout tables without evaluating code or loading dependencies. Optional parent names the root's parent widget. complete=false means some checks could not be made statically.", path + ("parent" to "string"), listOf("projectHandle", "path"))
-        add("get_transaction", "Query a durable transaction result for this project.", handle + mapOf("transactionId" to "string"), listOf("projectHandle", "transactionId"))
+        add("get_transaction", "Query this project's original write without retrying it. Pass exactly one of transactionId or the mutation's requestId (not the JSON-RPC id).", handle + mapOf("transactionId" to "string", "requestId" to "string"), listOf("projectHandle"))
         add("get_history", "Read current undo/redo head IDs for conditional history operations.", handle, listOf("projectHandle"))
         if (project.writable) for (name in writes.keys) {
             var fields = path + mapOf("requestId" to "string", "expectedVersion" to "string")
@@ -89,35 +91,35 @@ class McpProjectBackend(
                     required.clear(); required += listOf("projectHandle", "requestId", "expectedHead")
                 }
             }
-            add(name, "Version-checked project mutation. Reuse requestId only for the identical request; query transaction after disconnect. Changes share IDE undo history.", fields, required, true)
+            add(name, "Version-checked project mutation. After disconnect, use get_transaction with the same requestId. Reuse requestId only for an identical retry. Changes share IDE undo history.", fields, required, true)
         }
         return tools
     }
 
     override fun call(name: String, args: JSONObject): JSONObject {
-        val response = try {
+        return try {
             project.requireActive()
             val catalog = tools()
             val tool = (0 until catalog.length()).asSequence().map(catalog::getJSONObject).firstOrNull { it.getString("name") == name }
                 ?: error("Unknown or unauthorized tool: $name")
             val schema = tool.getJSONObject("inputSchema")
             validate(args, schema)
-            if (name !in listOf("server_info", "project_info")) project.authorize(args.getString("projectHandle"), name in writes)
+            if (name !in listOf("server_info", "project_info", "search_docs", "read_doc")) {
+                project.authorize(args.getString("projectHandle"), name in writes)
+            }
             val data = when (name) {
                 "server_info" -> JSONObject().put("name", "NeLuaJ+").put("protocolVersion", "2025-11-25")
                     .put("transport", "streamable-http").put("writable", project.writable)
                 "project_info" -> JSONObject().put("projectHandle", project.handle).put("name", Paths.get(project.projectRoot).fileName.toString())
                     .put("writable", project.writable).put("pathMode", "project-relative")
+                "search_docs" -> documentation.search(args, ::requireNotCancelled)
+                "read_doc" -> documentation.read(args, ::requireNotCancelled)
                 "list_files" -> list(args)
                 "read_file" -> read(args)
                 "read_files" -> readBatch(args.getJSONArray("files"), schema.getJSONObject("properties").getJSONObject("files").getJSONObject("items"))
                 "search_files" -> search(args)
                 "check_lua_syntax", "layout_check" -> checkSource(name, args)
-                "get_transaction" -> {
-                    val result = files.getResult(storageDir, args.getString("transactionId"))
-                    if (result == "null") JSONObject().put("found", false)
-                    else JSONObject(result)
-                }
+                "get_transaction" -> getTransaction(args)
                 "get_history" -> JSONObject().put("undo", jsonOrNull(files.peek(storageDir, "undo")))
                     .put("redo", jsonOrNull(files.peek(storageDir, "redo")))
                 else -> {
@@ -142,8 +144,14 @@ class McpProjectBackend(
         } catch (e: Exception) {
             result(JSONObject().put("error", errorDetails(e)), true)
         }
-        record(name, !response.optBoolean("isError"))
-        return response
+    }
+
+    private fun getTransaction(args: JSONObject): JSONObject {
+        val byRequest = args.has("requestId")
+        require(byRequest != args.has("transactionId")) { "Pass exactly one of requestId or transactionId" }
+        val result = if (byRequest) files.getResultByRequestId(args.getString("requestId"))
+            else jsonOrNull(files.getResult(storageDir, args.getString("transactionId")))
+        return result as? JSONObject ?: JSONObject().put("found", false)
     }
 
     private fun inputSchema(fields: Map<String, String>, required: List<String>): JSONObject {
@@ -151,6 +159,35 @@ class McpProjectBackend(
         fields.forEach { (key, type) -> properties.put(key, JSONObject().put("type", type)) }
         return JSONObject().put("type", "object").put("properties", properties)
             .put("required", JSONArray(required)).put("additionalProperties", false)
+    }
+
+    private fun searchDocsSchema(): JSONObject {
+        val schema = inputSchema(mapOf("query" to "string", "language" to "string", "offset" to "integer", "limit" to "integer"), emptyList())
+        val props = schema.getJSONObject("properties")
+        props.getJSONObject("query").put("maxLength", MAX_DOC_QUERY_CHARS)
+            .put("description", "Literal keywords separated by whitespace. All must match; case is ignored.")
+        props.getJSONObject("language").put("enum", JSONArray(MCP_DOC_LANGUAGES))
+            .put("description", "Preferred language. Defaults to zh for a query with Chinese characters, otherwise en. The result reports the selected language.")
+        props.getJSONObject("offset").put("minimum", 0).put("maximum", MAX_DOC_ASSETS)
+            .put("description", "Use nextOffset with the same query and language.")
+        props.getJSONObject("limit").put("minimum", 1).put("maximum", MAX_DOC_SEARCH_RESULTS).put("default", DEFAULT_DOC_SEARCH_RESULTS)
+        return schema
+    }
+
+    private fun readDocSchema(): JSONObject {
+        val schema = inputSchema(mapOf("docId" to "string", "language" to "string", "section" to "integer",
+            "offset" to "integer", "maxChars" to "integer"), listOf("docId"))
+        val props = schema.getJSONObject("properties")
+        props.getJSONObject("docId").put("minLength", 1).put("maxLength", MAX_DOC_ID_CHARS)
+            .put("description", "Catalog ID returned by search_docs.")
+        props.getJSONObject("language").put("enum", JSONArray(MCP_DOC_LANGUAGES))
+            .put("description", "Use the language reported by search_docs. Defaults to en; falls back to a bundled version.")
+        props.getJSONObject("section").put("minimum", 1)
+            .put("description", "1-based section.id for the selected language, returned by search_docs or read_doc.")
+        props.getJSONObject("offset").put("minimum", 0)
+            .put("description", "Use nextOffset with the same docId, language and section.")
+        props.getJSONObject("maxChars").put("minimum", 2).put("maximum", MAX_DOC_READ_CHARS).put("default", DEFAULT_DOC_READ_CHARS)
+        return schema
     }
 
     private fun readSchema(withHandle: Boolean): JSONObject {

@@ -38,6 +38,9 @@ loadlayout(layout, env, FrameLayout.LayoutParams)  -- 可选：根 LayoutParams 
 	},
 }
 </code></pre>
+<h2>在布局助手里预览和修改</h2>
+<p>在编辑器打开布局文件，点「布局助手」，然后选择「运行工程预览」。这个按钮会执行项目布局和资源代码。切到编辑后可按名称或 ID 搜索控件，从画布或控件树选中控件、改属性并撤销或重做。可定位的子表支持增删、上下移动和复制源码；绝对布局子项支持拖动及缩放。</p>
+<p>改完点「保存到源文件」直接回到编辑器，也可以先点「查看差异」。助手只改能明确定位的范围。源文件已经变化时可以复制草稿后合并；写入失败后草稿仍可恢复。旧构造或不可定位的布局可尝试「兼容编辑」，其中的剪贴板导出不覆盖源文件。</p>
 <h2>参数说明</h2>
 <div class="table-wrapper"><table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>layout</code></td><td><code>LuaTable</code></td><td>布局表，或可被 <code>require</code> 得到的布局表</td></tr><tr><td><code>env</code></td><td><code>LuaTable</code></td><td>可选。绑定 <code>id</code> 对应 View 的表，常用 <code>_G</code> 或局部 <code>binding</code></td></tr><tr><td><code>params</code></td><td><code>ViewGroup.LayoutParams</code> 类</td><td>可选。指定根视图 LayoutParams 类型</td></tr></tbody></table></div>
 <pre><code class="language-lua">local binding = {}
@@ -238,4 +241,3 @@ local view = loadlayout({
     </main>
   </body>
 </html>
-

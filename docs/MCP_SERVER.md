@@ -1,16 +1,16 @@
 # NeLuaJ+ 对外 MCP 服务
 
-本文描述外部助手访问手机工程的本地服务。内置助手连接外部 MCP 的客户端能力见
+本文描述外部助手访问手机工程和随应用分发的文档的本地服务。内置助手连接外部 MCP 的客户端能力见
 [AIAgent.md](./AIAgent.md#mcp-客户端内置助手调用外部工具)；聊天任务状态与诊断见 [TOOL_TASKS.md](./TOOL_TASKS.md)。
 
 ## 快速开始
 
 1. 打开 **首页 → 设置 → MCP 连接**。
 2. 在「授权工程」点选工程；可按应用名、目录名或包名搜索。选中后面板显示应用名与完整目录。
-3. 选择权限：**只读**允许查看文件；**读写**还允许修改、删除文件和撤销操作，执行时不会逐次询问。
+3. 选择权限：**只读**允许查看工程文件和内置文档；**读写**还允许修改、删除工程文件和撤销操作，执行时不会逐次询问。
 4. 选择是否使用令牌验证，然后点击 **开启 MCP 服务**。
 
-「服务已开启」表示助手现在可以连接。刷新「最近 5 次工具操作」，按工具名和时间核对本次调用。手机切换工程不会改变已经授权的工程；更换工程或权限、切换令牌验证，需先停止服务。
+「服务已开启」表示助手现在可以连接。刷新「最近 5 次工具操作」，可按工具名、时间、回包编号、HTTP 状态和可用错误码核对本次调用。手机切换工程不会改变已经授权的工程；更换工程或权限、切换令牌验证，需先停止服务。
 
 ### 手机上的 AI 助手
 
@@ -89,20 +89,31 @@ adb -s SERIAL forward tcp:8765 tcp:8765
 
 ### 工具失败后助手仍在等待
 
-先核对面板中**本次新增**的记录。最近操作保存的是服务端生成的工具结果，重开监听仍可能显示旧记录。鉴权、握手或 JSON-RPC 信封在工具执行前被拒绝时，通常不会新增记录。
+先核对面板中**本次新增**的记录。工具回包的 `X-NeLuaJ-Trace-Id` 前八位对应面板里的 `#` 编号。面板显示服务端准备的 HTTP 状态；服务端计时器触发时会标记「到达连接时限」。客户端是否收完包仍需查客户端记录。重开监听仍可能显示旧记录。鉴权、握手或 JSON-RPC 信封在工具执行前被拒绝时，通常不会新增记录。
 
 - 客户端收到完整的 HTTP `200` JSON 且响应 ID 对应原请求时，`result.isError: true` 表示该工具已返回失败。原因通常在 `structuredContent.error.code`，静态检查则看 `structuredContent.diagnostics`。工具返回后，助手也可能在等待后续模型回答；内置助手可按[工具与回合状态](./TOOL_TASKS.md#内置-agent-的工具与回合状态)区分。
-- 客户端只收到 EOF、响应不完整或超时，可对照服务端的 30 秒连接期限。期限从接受连接起算，到期关闭连接；正在执行的后端仍可生成工具结果并记入面板。写入结果未确认时，先按 `transactionId` 查询；需要重试时沿用原 `requestId` 与参数。
+- 客户端只收到 EOF、响应不完整或超时，可对照服务端的 30 秒连接期限。期限从接受连接起算，到期关闭连接；正在执行的后端仍可生成工具结果并记入面板。写入结果未确认时，先用原写入的 `requestId` 查询；需要重试时沿用原 `requestId` 与参数。
 
 排查时记录客户端名称、APK 构建时间、工具名与失败时间；能看到响应时，再记下 HTTP 状态、结果是否完整和稳定错误码。没有错误码时，工具名和时间也能用于对照。无需附令牌、句柄或工程内容。
 
 ## 工具
 
-先调用 `project_info` 取得不透明 `projectHandle`，其余工程操作必须携带它。路径为工程内相对路径；禁止绝对路径、父级穿越和符号链接。停止或轮换令牌使旧 handle 失效。
+工程操作先调用 `project_info` 取得不透明 `projectHandle`，后续工程调用必须携带它。路径为工程内相对路径；禁止绝对路径、父级穿越和符号链接。停止或轮换令牌使旧 handle 失效。
 
-- 只读：`server_info`、`project_info`、`list_files`、`read_file`、`read_files`、`search_files`、`check_lua_syntax`、`layout_check`、`get_transaction`、`get_history`。
+- 只读：`server_info`、`project_info`、`search_docs`、`read_doc`、`list_files`、`read_file`、`read_files`、`search_files`、`check_lua_syntax`、`layout_check`、`get_transaction`、`get_history`。
 - 读写授权另提供：`create_file`、`append_file`、`replace_in_file`、`apply_patch`、`create_directory`、`rename_path`、`delete_path`、`undo_file_change`、`redo_file_change`。
 - 文档资源：`neluaj://docs/agent` 和 `neluaj://docs/layout`。
+
+### 查找和读取内置文档
+
+助手可直接调用 `search_docs`、`read_doc`，无需先取得 `projectHandle`。两者都要求服务已开启、工程授权仍有效，并遵守服务的令牌验证设置。宿主仍可通过上述两个 `resources/read` URI 读取完整 Markdown。
+
+- `search_docs({query?, language?, offset?, limit?})`：按字面量匹配文档 ID、标题、目录说明、章节标题和正文，不区分大小写。空格分隔的关键词须都出现在文档元数据、同一章节及其上级标题的范围内；省略 `query` 可浏览目录。`limit` 默认 8、最多 20；用相同查询和 `nextOffset` 翻页，`truncated` 表示还有结果。每份文档返回一个命中，含 `docId`、`title`、`section`（含上级章节标题）、`source` 和短 `snippet`。
+- `read_doc({docId, language?, section?, offset?, maxChars?})`：将命中的 `docId`、`language` 和 `section.id` 分别传入 `docId`、`language` 和 `section`。省略 `section` 时读第一节并返回至多 40 个章节标题；`sectionsTruncated` 标记目录是否省略。单次正文默认最多 4000 个 UTF-16 码元，上限 12000。`truncated: true` 时用同一章节及 `nextOffset` 续读；读完后可用 `nextSection` 阅读后续章节。
+- `language` 可选 `zh` 或 `en`。包含汉字的搜索默认偏好中文，其余搜索和直接读取默认偏好英文；若只有其他语言的可用版本或只有其他版本命中，返回实际语言。`docId` 对同一主题的中英文版本相同，章节编号属于对应语言的当前随包版本。
+- 正文取自 APK 的 `res/doc/agent_docs.md` 所列 Markdown 和 HTML。`source` 提供随包文件引用、原始 MIME 和 UTF-8 字符编码，`mimeType` 指正文表示：Markdown 保留原文格式，HTML 提取为 `text/plain` 的章节、表格及代码示例。工具不打开任意 asset 路径、不联网、不执行文档脚本或示例。工程 `read_file` 继续只读授权工程内的文件。
+
+例如查 `xTask` 的取消用法，先用 `search_docs({"query":"xTask 取消","language":"zh"})` 找到相应章节，再把命中的文档 ID、实际语言和章节号传给 `read_doc`。
 
 ### 查找和读取代码
 
@@ -134,6 +145,8 @@ adb -s SERIAL forward tcp:8765 tcp:8765
 
 同一 requestId 只能重试相同内容：native 在发布前持久 reservation 和规范请求摘要。已完成调用返回原事务结果；不同内容拒绝。未发布 reservation 被中断时返回明确 INTERRUPTED，不自动重做。journal/tombstone 为提交事实，补写结果不能覆盖它。断线不等于未写入，重连后查询事务或以相同 requestId/参数重试。
 
+`get_transaction` 要求 `projectHandle`，并接受 `transactionId` 或原写入参数里的 `requestId`，二选一。没收到写入回包时，直接用 `requestId` 查，无需重发写入参数。落盘结果沿用原格式。仅有请求登记时，`status: pending` 表示仍持有原执行令牌，`status: interrupted` 表示没有该令牌；有事务日志但尚无结果时，`status: result_pending` 同时返回日志中的 `commitState`。这些状态会给出 `found: true` 和 `transactionId`。`found: false` 表示查询时没有记录。查询不执行恢复、重放或写入。
+
 写入前在同一事务令牌下检查共享日志中的未完成操作，不全量读取历次编辑器同步结果。相同请求只读取原事务和其同步确认；编辑器恢复时单次安排历史补发。未完成的内部写入仍参与入站恢复判断。
 
 `delete_path` 使用公开方法与原参数识别请求；目录删除后用相同参数重试仍返回原事务。`get_history`、事务查询和恢复都复核记录的路径是否属于同一个实际授权目录。越界历史留给内置 Agent 处理，入站服务不代为操作。
@@ -151,6 +164,7 @@ adb -s SERIAL forward tcp:8765 tcp:8765
 - `McpRuntime.kt`：进程内用户启动会话、凭据与授权，关闭界面不会停止监听；无常驻前台服务，系统回收进程后需要重新开启。
 - `mods/mcp/ServerUi.lua` / `mods/mcp/ProjectPickerUi.lua`：Material 3 连接面板和可搜索的工程选择器。项目列表复用首页扫描数据；点选仅更新面板里的授权草稿。
 - `McpProjectRegistry.kt` / `McpProjectBackend.kt`：固定目录身份、相对路径、读取预算、显式工具白名单。
+- `McpDocumentation.kt` / `McpDocText.kt`：使用随包目录做白名单和元数据，提供文档搜索、章节提取和分页。
 - [McpProjectSearch.kt](../app/src/main/java/com/nekolaska/mcp/server/McpProjectSearch.kt) / [McpProjectChecks.kt](../app/src/main/java/com/nekolaska/mcp/server/McpProjectChecks.kt)：有界搜索、LuaJ++ 语法与布局诊断。
 - `com/nekolaska/io/ScopedFileMutationBackend.kt`：将事务存储和实际工程目录绑定，复核历史、恢复及发布路径；编辑器保存继续使用共享事务令牌。
 - `McpMutationHost.kt`：独立 Lua Globals、实际 AgentStorage alias 解析、主线程桥接。

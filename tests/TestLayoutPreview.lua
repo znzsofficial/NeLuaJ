@@ -5,6 +5,30 @@ local assets = ASSETS or "app/src/main/assets/"
 local last, loads, loadFailure = nil, 0, nil
 local function view(class, call)
     local state, v = { constructor = call, children = {}, padding = { 0, 0, 0, 0 } }, { class = class }
+    local overlay = {}
+    state.outlines, state.layoutListeners = {}, {}
+    overlay.add = function(drawable) state.outlines[drawable] = true end
+    overlay.remove = function(drawable) state.outlines[drawable] = nil end
+    v.getOverlay = function() return overlay end
+    v.addOnLayoutChangeListener = function(listener) state.layoutListeners[listener] = true end
+    v.removeOnLayoutChangeListener = function(listener) state.layoutListeners[listener] = nil end
+    v.getClass = function() return class end
+    v.getParent = function() return state.parent end
+    v.getChildCount = function() return #state.children end
+    v.getChildAt = function(i) return state.children[i + 1] end
+    v.getVisibility = function() return state.Visibility or 0 end
+    v.getAlpha = function() return 1 end
+    v.getZ = function() return 0 end
+    v.getWidth = function() return state.rect and state.rect[3] or 300 end
+    v.getHeight = function() return state.rect and state.rect[4] or 300 end
+    v.getGlobalVisibleRect = function(rect, origin)
+        local x, y = 0, 0
+        if state.rect then x, y = state.rect[1], state.rect[2] end
+        rect.x1, rect.y1, rect.x2, rect.y2 = x, y, x + v.getWidth(), y + v.getHeight()
+        rect.right, rect.bottom = rect.x2, rect.y2
+        if origin then origin.x, origin.y = x, y end
+        return true
+    end
     v.setTag = function(value) state.tag = value; v.Tag = value end
     v.getTag = function() return state.tag end
     v.setMinimumHeight = function(value) state.minHeight = value end
@@ -17,7 +41,16 @@ local function view(class, call)
     v.getContext = function() return call[1] end
     v.setId = function(value) state.id = value end
     v.setAdapter = function(value) v.adapter = value end
-    v.addView = function(child) table.insert(state.children, child) end
+    v.addView = function(child)
+        assert(not child.state.parent)
+        table.insert(state.children, child)
+        child.state.parent = v
+    end
+    v.removeView = function(child)
+        for i, current in ipairs(state.children) do
+            if current == child then table.remove(state.children, i); child.state.parent = nil; return end
+        end
+    end
     v.invalidate = function() state.invalidated = true end
     v.setPadding = function(...) state.padding = { ... }; state.relativePadding = false end
     v.setPaddingRelative = function(...) state.padding = { ... }; state.relativePadding = true end
@@ -34,7 +67,9 @@ local function view(class, call)
 end
 
 local function class(name, base)
-    return setmetatable({ name = name, base = base, attempts = {} }, { __call = function(cls, ...)
+    local package = (name == "View" or name == "ViewGroup") and "android.view" or "android.widget"
+    return setmetatable({ name = name, base = base, attempts = {}, getName = function() return package .. "." .. name end,
+        getSimpleName = function() return name end }, { __call = function(cls, ...)
         local call = table.pack(...)
         table.insert(cls.attempts, call)
         if cls.rejectFourArgs and call.n == 4 then error("no four-argument constructor") end
@@ -60,9 +95,18 @@ local function layoutParams(width, height, x, y)
     return params
 end
 
-local ViewGroup = class("ViewGroup")
+local View = class("View")
+local ViewGroup = class("ViewGroup", View)
 local AbsoluteLayout, AdapterView = class("AbsoluteLayout", ViewGroup), class("AdapterView", ViewGroup)
-local RelativeLayout, TextView = class("RelativeLayout", ViewGroup), class("TextView")
+local RelativeLayout, TextView = class("RelativeLayout", ViewGroup), class("TextView", View)
+local FrameLayout, LinearLayout = class("FrameLayout", ViewGroup), class("LinearLayout", ViewGroup)
+local MarginLayoutParams = class("MarginLayoutParams")
+local function marginParams(width, height)
+    local params = layoutParams(width, height)
+    params.class = MarginLayoutParams
+    return params
+end
+FrameLayout.LayoutParams, LinearLayout.LayoutParams = marginParams, marginParams
 ViewGroup.LayoutParams = layoutParams
 RelativeLayout.LayoutParams = layoutParams
 AbsoluteLayout.LayoutParams = function(width, height, x, y)
@@ -72,7 +116,7 @@ end
 
 local function drawable()
     local d = {}
-    for _, method in ipairs({ "setColor", "setStroke", "setGradientRadius", "setGradientType" }) do
+    for _, method in ipairs({ "setColor", "setStroke", "setGradientRadius", "setGradientType", "setBounds" }) do
         d[method] = function() end
     end
     return d
@@ -88,8 +132,14 @@ local loaderClass = setmetatable({}, { __call = function()
             hooks.onCreated(v, t)
             if t.id then env[t.id] = v end
             if t.tag then v.setTag(t.tag) end
+            v.state.foreground, v.state.rect = t.foreground, t.fixtureRect
+            if t.text ~= nil then v.setText(t.text) end
             if factory == AbsoluteLayout.LayoutParams then
-                v.setLayoutParams(factory(-2, -2, 0, 0)) -- production owns this constructor
+                local params = factory(tonumber(t.layout_width) or -2, tonumber(t.layout_height) or -2, 0, 0)
+                params.x, params.y = tonumber(t.layout_x) or 0, tonumber(t.layout_y) or 0
+                v.setLayoutParams(params) -- production owns this constructor
+            elseif factory == marginParams then
+                v.setLayoutParams(factory(-2, -2))
             end
             -- Deliberately emulate only lifecycle, not property interpretation.
             for key, child in pairs(t) do
@@ -103,7 +153,9 @@ local loaderClass = setmetatable({}, { __call = function()
             end
             if t.pages then for _, page in ipairs(t.pages) do inflate(page) end end
             if t.pagesWithTitle then for _, page in ipairs(t.pagesWithTitle[1]) do inflate(page) end end
-            hooks.onLoaded(v, t)
+            if hooks.onDiagnostic and t.fixtureDiagnostic then hooks.onDiagnostic(t, "gravity", "existing gravity diagnostic") end
+            if hooks.onDiagnostic and t.text == "reject by diagnostic" then hooks.onDiagnostic(t, "text", "new text diagnostic") end
+            if hooks.onLoaded then hooks.onLoaded(v, t) end
             return v
         end
         return inflate(layout, params)
@@ -164,12 +216,14 @@ onViewTouch = function() return "select foreground" end
 onAbsoluteLayoutChildViewTouch = function() return "drag and edit source coordinates" end
 loadbitmap = function(path) return path end
 local nextId = 0
+View.INVISIBLE, View.GONE = 4, 8
+View.generateViewId = function() nextId = nextId + 1; return nextId end
 local classes = {
     ["com.androlua.LuaLayout"] = loaderClass,
     ["android.view.ViewGroup"] = ViewGroup,
-    ["android.view.View"] = {
-        INVISIBLE = 4, GONE = 8, generateViewId = function() nextId = nextId + 1; return nextId end,
-    },
+    ["android.view.View"] = View,
+    ["android.view.ViewGroup$MarginLayoutParams"] = MarginLayoutParams,
+    ["android.widget.FrameLayout"] = FrameLayout,
     ["android.widget.AbsoluteLayout"] = AbsoluteLayout,
     ["android.widget.AdapterView"] = AdapterView,
     ["android.util.TypedValue"] = TypedValue,
@@ -191,6 +245,11 @@ local classes = {
         return files[path] == true
     end } end,
     ["android.view.MotionEvent"] = { ACTION_DOWN = 0 },
+    ["java.util.IdentityHashMap"] = function()
+        local map = {}
+        return { get = function(key) return map[key] end, put = function(key, value) map[key] = value end,
+            containsKey = function(key) return map[key] ~= nil end }
+    end,
     ["android.R"] = { style = {}, attr = {}, layout = { simple_list_item_1 = 1 } },
 }
 luajava = {
@@ -205,32 +264,33 @@ local function preloadHelper(suffix)
 end
 preloadHelper("preview")
 local legacyModule = preloadHelper("legacyloadlayout")
-local loadPreview = require(preloadHelper("loadlayout"))
+local loadWorkspace = require(preloadHelper("loadlayout"))
+local function loadPreview(source, bindings, group)
+    return loadWorkspace(source, bindings, group, nil, { projectRoot = "/project" })
+end
 local click = function() error("project onClick must not replace editor gestures") end
 local child = { TextView, id = "title", tag = "project tag", text = "hello", layout_x = "1.5dp", onClick = click, src = "images/a.png" }
 local root = { AbsoluteLayout, id = "root", child }
 local bindings = {}
-local result = loadPreview(root, bindings)
+local result, scene = loadPreview(root, bindings)
 assert(loads == 1 and last.layout ~= root and last.layout[2] ~= child)
 assert(last.layout[2].text == "hello" and last.layout[2].layout_x == "1.5dp", "raw attributes belong to LuaLayout")
-assert(last.layout[2].src == "/project/images/a.png" and child.src == "images/a.png")
+assert(child.src == "images/a.png")
 assert(last.layout[2].onClick == nil and child.onClick == click)
-assert(result.getTag() == root and bindings.title.getTag() == child)
-assert(LayoutHelperActivity.data.previewNodes[bindings.title] == child)
-assert(LayoutHelperActivity.data.previewViews[child] == bindings.title)
-assert(bindings.title.onTouch == onAbsoluteLayoutChildViewTouch and result.onTouch == onViewTouch)
-assert(bindings.title.state.minHeight == 36 and result.state.background)
+assert(result.getTag() == nil and bindings.title.getTag() == "project tag")
+assert(scene.records[scene.byView.get(bindings.title)].source == child)
+assert(scene.records[scene.byView.get(bindings.title)].sourcePath == "root/2")
+assert(not bindings.title.onTouch and not result.onTouch)
+assert(not bindings.title.state.minHeight and not result.state.background)
 assert(last.hooks.layoutParamsFactory == nil and bindings.title.state.params.y == 0)
 assert(LayoutHelperActivity.applyLayoutAttribute == nil, "edits must not use the legacy attribute interpreter")
 print("PASS actual editor module delegates full layout tree and preserves mappings/gestures")
 
-LayoutHelperActivity.data.current_view = bindings.title
 child.text = "edited"
 local bindings2 = {}
-loadPreview(root, bindings2)
+local _, rebuiltScene = loadPreview(root, bindings2)
 assert(loads == 2 and last.layout[2].text == "edited")
-assert(LayoutHelperActivity.data.current_view == bindings2.title and bindings2.title ~= bindings.title)
-assert(bindings2.title.getTag() == child)
+assert(bindings2.title ~= bindings.title and rebuiltScene.records[rebuiltScene.byView.get(bindings2.title)].source == child)
 child.text = nil
 loadPreview(root, {})
 assert(last.layout[2].text == nil, "removed attributes must not linger in the runtime copy")
@@ -238,10 +298,10 @@ print("PASS reinflation keeps source identity and rebinds selection after edit/r
 
 package.loaded.preview_import = { TextView, id = "imported" }
 local importBindings = {}
-loadPreview({ ViewGroup, "preview_import" }, importBindings)
+local _, importScene = loadPreview({ ViewGroup, "preview_import" }, importBindings)
 assert(importBindings.imported.getTag() == nil)
 assert(importBindings.imported.onTouch ~= onViewTouch, "import roots stay read-only")
-assert(importBindings.imported.onTouch({}, { getAction = function() return 0 end }) == true)
+assert(not importScene.records[importScene.byView.get(importBindings.imported)].sourcePath)
 local style = { textSize = "17sp", textColor = "#123456" }
 local styled = { TextView, style = style, textSize = "19sp" }
 loadPreview(styled, {})
@@ -249,26 +309,33 @@ assert(last.layout.textSize == "19sp" and last.layout.textColor == "#123456" and
 assert(getmetatable(styled) == nil and styled.textColor == nil, "preview may not mutate source style metadata")
 local themed = { TextView, styleRes = "@style/Widget.Test", src = "@drawable/icon" }
 loadPreview(themed, {})
-assert(last.layout.styleRes == 42 and last.layout.src == "/project/res/drawable/icon.png")
+assert(last.layout.styleRes == 42)
 assert(themed.styleRes == "@style/Widget.Test" and themed.src == "@drawable/icon")
 loadPreview({ TextView, style = " R.attr.widgetStyle ", theme = "@style/Theme.Test", styleAttr = "android.R.attr.widgetStyle" }, {})
 assert(last.layout.style == "?attr/widgetStyle" and last.layout.theme == 43 and last.layout.styleAttr == 61)
 loadPreview({ TextView, style = "?android:attr/widgetStyle", background = "@android:drawable/icon" }, {})
-assert(last.layout.style == "?android:attr/widgetStyle" and last.layout.background.drawableId == 73)
+assert(last.layout.style == "?android:attr/widgetStyle")
 loadPreview({ TextView, backgroundResource = "@android:drawable/onlyInApp", src = "@drawable/packaged" }, {})
 assert(last.layout.backgroundResource == "@android:drawable/onlyInApp" and last.layout.src == "@drawable/packaged")
-loadPreview({ TextView, src = "@drawable/lua_icon" }, {})
-assert(last.layout.src.execution == 1)
 print("PASS imported roots, table styles and project resources retain editor compatibility")
 
 local page = { TextView, id = "page" }
 local pageBindings = {}
 loadPreview({ ViewGroup, pages = { page }, pagesWithTitle = { { page }, { "Title" } } }, pageBindings)
-assert(pageBindings.page.getTag() == page and last.layout.pages[1] ~= page)
+assert(pageBindings.page.getTag() == nil and last.layout.pages[1] ~= page)
 local cyclic = { ViewGroup }
 cyclic[2] = cyclic
 assert(not pcall(loadPreview, cyclic, {}))
 print("PASS pager tables are decorated and cyclic source fails without rewriting source")
+
+local sharedView = TextView(activity)
+-- The Android bridge represents an already-created View as userdata; temporarily
+-- model that boundary without needing an attached ViewPager in the test runner.
+local luaType = type
+type = function(value) return value == sharedView and "userdata" or luaType(value) end
+local duplicateOK, duplicateError = pcall(loadPreview, { ViewGroup, pages = { sharedView, sharedView } }, {})
+type = luaType
+assert(not duplicateOK and tostring(duplicateError):find("重复", 1, true))
 
 local inherited = { text = "from metatable" }
 local loadedStyle = { layout_width = 22, padding = 3, text = "from module" }
@@ -278,30 +345,15 @@ package.preload.preview_style = function()
     return loadedStyle
 end
 local wide = { ViewGroup }
-local probePath = "/project/res/drawable/lua_icon.lua"
-local previousProbes = fileReads[probePath]
-local previousLookups = identifierReads["test:drawable/lua_icon"]
-local previousExecutions = drawableExecutions
 for index = 2, 25 do
     wide[index] = setmetatable({ TextView, src = "@drawable/lua_icon", style = "preview_style" }, { __index = inherited })
 end
 loadPreview(wide, {})
-assert(fileReads[probePath] - previousProbes == 1 and identifierReads["test:drawable/lua_icon"] - previousLookups == 1)
-assert(drawableExecutions - previousExecutions == 24 and styleLoads == 1)
-assert(last.layout[2].text == "from module" and last.layout[2].src ~= last.layout[3].src)
+assert(styleLoads == 1 and last.layout[2].text == "from module")
 assert(rawget(wide[2], "text") == nil and wide[2].style == "preview_style" and wide[2].src == "@drawable/lua_icon")
-local oldPath = "/project/res/drawable/icon.png"
-files[oldPath] = nil
-files["/project/res/drawable/icon.gif"] = true
-loadPreview(themed, {})
-assert(last.layout.src == "/project/res/drawable/icon.gif", "file discovery must be refreshed on the next preview")
-files[oldPath] = true
-local absoluteSubclass = class("AbsoluteSubclass", AbsoluteLayout)
-loadPreview({ absoluteSubclass, child }, bindings)
-assert(bindings.title.onTouch == onAbsoluteLayoutChildViewTouch, "use the actual parent for drag handling")
-local rootDragged = loadPreview({ TextView }, {}, AbsoluteLayout)
-assert(last.params == AbsoluteLayout.LayoutParams and rootDragged.onTouch == onAbsoluteLayoutChildViewTouch)
-print("PASS one resource/file lookup per generation; explicit Lua drawable code still runs for each use")
+loadPreview({ TextView }, {}, AbsoluteLayout)
+assert(last.params == AbsoluteLayout.LayoutParams)
+print("PASS modern preview has independent style preparation and preserves supplied parent parameters")
 
 local scaleType = { enum = "fitCenter" }
 local legacyChild = setmetatable({
@@ -327,7 +379,6 @@ assert(lv.state.image == "/project/images/project.png" and lv.state.background.n
 assert(lv.state.background.bitmap == "/project/layout/edge.9.png" and lv.state.url == legacyChild.url)
 assert(lv.state.direct == 14 and lv.state.ScaleType == scaleType)
 assert(getmetatable(legacyChild).__index == inherited and rawget(legacyChild, "padding") == nil)
-assert(LayoutHelperActivity.data.previewNodes[lv] == legacyChild and LayoutHelperActivity.data.previewLoader == nil)
 LayoutHelperActivity.applyLayoutAttribute(legacyBindings, lv, "text", "edited by the editor")
 assert(lv.state.Text == "edited by the editor" and lv.state.invalidated and legacyChild.text == "explicit")
 local directStyle = { padding = 6, id = "notAChildId", [2] = { TextView, id = "notAChild" } }
@@ -360,9 +411,8 @@ package.preload.legacy_scene = function()
     importLoads = importLoads + 1
     return legacyImported
 end
-LayoutHelperActivity.useLegacyLayoutLoader = true
 local firstBindings = {}
-local imported = loadPreview("legacy_scene", firstBindings)
+local imported = loadLegacy("legacy_scene", firstBindings)
 assert(importLoads == 1 and imported.getTag() == nil and imported.onTouch ~= onViewTouch)
 assert(imported.onTouch({}, { getAction = function() return 0 end }) == true)
 assert(firstBindings.first.getTag() == firstChild and firstBindings.first.state.params.rules[3] == firstBindings.target.state.id)
@@ -370,22 +420,21 @@ assert(firstBindings.first.state.params.anchor == firstBindings.target.state.id)
 LayoutHelperActivity.data.current_view = firstBindings.first
 legacyImported[3] = nil
 local nextBindings = {}
-loadPreview("legacy_scene", nextBindings)
+loadLegacy("legacy_scene", nextBindings)
 assert(importLoads == 1 and nextBindings.target == nil and nextBindings.first.state.params.rules[3] == nil)
 assert(nextBindings.first.state.params.anchor == nil and nextBindings.first.state.id ~= firstBindings.first.state.id)
 assert(LayoutHelperActivity.data.current_view == nextBindings.first and loads == beforeLegacy)
 local row = { TextView, id = "row", onClick = click }
 package.loaded.preview_row = row
 local rowBindings = {}
-local legacyList = loadPreview({ AdapterView, "preview_row" }, rowBindings)
+local legacyList = loadLegacy({ AdapterView, "preview_row" }, rowBindings)
 assert(legacyList.adapter.template == row and rowBindings.row == nil and #legacyList.state.children == 0)
 assert(row.onClick == click, "legacy keeps the adapter's original template contract")
 local simpleItems = { "first", "second" }
 local simpleList = loadLegacy({ AdapterView, items = simpleItems }, {})
 assert(simpleList.adapter.items == simpleItems and simpleList.adapter.context == activity)
-print("PASS explicit flag, imported layouts, forward IDs, deleted anchors, cursor and legacy AdapterView work")
+print("PASS legacy imported layouts, forward IDs, deleted anchors, cursor and AdapterView still work")
 
-LayoutHelperActivity.useLegacyLayoutLoader = false
 local legacySetter = LayoutHelperActivity.applyLayoutAttribute
 local previousView = LayoutHelperActivity.data.current_view
 local previousBindings = LayoutHelperActivity.data.previewBindings
@@ -397,7 +446,7 @@ loadFailure = nil
 local modernRows = {}
 local modernList = loadPreview({ AdapterView, "preview_row" }, modernRows)
 assert(modernList.adapter.template ~= row and modernList.adapter.template.id == row.id)
-assert(modernRows.row == nil and row.onClick == click and LayoutHelperActivity.applyLayoutAttribute == nil)
+assert(modernRows.row == nil and row.onClick == click and LayoutHelperActivity.applyLayoutAttribute == legacySetter)
 print("PASS no automatic legacy fallback or incomplete preview publication")
 
 local shown, parameterInput, displayed
@@ -439,10 +488,9 @@ local function editSrc(text)
     end
 end
 
-LayoutHelperActivity.useLegacyLayoutLoader = true
 local edited = { TextView, src = "images/old.png" }
 LayoutHelperActivity.data.current_layout_table = edited
-activity.setContentView(loadPreview(edited, {}))
+activity.setContentView(loadLegacy(edited, {}))
 local editedView = displayed
 editSrc("images/new.png")
 assert(displayed == editedView and editedView.state.image == "/project/images/new.png" and edited.src == "images/new.png")
@@ -455,17 +503,433 @@ parameterInput.text = "5"
 shown.confirm()
 assert(displayed ~= beforePadding and displayed.state.padding[1] == 5 and edited.padding == "5")
 
-LayoutHelperActivity.useLegacyLayoutLoader = false
 local rollback = setmetatable({ TextView }, { __index = { src = "inherited.png" } })
 LayoutHelperActivity.data.current_layout_table = rollback
-activity.setContentView(loadPreview(rollback, {}))
+activity.setContentView(loadLegacy(rollback, {}))
 local rollbackView = displayed
-loadFailure = "editor test load error"
-editSrc("images/will-not-save.png")
-assert(shown.message and rawget(rollback, "src") == nil and rollback.src == "inherited.png")
+-- Exercise a failed rebuild in the real remaining legacy path.
+rollback[2] = "missing_layout_for_regression"
 rollback.src = "explicit.png"
 editSrc()
 assert(shown.message and rawget(rollback, "src") == "explicit.png" and displayed == rollbackView)
+rollback[2] = nil
+local nativeSetter = LayoutHelperActivity.applyLayoutAttribute
+LayoutHelperActivity.applyLayoutAttribute = function() error("editor test apply error") end
+rollback.src = nil
+editSrc("images/will-not-save.png")
+assert(shown.message and rawget(rollback, "src") == nil and rollback.src == "inherited.png")
+LayoutHelperActivity.applyLayoutAttribute = nativeSetter
 assert(LayoutHelperActivity.data.current_view == rollbackView)
 print("PASS edit dialog uses live legacy setter, reinflates removals and restores exact source fields on failure")
+
+-- Workspace adapter tests: use an independent source editor double and the real session.
+local Title, Group = TextView, LinearLayout
+local WorkspaceLabel = class("WorkspaceLabel", TextView)
+_G.TextView, _G.LinearLayout, _G.WorkspaceLabel = Title, Group, WorkspaceLabel
+local MotionEvent = classes["android.view.MotionEvent"]
+MotionEvent.ACTION_UP, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_CANCEL = 1, 2, 3
+MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP = 5, 6
+local function motion(action, x, y, time)
+    return {
+        getActionMasked = function() return action end,
+        getX = function() return x end, getY = function() return y end,
+        getEventTime = function() return time end, setAction = function(value) action = value end,
+        recycle = function() end,
+    }
+end
+MotionEvent.obtain = function(event)
+    return motion(event.getActionMasked(), event.getX(), event.getY(), event.getEventTime())
+end
+local forwarded = {}
+FrameLayout.override = function(hooks)
+    local frame = { interceptor = hooks }
+    return setmetatable(frame, { __call = function(_, context)
+        local canvas = FrameLayout(context)
+        canvas.addOnAttachStateChangeListener = function(listener) canvas.attachListener = listener end
+        local function forward(nextEvent)
+            forwarded[#forwarded + 1] = nextEvent.getActionMasked()
+            return false
+        end
+        canvas.dispatchTouchEvent = function(event)
+            if frame.interceptor then return frame.interceptor.dispatchTouchEvent(forward, event) end
+            return forward(event)
+        end
+        return canvas
+    end })
+end
+classes["com.androlua.LuaEnhancer"] = { setInterceptor = function(frame, callback) frame.interceptor = callback end }
+classes["com.androlua.LuaMethodInterceptor"] = function(hooks) return hooks end
+classes["android.graphics.Rect"] = function()
+    local rect = {}
+    rect.contains = function(x, y) return x >= rect.x1 and y >= rect.y1 and x < rect.x2 and y < rect.y2 end
+    return rect
+end
+classes["android.graphics.Point"] = function() return {} end
+classes["android.view.ViewConfiguration"] = { get = function() return { getScaledTouchSlop = function() return 5 end } end }
+luajava.createProxy = function(_, implementation) return implementation end
+
+local textAttribute = { name = "text", type = "text" }
+local sizeAttribute = { name = "layout_width", type = "size", bareNumberUnit = "px" }
+local weightAttribute = { name = "layout_weight", type = "number", parents = { "LinearLayout" } }
+local colorAttribute = { name = "textColor", type = "color", aliases = { "TextColor" } }
+local enableAttribute = { name = "enabled", type = "boolean" }
+local orientationAttribute = { name = "orientation", type = "enum", enums = { "horizontal", "vertical" } }
+local described = {}
+classes["com.androlua.layout.LayoutTools"] = {
+    describe = function(widget, parent)
+        described[widget] = parent
+        if widget == "android.widget.TextView" then
+            return { knownWidget = true, knownParent = parent == "android.widget.LinearLayout",
+                attributes = { textAttribute, sizeAttribute, colorAttribute, enableAttribute, weightAttribute } }
+        end
+        if widget == "android.widget.WorkspaceLabel" then return { knownWidget = false } end
+        return { knownWidget = true, knownParent = true, attributes = { sizeAttribute, orientationAttribute } }
+    end,
+}
+local path = "/project/workspace.lua"
+local storedText = [=[local values = require "workspace_values"
+workspaceExecutions = workspaceExecutions + 1
+assert(debug.getinfo(1, "S").source == "@/project/workspace.lua")
+return { LinearLayout, orientation = "vertical", tag = "root's tag",
+    { LinearLayout,
+        [3] = { TextView, text = 'original', style = { text = "inherited" }, tag = "child's tag",
+            foreground = "project foreground", enabled = false, layout_width = "wrap", TextColor = "#123456",
+            fixtureRect = { 10, 10, 80, 40 }, onClick = values.click, onTouch = values.click, onLongClick = values.click },
+        [5] = "workspace_import",
+        [7] = { TextView, text = values.title, fixtureRect = { 10, 50, 80, 40 } },
+    },
+    { TextView, id = "duplicate", fixtureRect = { 120, 50, 80, 40 } },
+    { TextView, id = "duplicate", fixtureRect = { 120, 90, 80, 40 } },
+    { WorkspaceLabel, fixtureRect = { 220, 200, 40, 40 } },
+} -- preserved comment
+]=]
+workspaceExecutions = 0
+res = { string = setmetatable({ workspace_title = "project resources" }, { __index = function(_, key) return key end }) }
+package.preload.workspace_values = function()
+    return { title = res.string.workspace_title, click = click }
+end
+local workspaceImport = { Title, id = "importedWorkspace", tag = "import tag", fixtureRect = { 120, 10, 80, 40 },
+    onLongClick = click }
+package.loaded.workspace_import = workspaceImport
+local function literal(value) return { editable = true, kind = type(value), value = value } end
+local function staticNode(name, fields) return { className = name, fields = fields or {} } end
+local inspected = {
+    root = staticNode("LinearLayout", { orientation = literal("vertical") }),
+    ["root/2"] = staticNode("LinearLayout"),
+    ["root/2/3"] = staticNode("TextView", { text = literal("original"), enabled = literal(false),
+        layout_width = literal("wrap"), TextColor = literal("#123456") }),
+    ["root/2/7"] = staticNode("TextView", { text = { editable = false, kind = "expression" } }),
+    ["root/3"] = { className = "Button", fields = {}, line = 12 }, -- intentionally mismatched runtime class
+    ["root/4"] = staticNode("TextView"),
+    ["root/5"] = { className = "WorkspaceLabel", fields = {}, line = 14 },
+}
+local observeCalls, patches = 0, 0
+package.loaded.json = { decode = function(payload)
+    assert(payload == "serialized observation")
+    return { kind = "file", version = "observed version", text = storedText }
+end }
+luajava.kotlinObject = function(name)
+    if name == "com.nekolaska.io.FileMutationEngine" then
+        return { observe = function(filename)
+            assert(filename == path)
+            observeCalls = observeCalls + 1
+            return "serialized observation"
+        end }
+    end
+    assert(name == "com.androlua.layout.LayoutEditorSource")
+    return {
+        inspect = function(text)
+            if not text:find("return { LinearLayout", 1, true) then return { ok = false, error = "dynamic root" } end
+            local nodes = {}
+            for address, node in pairs(inspected) do nodes[address] = node end
+            local target = {}
+            for key in pairs(inspected["root/2/3"].fields) do
+                local value = assert(text:match("[ ,]" .. key .. " = ([^,]+)"), key)
+                target[key] = literal(assert(load("return " .. value))())
+            end
+            nodes["root/2/3"] = staticNode("TextView", target)
+            return { ok = true, nodes = nodes }
+        end,
+        edit = function(text, node, key, value)
+            assert(node == "root/2/3", node)
+            patches = patches + 1
+            if value == "reject patch" then return { ok = false, error = "unsafe patch" } end
+            local prefix, before = "(" .. key .. " = )", "[^,]+"
+            local encoded = type(value) == "string" and string.format("%q", value) or tostring(value)
+            local candidate, count = text:gsub(prefix .. before, function(start) return start .. encoded end, 1)
+            assert(count == 1)
+            return { ok = true, text = candidate }
+        end,
+    }
+end
+local ordinaryLoadfile = loadfile
+loadfile = function(name, ...)
+    assert(name ~= path, "workspace must run the observed bytes instead of reading the file again")
+    return ordinaryLoadfile(name, ...)
+end
+local Session = assert(loadfile(assets .. "activities/layouthelper/LayoutEditSession.lua"))()
+loadFailure = nil
+local legacySelection = LayoutHelperActivity.data.current_view
+local workspace, openError = Session.open(path)
+assert(workspace, openError)
+local canvas = workspace.getView()
+canvas.attachListener.onViewAttachedToWindow()
+local function rootView() return canvas.getChildAt(0) end
+local function locate(id)
+    for _, node in ipairs(workspace.state().nodes) do if node.id == id then return node end end
+end
+local function property(name)
+    for _, item in ipairs(workspace.state().properties) do if item.name == name then return item end end
+end
+local function touch(action, x, y, time) return canvas.dispatchTouchEvent(motion(action, x, y, time)) end
+local function tap(x, y)
+    touch(MotionEvent.ACTION_DOWN, x, y, 0)
+    touch(MotionEvent.ACTION_UP, x, y, 30)
+end
+local firstRoot, firstTitle = rootView(), last.env.importedWorkspace.getParent().getChildAt(0)
+assert(firstTitle.state.Text == "original" and firstTitle.getTag() == "child's tag")
+assert(not firstTitle.state.minHeight and not firstTitle.state.background and firstTitle.state.foreground == "project foreground")
+assert(firstRoot.getTag() == "root's tag" and not firstRoot.state.background and not next(firstRoot.state.outlines))
+assert(last.layout[2][3].onClick == nil and last.layout[2][3].onTouch == nil and last.layout[2][3].onLongClick == nil)
+assert(last.layout[2][5].onLongClick == nil and workspaceImport.onLongClick == click and workspaceImport.tag == "import tag")
+assert(workspace.state().selected.path == "root" and not workspace.state().editing)
+assert(not locate("importedWorkspace").editable and not locate("duplicate").editable)
+assert(LayoutHelperActivity.data.current_view == legacySelection and workspaceExecutions == 1 and observeCalls == 1)
+assert(described["android.widget.TextView"] == "android.widget.LinearLayout")
+print("PASS workspace uses one observed UTF-8 chunk, production inflation, real hierarchy and original tags/styles")
+
+local beforeSelection = loads
+local selectedByTouch = {}
+workspace.setOnSelectionChanged(function(node) selectedByTouch[#selectedByTouch + 1] = node end)
+tap(20, 20)
+assert(workspace.state().selected.path == "root" and #selectedByTouch == 0)
+assert(workspace.setEditing(true) and next(firstRoot.state.outlines))
+tap(20, 20)
+assert(workspace.state().selected.path == "root/2/3" and #selectedByTouch == 1 and selectedByTouch[1] == "root/2/3")
+assert(not next(firstRoot.state.outlines) and next(firstTitle.state.outlines) and forwarded[#forwarded] == MotionEvent.ACTION_CANCEL)
+assert(workspace.select("root/2/3") and loads == beforeSelection and not workspace.state().dirty)
+touch(MotionEvent.ACTION_DOWN, 140, 20, 0)
+touch(MotionEvent.ACTION_MOVE, 170, 20, 10)
+touch(MotionEvent.ACTION_UP, 140, 20, 20)
+assert(workspace.state().selected.path == "root/2/3" and #selectedByTouch == 1 and forwarded[#forwarded] == MotionEvent.ACTION_UP)
+touch(MotionEvent.ACTION_DOWN, 140, 20, 0)
+touch(MotionEvent.ACTION_CANCEL, 140, 20, 10)
+touch(MotionEvent.ACTION_UP, 140, 20, 20)
+touch(MotionEvent.ACTION_DOWN, 140, 20, 0)
+touch(MotionEvent.ACTION_UP, 140, 20, 300)
+touch(MotionEvent.ACTION_DOWN, 140, 20, 0)
+canvas.attachListener.onViewDetachedFromWindow()
+canvas.attachListener.onViewAttachedToWindow()
+touch(MotionEvent.ACTION_UP, 140, 20, 30)
+assert(#selectedByTouch == 1)
+tap(140, 20)
+assert(#selectedByTouch == 2 and not workspace.state().selected.editable and not workspace.change("text", "no"))
+assert(workspace.state().note == "layout_helper_read_only_import" and not workspace.state().selected.line)
+assert(workspace.select("root/2/7") and property("text").value == "project resources" and not property("text").enabled)
+assert(property("text").readOnly == "layout_helper_read_only_expression")
+local resetExpression, expressionReason = workspace.reset("text")
+assert(not resetExpression and expressionReason == property("text").readOnly)
+assert(workspace.select("root/3") and workspace.state().note == "layout_helper_read_only_node" and not workspace.state().selected.line)
+assert(workspace.select("root/4") and workspace.state().note == "layout_helper_read_only_duplicate_id")
+assert(workspace.select("root/5") and workspace.state().note == "layout_helper_read_only_custom" and workspace.state().selected.line == 14)
+assert(workspace.select("root/2/3") and workspace.state().selected.editable and property("text").enabled)
+assert(property("enabled").value == false and property("layout_width").unit == "px")
+print("PASS canvas taps select nested id-less and read-only nodes, without selecting on scroll/long press/cancel")
+
+assert(not workspace.change("layout_width", "0x10dp") and not workspace.change("layout_width", "2em")
+    and not workspace.change("layout_width", "-3") and patches == 0 and rootView() == firstRoot)
+assert(workspace.change("layout_width", "match_parent"))
+assert(workspace.change("textColor", "#88cc44"))
+assert(workspace.change("enabled", true))
+assert(last.hooks.onDiagnostic and rootView() ~= firstRoot and workspace.getView() == canvas and canvas.getChildCount() == 1)
+assert(workspace.getReview().changes[2].name == "TextColor" and workspace.getReview().changes[3].before == "false")
+assert(workspace.undo() and property("enabled").value == false and workspace.state().canRedo)
+assert(workspace.undo() and workspace.undo() and not workspace.state().dirty and workspace.getReview().text == storedText)
+assert(workspace.redo() and workspace.getReview().changes[1].after == "match_parent")
+assert(workspace.change("text", "edited") and not workspace.state().canRedo)
+assert(workspace.change("layout_width", "wrap") and #workspace.getReview().changes == 1)
+assert(workspace.getReview().text:find('layout_width = "wrap"', 1, true))
+assert(workspace.reset("text") and last.layout[2][3].text == "inherited" and property("text").value == "inherited")
+assert(workspace.getReview().changes[1].after == "默认" and workspace.getReview().version == "observed version")
+assert(workspace.undo() and last.layout[2][3].text == "edited" and workspace.redo() and last.layout[2][3].text == "inherited")
+assert(workspace.change("text", "original") and not workspace.state().dirty and #workspace.getReview().changes == 0
+    and workspace.getReview().text == storedText)
+print("PASS restricted property validation, literal aliases, effective review, default reset, Undo and Redo")
+
+local published, reviewBefore = rootView(), workspace.getReview().text
+local failed, reason = workspace.change("text", "reject patch")
+assert(not failed and reason:find("unsafe patch", 1, true))
+loadFailure = "workspace loader failure"
+failed, reason = workspace.change("text", "reject preview")
+assert(not failed and reason:find("workspace loader failure", 1, true))
+assert(not workspace.undo() and workspace.state().canUndo and not workspace.state().canRedo)
+assert(workspace.getReview().text == reviewBefore and workspace.state().selected.path == "root/2/3" and rootView() == published)
+loadFailure = nil
+assert(workspace.setEditing(false) and not workspace.change("text", "preview only"))
+assert(workspaceExecutions == 1 and observeCalls == 1 and LayoutHelperActivity.data.current_view == legacySelection)
+local originalText = storedText
+storedText = "workspaceExecutions = workspaceExecutions + 1; return 'workspace_import'"
+local dynamic = assert(Session.prepare(path))
+assert(dynamic.requiresConfirmation and dynamic.notice == "layout_helper_read_only_node" and workspaceExecutions == 1)
+local blocked, decision = Session.open(dynamic)
+assert(not blocked and decision == "confirm_dynamic" and workspaceExecutions == 1)
+local importedSession = assert(Session.open(dynamic, true))
+assert(importedSession.state().note == "layout_helper_read_only_import" and not importedSession.state().selected.editable)
+assert(importedSession.getView().getChildAt(0).getTag() == "import tag")
+assert(workspace.getReview().text == reviewBefore and workspaceExecutions == 2 and observeCalls == 2)
+print("PASS failed candidates preserve the prior source, selection and canvas; sessions never publish legacy globals")
+
+storedText = "workspaceExecutions = workspaceExecutions + 1; return nil"
+local nonLayout = assert(Session.prepare(path))
+assert(nonLayout.requiresConfirmation and not Session.open(nonLayout) and workspaceExecutions == 2)
+print("PASS examining a regular script does not execute it; dynamic layouts need explicit confirmation")
+
+storedText = originalText
+assert(workspace.setEditing(true) and workspace.select("root/2/3"))
+assert(workspace.change("text", "draft title") and workspace.change("enabled", true) and workspace.undo())
+local draft = workspace.getDraft()
+assert(draft.dirty and draft.version == "observed version" and draft.cursor < #draft.history)
+local recovered = assert(Session.open(path))
+local original = recovered.getReview().text
+draft.version = "newer source"
+local restored, conflict = recovered.restoreDraft(draft)
+assert(not restored and conflict == "source_changed" and recovered.getReview().text == original)
+draft.version = "observed version"
+local exact = draft.text
+draft.text = "return 'not the approved source'"
+assert(recovered.restoreDraft(draft))
+assert(recovered.state().editing and recovered.state().selected.path == "root/2/3" and recovered.getReview().text == exact)
+assert(recovered.state().canUndo and recovered.state().canRedo)
+assert(recovered.redo() and recovered.getReview().changes[2].after == "true")
+assert(recovered.undo() and recovered.getReview().text == exact)
+print("PASS a recreated workspace restores typed edit values and nearby history only against the same source version")
+
+local document = require("activities.layouthelper.LayoutDocument").new({
+    version = "baseline", text = "text='old'", editor = { edit = function(text, _, _, value)
+        local delimiter = text:match("text=([\"'])") or '"'
+        return { ok = true, text = "text=" .. (value and (delimiter .. value .. delimiter) or "nil") }
+    end },
+})
+document.current().diagnostics = { baseline = 1 }
+document.push(document.candidate({ { kind = "property", path = "root", key = "text", before = "old" } }))
+document.push(document.candidate({ { kind = "property", path = "root", key = "text", after = "new" } }))
+local saved = document.getDraft()
+local restored, index = document.prepareDraft(saved)
+assert(saved.text == "text='new'" and document.resolve(restored[index]).text == saved.text)
+assert(restored[1].diagnostics.baseline == 1)
+print("PASS merged attribute changes and restored history use the same source bytes and diagnostics")
+
+classes["android.widget.TextView"] = Title
+local material = class("MaterialTextView", TextView)
+material.getName = function() return "com.google.android.material.textview.MaterialTextView" end
+_G.Label, _G.AbsoluteLayout = material, AbsoluteLayout
+package.loaded["app.screen"] = { wrap = function(content)
+    return { LinearLayout, { TextView, id = "synthetic_toolbar" }, content }
+end }
+local wrappedSource = [[local Screen = require "app.screen"
+return Screen.wrap({ LinearLayout, fixtureDiagnostic = true,
+    { Label, text = "before", fixtureRect = { 10, 10, 80, 40 } }
+})]]
+local addedSource = wrappedSource:gsub("\n%}%)", ", {TextView, layout_width = 'wrap', layout_height = 'wrap'}\n})")
+local movedSource = [[local Screen = require "app.screen"
+return Screen.wrap({ LinearLayout, fixtureDiagnostic = true,
+    {TextView, layout_width = 'wrap', layout_height = 'wrap'},
+    { Label, text = "before", fixtureRect = { 10, 10, 80, 40 } }
+})]]
+local removedSource = [[local Screen = require "app.screen"
+return Screen.wrap({ LinearLayout, fixtureDiagnostic = true,
+    { Label, text = "before", fixtureRect = { 10, 10, 80, 40 } }
+})]]
+local function wrappedNodes(text)
+    local value = assert(text:match('text = ("[^"]*")'))
+    local before = assert(load("return " .. value))()
+    local alias = staticNode("Label", { text = literal(before) })
+    alias.boundClass, alias.line = material.getName(), 3
+    local normal = staticNode("TextView", { layout_width = literal("wrap"), layout_height = literal("wrap") })
+    local root = staticNode("LinearLayout")
+    root.canEditChildren, root.line = true, 2
+    local nodes = { root = root, ["root/2"] = alias }
+    if text == addedSource then nodes["root/3"] = normal end
+    if text == movedSource then nodes["root/2"], nodes["root/3"] = normal, alias end
+    return { ok = true, wrapped = true, nodes = nodes }
+end
+local absoluteSource = [[return {AbsoluteLayout,
+    {TextView, layout_x = 0, layout_y = 0, layout_width = 80, layout_height = 40, fixtureRect = {10,10,80,40} }
+}]]
+local realEditor = luajava.kotlinObject
+classes["com.androlua.layout.LayoutTools"].describe = function(widget, parent)
+    local attrs = { textAttribute, sizeAttribute }
+    if parent == "android.widget.AbsoluteLayout" then
+        attrs[#attrs + 1] = { name = "layout_height", type = "size" }
+        attrs[#attrs + 1] = { name = "layout_x", type = "dimension" }
+        attrs[#attrs + 1] = { name = "layout_y", type = "dimension" }
+    end
+    return { knownWidget = true, knownParent = true, attributes = attrs }
+end
+luajava.kotlinObject = function(name)
+    if name ~= "com.androlua.layout.LayoutEditorSource" then return realEditor(name) end
+    return {
+        inspect = function(text)
+            if text:find("Screen.wrap", 1, true) then return wrappedNodes(text) end
+            local fields = {}
+            for _, key in ipairs({ "layout_x", "layout_y", "layout_width", "layout_height" }) do
+                fields[key] = literal(tonumber(assert(text:match(key .. " = (%d+)"))))
+            end
+            return { ok = true, nodes = { root = staticNode("AbsoluteLayout"), ["root/2"] = staticNode("TextView", fields) } }
+        end,
+        edit = function(text, at, key, value)
+            assert(at == "root/2")
+            local encoded = type(value) == "string" and string.format("%q", value) or tostring(value)
+            local update, count = text:gsub("(" .. key .. " = )[^,]+", function(prefix) return prefix .. encoded end, 1)
+            if key == "text" then update, count = text:gsub('text = "[^"]*"', 'text = ' .. encoded, 1) end
+            assert(count == 1)
+            return { ok = true, text = update }
+        end,
+        insertChild = function(text, at, name)
+            assert(text == wrappedSource and at == "root" and name == "android.widget.TextView")
+            return { ok = true, text = addedSource, path = "root/3" }
+        end,
+        moveChild = function(text, at, direction)
+            assert(text == addedSource and at == "root/3" and direction == -1)
+            return { ok = true, text = movedSource, path = "root/2" }
+        end,
+        removeChild = function(text, at)
+            assert(text == movedSource and at == "root/2")
+            return { ok = true, text = removedSource, path = "root" }
+        end,
+        copyNode = function(_, at) return { ok = true, text = at } end,
+    }
+end
+storedText = wrappedSource
+local wrappedSession = assert(Session.open(assert(Session.prepare(path)), true))
+assert(wrappedSession.state().selected.path == "root", "the synthetic wrapper is not a source address")
+assert(wrappedSession.setEditing(true) and wrappedSession.select("root/2"))
+assert(wrappedSession.state().selected.editable and wrappedSession.state().selected.line == 3)
+local okCopy, snippet = wrappedSession.structure("copy")
+assert(okCopy and snippet == "root/2")
+assert(wrappedSession.change("text", "after"), "an unrelated existing diagnostic must not block this edit")
+local written = wrappedSession.getReview().text
+local rejected, failure = wrappedSession.change("text", "reject by diagnostic")
+assert(not rejected and failure:find("new text diagnostic", 1, true) and wrappedSession.getReview().text == written)
+assert(wrappedSession.undo() and wrappedSession.select("root"))
+assert(wrappedSession.structure("add", "android.widget.TextView") and wrappedSession.state().selected.path == "root/3")
+assert(wrappedSession.structure("up") and wrappedSession.state().selected.path == "root/2")
+assert(wrappedSession.structure("remove") and wrappedSession.state().selected.path == "root")
+assert(wrappedSession.undo() and wrappedSession.getReview().text == movedSource)
+assert(wrappedSession.undo() and wrappedSession.getReview().text == addedSource)
+assert(wrappedSession.undo() and wrappedSession.getReview().text == wrappedSource)
+print("PASS an official wrapper keeps a stable source address, supports aliases, diagnostics and one-history structural changes")
+
+storedText = absoluteSource
+local absoluteSession = assert(Session.open(path))
+local absoluteCanvas = absoluteSession.getView()
+absoluteCanvas.attachListener.onViewAttachedToWindow()
+assert(absoluteSession.setEditing(true) and absoluteSession.select("root/2") and absoluteSession.setTransform("move"))
+absoluteCanvas.dispatchTouchEvent(motion(MotionEvent.ACTION_DOWN, 20, 20, 0))
+absoluteCanvas.dispatchTouchEvent(motion(MotionEvent.ACTION_MOVE, 35, 43, 20))
+absoluteCanvas.dispatchTouchEvent(motion(MotionEvent.ACTION_UP, 35, 43, 30))
+local moved = absoluteSession.getReview()
+assert(#moved.changes == 2 and moved.text:find("layout_x = 15, layout_y = 23", 1, true))
+assert(absoluteSession.undo() and absoluteSession.getReview().text == absoluteSource)
+print("PASS a two-axis AbsoluteLayout drag is a single source edit with transactional undo")
 print("ALL-PASS")

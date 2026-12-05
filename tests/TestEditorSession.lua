@@ -87,7 +87,7 @@ local editor = assert(loadfile(assets .. "mods/utils/EditorUtil.lua"))()
 package.loaded["mods.utils.EditorUtil"] = editor
 local externalEdits = require "mods.editor.ExternalEdits"
 local drafts, failDraft, busy, race, lastToken, afterObserve = {}, false, false, false, nil, nil
-local draftWrites = 0
+local draftWrites, saves, writeFault = 0, 0, nil
 luajava = nil -- Explicit non-Android storage harness.
 editor.setTestStorage({
   observe = function(path)
@@ -96,12 +96,19 @@ editor.setTestStorage({
     return value
   end,
   saveText = function(token, path, text, expected)
+    saves = saves + 1
     lastToken = token
-    if busy then return {outcome = "rejected", error = {code = "busy"}} end
+    if busy then return {outcome = "rejected", error = {code = "LOCK_REQUIRED"}} end
     if race then disk[path] = "racing external writer"; race = false end
     if (disk[path] or "missing") ~= expected then return {outcome = "rejected", error = {code = "conflict"}} end
+    if writeFault == "rejected" then return {outcome = "rejected", error = {code = "IO_ERROR"}} end
     local same = text == disk[path]
+    if writeFault == "later_writer" then
+      disk[path] = "newer than the published layout"
+      return {outcome = "committed", version = text}
+    end
     disk[path] = text
+    if writeFault == "late_error" then return {outcome = "partial", error = {code = "IO_ERROR"}} end
     return {outcome = same and "unchanged" or "committed", version = text}
   end,
   readDraft = function(slot) return drafts[slot] end,
@@ -152,7 +159,7 @@ assert(editor.finishExternalWrite(snapshot, nil, true) and buffer == "second AI 
 assert(editor.listExternalDrafts("/project/a.lua")[1].text == "draft failing")
 busy = true
 local saved, saveError = editor.save()
-assert(saved == false and saveError.code == "busy")
+assert(saved == false and saveError.code == "LOCK_REQUIRED")
 busy = false
 race = true
 buffer = "must not overwrite race"
@@ -340,10 +347,95 @@ disk[movedPath] = "recovered publication"
 assert(editor.finishFileOperation(assert(editor.captureRecovery(recoveredRename)), recoveredRename))
 assert(session.current() == movedPath and buffer == "recovered publication" and not tabs.Table["/project/a.lua"])
 assert(editor.listExternalDrafts(movedPath)[1].text == "new input after historical transaction")
+
+-- A reviewed layout applies to the original binding and expected disk version.
+local layoutEdit = assert(editor.captureLayoutEdit())
+local candidate = 'return { TextView, textSize = "18sp" }'
+local batchCount = 0
+mLuaEditor.getText = function()
+  return { toString = function() return buffer end, length = function() return #buffer end }
+end
+mLuaEditor.replaceText = function(start, length, text)
+  assert(start == 0 and length == #buffer)
+  batchCount = batchCount + 1
+  buffer = text
+end
+busy = true
+local applied, blocked = editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, candidate)
+assert(not applied and blocked == "busy" and buffer == layoutEdit.text and disk[movedPath] == layoutEdit.text)
+assert(session.identity().bufferRevision == layoutEdit.bufferRevision, "busy must leave the original snapshot retryable")
+busy, writeFault = false, "rejected"
+applied, blocked = editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, candidate)
+assert(not applied and blocked == "save_failed" and batchCount == 0)
+assert(session.identity().bufferRevision == layoutEdit.bufferRevision, "a failed write is not an editor edit")
+writeFault = nil
+assert(editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, candidate))
+assert(batchCount == 1 and buffer == candidate and disk[movedPath] == candidate and session.current() == movedPath)
+assert(not editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, "stale"))
+layoutEdit = assert(editor.captureLayoutEdit())
+buffer = "manual changes"
+assert(not editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, "must not replace buffer"))
+assert(buffer == "manual changes" and disk[movedPath] == candidate and batchCount == 1)
+assert(editor.save() == true)
+layoutEdit = assert(editor.captureLayoutEdit())
+disk["/project/b.lua"] = "other tab"
+editor.load("/project/b.lua")
+editor.load(movedPath)
+assert(not editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, "old binding"))
+layoutEdit = assert(editor.captureLayoutEdit())
+race = true
+local applied, conflict = editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, "old disk version")
+assert(not applied and conflict == "stale" and batchCount == 1 and buffer == "manual changes")
+assert(disk[movedPath] == "racing external writer")
+local noopApplied, noopConflict = editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, layoutEdit.text)
+assert(not noopApplied and noopConflict == "stale", "unchanged candidates also require the original disk version")
+assert(editor.finishExternalWrite({path=movedPath, owner=layoutEdit.owner, bindingEpoch=layoutEdit.bindingEpoch}, nil, true))
+
+layoutEdit = assert(editor.captureLayoutEdit())
+writeFault = "later_writer"
+applied, conflict = editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, candidate)
+assert(not applied and conflict == "stale" and buffer == layoutEdit.text and batchCount == 1)
+assert(disk[movedPath] == "newer than the published layout", "verify the disk version before displaying a commit")
+assert(editor.finishExternalWrite(layoutEdit, nil, true))
+
+layoutEdit = assert(editor.captureLayoutEdit())
+local realSetText = mLuaEditor.setText
+mLuaEditor.setText = function() error("failed to refresh editor") end
+mLuaEditor.replaceText = mLuaEditor.setText
+writeFault = "late_error"
+local applied, warning, published = editor.applyLayoutEdit(layoutEdit, layoutEdit.diskVersion, candidate)
+writeFault = nil
+assert(applied and warning == "refresh_pending" and disk[movedPath] == candidate and buffer ~= candidate)
+assert(editor.save() == false and disk[movedPath] == candidate, "old buffer cannot auto-save over the layout edit")
+mLuaEditor.setText = realSetText
+local beforeReload = saves
+assert(not editor.reloadLayoutEdit(layoutEdit, "another version") and buffer ~= candidate)
+buffer = "new input before manual reload"
+assert(editor.reloadLayoutEdit(layoutEdit, published) and buffer == candidate)
+assert(saves == beforeReload, "reloading a published layout must not write it again")
+assert(editor.listExternalDrafts(movedPath)[1].text == "new input before manual reload")
+print("PASS reviewed layout applies in one undo batch; stale bindings, file races and failed refreshes preserve source")
+
+local source = "-- 😀\rfirst\r\nsecond\n\rlast"
+buffer = source
+assert(editor.save())
+layoutEdit = assert(editor.captureLayoutEdit())
+local caret, beforeLocation = nil, saves
+mLuaEditor.setSelection = function(offset) caret = offset end
+assert(editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 4) and caret == 21)
+assert(not editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 5) and caret == 21)
+assert(not editor.openLayoutSource(layoutEdit, "other version", 2) and caret == 21)
+disk[movedPath] = "concurrent source edit"
+assert(not editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 2) and caret == 21)
+disk[movedPath], buffer = source, "concurrent manual edit"
+assert(not editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 2) and caret == 21)
+assert(saves == beforeLocation and session.current() == movedPath and disk[movedPath] == source)
+print("PASS locating a layout line checks the original version and jumps without writing the source")
+
 -- Native binding errors cannot silently fall back to the legacy writer.
 editor.setTestStorage(nil)
 buffer = "cannot write with missing native"
 local nativeSaved, nativeError = editor.save()
-assert(nativeSaved == false and nativeError and disk[movedPath] == "recovered publication")
+assert(nativeSaved == false and nativeError and disk[movedPath] == source)
 print("PASS draft failure and oversize defer refresh and tab changes; clean buffers and verified recovery still synchronize")
 print("ALL-PASS")

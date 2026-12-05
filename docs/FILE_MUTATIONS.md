@@ -70,6 +70,12 @@ without automatically overwriting disk. If the draft cannot be saved, the editor
 the current buffer and tab binding. A published disk result stays committed, with editor
 synchronization pending.
 
+The layout helper returns a reviewed source candidate to the editor. The original
+binding, buffer revision and disk version must still match. It uses the same native
+save path and updates the current editor in one undo batch. If the original Activity
+was recreated, the candidate can be copied instead. A failed refresh keeps the stale
+save baseline and offers a reload of the committed version with draft protection.
+
 Recovery captures UI state without saving stale buffers. Historical effects are
 checked against current versions before replay so an old delete/rename cannot act
 on a subsequently recreated document. Partial results apply only verified effects;

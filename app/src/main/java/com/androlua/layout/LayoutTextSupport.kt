@@ -32,12 +32,6 @@ internal object LayoutTextSupport {
         return invokeGetEditText(host)
     }
 
-    fun require(host: View, attr: String): TextView =
-        resolve(host) ?: throw LuaError(
-            "$attr 仅适用于 TextView 及其子类，或 TextInputLayout/MaterialTextField（内部 EditText），" +
-                "实际为 ${host.javaClass.simpleName}"
-        )
-
     fun setSingleLine(host: View, value: Boolean) {
         resolve(host)?.let {
             it.isSingleLine = value

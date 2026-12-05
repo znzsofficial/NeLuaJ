@@ -228,6 +228,11 @@ complete()
 assert(started.path == "/projects/beta" and started.writable and not started.auth)
 assert(views.status.text == S.mcp_running and views.endpoint.visibility == 0 and not views.project.enabled)
 assert(views.primary.text == S.mcp_copy_config and views.tokenActions.visibility == 8 and #views.recent.children == 1)
+state.recent[1] = { tool = "apply_patch", success = false, time = 1000, httpStatus = 200,
+  deadlineReached = true, errorCode = "CONFLICT", traceId = "00112233-4455-6677-8899-aabbccddeeff" }
+click(views.refresh)
+local recent = views.recent.children[1].children[2].text
+assert(recent:find(S.mcp_call_deadline .. " · HTTP 200 · CONFLICT · #00112233", 1, true))
 click(views.primary)
 assert(clips[1].value == "OpenCode fixture" and not clips[1].sensitive)
 click(views.help)

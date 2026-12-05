@@ -37,7 +37,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
     private var cachedLanguage: String? = null
 
-    private fun getLanguagePath(globals: Globals): String {
+    private fun getLanguagePath(globals: Globals, paths: ResourcePaths): String {
         cachedLanguage?.let { return it }
 
         val currentLocale = Locale.getDefault()
@@ -47,18 +47,18 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         // 1. 尝试的具体标签 (zh-rCN)
         if (country.isNotEmpty()) {
             val specificTag = "$lang-r$country"
-            if (File(context.getLuaPath("res/string", "$specificTag.lua")).exists()) {
+            if (File(paths.resolve("res/string", "$specificTag.lua")).exists()) {
                 return specificTag.also { cachedLanguage = it }
             }
         }
 
         // 2. 尝试纯语言标签 (zh)
-        if (File(context.getLuaPath("res/string", "$lang.lua")).exists()) {
+        if (File(paths.resolve("res/string", "$lang.lua")).exists()) {
             return lang.also { cachedLanguage = it }
         }
 
         // 3. 读取 default.lua
-        val defaultPath = context.getLuaPath("res/string", "default.lua")
+        val defaultPath = paths.resolve("res/string", "default.lua")
         if (File(defaultPath).exists()) {
             val defValue = globals.loadfile(defaultPath).call()
             if (defValue.isstring()) {
@@ -70,33 +70,51 @@ class res(private val context: LuaContext) : TwoArgFunction() {
     }
 
     override fun call(modName: LuaValue, env: LuaValue): LuaValue {
-        val globals = env.checkglobals()
-        val language = getLanguagePath(globals)
-
-        val resTable = LuaTable().also {
-            val str = string(context, globals, language)
-            it["string"] = str
-            it["drawable"] = drawable(context, globals)
-            it["bitmap"] = bitmap(context, globals)
-            it["layout"] = layout(context, globals)
-            it["view"] = view(context, globals)
-            it["font"] = font(context)
-            it["raw"] = raw(context)
-            it["language"] = valueOf(language)
-            it["plurals"] = plurals(context, globals, language)
-        }
-        if (context is Activity) {
-            val configuration = context.resources.configuration
-            resTable["dimen"] = dimen(context, globals, configuration)
-            resTable["color"] = color(context, globals, configuration)
-        }
+        val resTable = createTable(env.checkglobals(), ResourcePaths(context))
         env["res"] = resTable
         if (!env["package"].isnil()) env["package"]["loaded"]["res"] = resTable
         return NIL
     }
 
+    private fun createTable(globals: Globals, paths: ResourcePaths): LuaTable {
+        val language = getLanguagePath(globals, paths)
+
+        val resTable = (paths.projectRoot?.let(::ProjectResources) ?: LuaTable()).also {
+            it["string"] = string(paths, globals, language)
+            it["drawable"] = drawable(context, paths, globals)
+            it["bitmap"] = bitmap(context, paths, globals)
+            it["layout"] = layout(paths, globals)
+            it["view"] = view(context, paths, globals)
+            it["font"] = font(paths)
+            it["raw"] = raw(paths)
+            it["language"] = valueOf(language)
+            it["plurals"] = plurals(paths, globals, language)
+        }
+        if (context is Activity) {
+            val configuration = context.resources.configuration
+            resTable["dimen"] = dimen(paths, globals, configuration)
+            resTable["color"] = color(paths, globals, configuration)
+        }
+        return resTable
+    }
+
+    private class ResourcePaths(
+        private val context: LuaContext,
+        val projectRoot: File? = null,
+    ) {
+        fun resolve(directory: String): String =
+            if (projectRoot == null) context.getLuaPath(directory)
+            else File(projectRoot, directory).absolutePath
+
+        fun resolve(directory: String, name: String): String =
+            if (projectRoot == null) context.getLuaPath(directory, name)
+            else File(File(projectRoot, directory), name).absolutePath
+    }
+
+    private class ProjectResources(val root: File) : LuaTable()
+
     private class dimen(
-        private val activity: LuaContext,
+        private val paths: ResourcePaths,
         private val globals: Globals,
         private val configuration: Configuration,
     ) : LuaValue() {
@@ -111,21 +129,21 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
         @SuppressLint("SwitchIntDef")
         override fun checktable(): LuaTable {
-            var path = activity.getLuaPath("res/dimen", "init.lua")
+            var path = paths.resolve("res/dimen", "init.lua")
             if (File(path).exists()) globals.loadfile(path, dimenTable).call()
             when (configuration.orientation) {
                 Configuration.ORIENTATION_PORTRAIT -> {
-                    path = activity.getLuaPath("res/dimen", "port.lua")
+                    path = paths.resolve("res/dimen", "port.lua")
                     if (File(path).exists()) globals.loadfile(path, dimenTable).call()
                 }
 
                 Configuration.ORIENTATION_LANDSCAPE -> {
-                    path = activity.getLuaPath("res/dimen", "land.lua")
+                    path = paths.resolve("res/dimen", "land.lua")
                     if (File(path).exists()) globals.loadfile(path, dimenTable).call()
                 }
 
                 Configuration.ORIENTATION_UNDEFINED -> {
-                    path = activity.getLuaPath("res/dimen", "undefined.lua")
+                    path = paths.resolve("res/dimen", "undefined.lua")
                     if (File(path).exists()) globals.loadfile(path, dimenTable).call()
                 }
             }
@@ -140,7 +158,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
     }
 
     private class color(
-        private val activity: LuaContext,
+        private val paths: ResourcePaths,
         private val globals: Globals,
         private val configuration: Configuration
     ) : LuaValue() {
@@ -157,12 +175,12 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         }
 
         override fun checktable(): LuaTable {
-            var path = activity.getLuaPath("res/color", "init.lua")
+            var path = paths.resolve("res/color", "init.lua")
             if (File(path).exists()) globals.loadfile(path, colorTable).call()
             path = if (isDarkMode) {
-                activity.getLuaPath("res/color", "night.lua")
+                paths.resolve("res/color", "night.lua")
             } else {
-                activity.getLuaPath("res/color", "day.lua")
+                paths.resolve("res/color", "day.lua")
             }
             if (File(path).exists()) globals.loadfile(path, colorTable).call()
             loaded = true
@@ -176,7 +194,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
     }
 
     private class string(
-        private val activity: LuaContext,
+        private val paths: ResourcePaths,
         private val globals: Globals,
         val language: String
     ) : LuaValue() {
@@ -194,13 +212,13 @@ class res(private val context: LuaContext) : TwoArgFunction() {
             if (loaded) return stringTable
 
             // 1. 加载通用的 init.lua
-            val initPath = activity.getLuaPath("res/string", "init.lua")
+            val initPath = paths.resolve("res/string", "init.lua")
             File(initPath).ifExists {
                 globals.loadfile(this.path, stringTable).call()
             }
 
             // 2. 使用计算好的 language 标签加载对应的语言文件
-            val langPath = activity.getLuaPath("res/string", "$language.lua")
+            val langPath = paths.resolve("res/string", "$language.lua")
             File(langPath).ifExists {
                 globals.loadfile(this.path, stringTable).call()
             }
@@ -216,7 +234,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
     }
 
     private class plurals(
-        private val activity: LuaContext,
+        private val paths: ResourcePaths,
         private val globals: Globals,
         private val language: String
     ) : LuaValue() { // 修改为继承 LuaValue 以支持属性访问
@@ -286,13 +304,13 @@ class res(private val context: LuaContext) : TwoArgFunction() {
             if (loaded) return pluralsTable
 
             // 1. 加载通用的 init.lua
-            val path = activity.getLuaPath("res/plurals", "init.lua")
+            val path = paths.resolve("res/plurals", "init.lua")
             File(path).ifExists {
                 globals.loadfile(path, pluralsTable).call()
             }
 
             // 2. 使用计算好的 language 标签加载对应的语言文件
-            val langPath = activity.getLuaPath("res/plurals", "$language.lua")
+            val langPath = paths.resolve("res/plurals", "$language.lua")
             File(langPath).ifExists {
                 globals.loadfile(this.path, pluralsTable).call()
             }
@@ -303,6 +321,15 @@ class res(private val context: LuaContext) : TwoArgFunction() {
     }
 
     companion object {
+        /** Builds project resources in the host's Lua state. The caller publishes the returned table. */
+        @JvmStatic
+        fun forProject(context: LuaContext, projectRoot: String): LuaTable {
+            val paths = ResourcePaths(context, File(projectRoot).absoluteFile)
+            return res(context).createTable(context.luaState, paths)
+        }
+
+        internal fun projectRoot(resources: LuaValue): File? = (resources as? ProjectResources)?.root
+
         val imageExtensions = listOf(
             "png",
             "jpg",
@@ -316,11 +343,28 @@ class res(private val context: LuaContext) : TwoArgFunction() {
             "avif"
         )
 
-        private fun loadAndroidDrawable(
-            activity: LuaContext,
-            name: String
+        /** File lookup shared with loadlayout; callers choose how to load the image. */
+        @JvmStatic
+        fun findDrawableFile(basePath: String): File? {
+            val exact = File(basePath)
+            val extension = exact.extension.lowercase(Locale.ROOT)
+            if ((extension in imageExtensions || extension == "lua") && exact.isFile) return exact
+            for (extension in imageExtensions) {
+                val file = File("$basePath.$extension")
+                if (file.isFile) return file
+            }
+            return File("$basePath.lua").takeIf { it.isFile }
+        }
+
+        internal fun loadAndroidDrawable(
+            ctx: Context,
+            name: String,
+            framework: Boolean = false,
         ): Drawable? {
-            val ctx = activity.context
+            if (framework) {
+                val id = ctx.resources.getIdentifier(name, "drawable", "android")
+                return if (id != 0) ContextCompat.getDrawable(ctx, id)?.mutate() else null
+            }
             // 优先同名 res/drawable/*.xml；其次 ic_ 前缀（矢量工具栏图标）
             val candidates = arrayOf(name, "ic_$name")
             for (n in candidates) {
@@ -334,37 +378,34 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
         private fun loadImageValue(
             activity: LuaContext,
+            paths: ResourcePaths,
             globals: Globals,
             arg: String,
             isBitmap: Boolean
         ): LuaValue {
             // 优先 Android vector/XML（可 tint）；再 assets 位图
             if (!isBitmap) {
-                loadAndroidDrawable(activity, arg)?.let { return it.toLuaValue() }
+                loadAndroidDrawable(activity.context, arg)?.let { return it.toLuaValue() }
             }
-            val p = activity.getLuaPath("res/drawable", arg)
-            imageExtensions.forEach {
-                File("$p.$it").ifExists {
-                    val imageResult = activity.context.imageLoader.executeBlocking(
-                        ImageRequest.Builder(activity.context)
-                            .data(this)
-                            .build()
-                    )
-                    val image = imageResult.image
-                    return if (isBitmap) {
-                        image?.toBitmap().toLuaValue()
-                    } else {
-                        image?.asDrawable(activity.context.resources).toLuaValue()
-                    }
-                }
+            val file = findDrawableFile(paths.resolve("res/drawable", arg)) ?: return NIL
+            if (file.extension == "lua") return globals.loadfile(file.absolutePath, globals).call()
+            val context = activity.context
+            val image = context.imageLoader.executeBlocking(
+                ImageRequest.Builder(context).data(file).build()
+            ).image
+            return if (isBitmap) {
+                image?.toBitmap().toLuaValue()
+            } else {
+                image?.asDrawable(context.resources).toLuaValue()
             }
-            if (File("$p.lua").exists()) return globals.loadfile("$p.lua", globals).call()
-            return NIL
         }
     }
 
-    private class drawable(private val activity: LuaContext, private val globals: Globals) :
-        TwoArgFunction() {
+    private class drawable(
+        private val activity: LuaContext,
+        private val paths: ResourcePaths,
+        private val globals: Globals,
+    ) : TwoArgFunction() {
         private val cache = LuaTable()
         override fun type() = TTABLE
         override fun typename() = "table"
@@ -372,7 +413,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         override fun get(arg: String): LuaValue {
             val cached = cache.get(arg)
             if (!cached.isnil()) return cached
-            val result = loadImageValue(activity, globals, arg, isBitmap = false)
+            val result = loadImageValue(activity, paths, globals, arg, isBitmap = false)
             cache.set(arg, result)
             return result
         }
@@ -383,7 +424,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
             val base = if (arg2.isnil()) {
                 get(arg1)
             } else {
-                loadImageValue(activity, globals, arg1.tojstring(), isBitmap = false)
+                loadImageValue(activity, paths, globals, arg1.tojstring(), isBitmap = false)
             }
             if (base.isnil()) return NIL
             arg2.ifNotNil()?.let {
@@ -409,8 +450,11 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
     }
 
-    private class bitmap(private val activity: LuaContext, private val globals: Globals) :
-        LuaValue() {
+    private class bitmap(
+        private val activity: LuaContext,
+        private val paths: ResourcePaths,
+        private val globals: Globals,
+    ) : LuaValue() {
         private val cache = LuaTable()
         override fun type() = TTABLE
         override fun typename() = "table"
@@ -418,20 +462,20 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         override fun get(arg: String): LuaValue {
             val cached = cache.get(arg)
             if (!cached.isnil()) return cached
-            val result = loadImageValue(activity, globals, arg, isBitmap = true)
+            val result = loadImageValue(activity, paths, globals, arg, isBitmap = true)
             cache.set(arg, result)
             return result
         }
     }
 
-    private class layout(private val activity: LuaContext, private val globals: Globals) :
+    private class layout(private val paths: ResourcePaths, private val globals: Globals) :
         LuaValue() {
         override fun type(): Int = TTABLE
         override fun typename(): String = "table"
 
         override fun checktable(): LuaTable {
             val t = LuaTable()
-            File(activity.getLuaPath("res/layout")).list()?.forEachIndexed { index, fileName ->
+            File(paths.resolve("res/layout")).list()?.forEachIndexed { index, fileName ->
                 t[index + 1] = fileName
             }
             return t
@@ -442,19 +486,22 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         }
 
         override fun get(arg: String): LuaValue {
-            val p = activity.getLuaPath("res/layout", "$arg.lua")
+            val p = paths.resolve("res/layout", "$arg.lua")
             return globals.loadfile(p, globals).call()
         }
     }
 
-    private class view(private val activity: LuaContext, private val globals: Globals) :
-        LuaValue() {
+    private class view(
+        private val activity: LuaContext,
+        private val paths: ResourcePaths,
+        private val globals: Globals,
+    ) : LuaValue() {
         override fun type(): Int = TTABLE
         override fun typename(): String = "table"
 
         override fun checktable(): LuaTable {
             val t = LuaTable()
-            File(activity.getLuaPath("res/layout")).list()?.forEachIndexed { index, fileName ->
+            File(paths.resolve("res/layout")).list()?.forEachIndexed { index, fileName ->
                 t[index + 1] = fileName
             }
             return t
@@ -465,13 +512,13 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         }
 
         override fun get(arg: String): LuaValue {
-            val p = activity.getLuaPath("res/layout", "$arg.lua")
-            return LuaLayout(activity as Context)
+            val p = paths.resolve("res/layout", "$arg.lua")
+            return LuaLayout(activity as Context, paths.projectRoot?.absolutePath)
                 .load(globals.loadfile(p, globals).call(), globals)
         }
     }
 
-    private class font(private val activity: LuaContext) : LuaValue() {
+    private class font(private val paths: ResourcePaths) : LuaValue() {
         private val cache = LuaTable()
 
         override fun type() = TTABLE
@@ -479,7 +526,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
         override fun checktable(): LuaTable {
             val t = LuaTable()
-            File(activity.getLuaPath("res/font")).list()?.forEachIndexed { index, fileName ->
+            File(paths.resolve("res/font")).list()?.forEachIndexed { index, fileName ->
                 t[index + 1] = fileName
             }
             return t
@@ -498,7 +545,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
             // 2. 缓存未命中，执行加载逻辑
             val result: LuaValue = try {
-                val p = activity.getLuaPath("res/font", arg)
+                val p = paths.resolve("res/font", arg)
                 var typeface: Typeface? = null
 
                 // 尝试 .ttf
@@ -530,7 +577,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
         }
     }
 
-    private class raw(private val context: LuaContext) : TwoArgFunction() {
+    private class raw(private val paths: ResourcePaths) : TwoArgFunction() {
         private val cache = LuaTable()
         override fun type(): Int = TTABLE
         override fun typename(): String = "table"
@@ -547,7 +594,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
             }
 
             // 2. 缓存未命中，执行查找逻辑
-            val rawDir = File(context.getLuaPath("res/raw"))
+            val rawDir = File(paths.resolve("res/raw"))
 
             // listFiles() 可能会返回 null
             val files = rawDir.listFiles()
@@ -570,7 +617,7 @@ class res(private val context: LuaContext) : TwoArgFunction() {
 
         override fun checktable(): LuaTable {
             val t = LuaTable()
-            File(context.getLuaPath("res/raw")).list()?.forEachIndexed { index, fileName ->
+            File(paths.resolve("res/raw")).list()?.forEachIndexed { index, fileName ->
                 t[index + 1] = fileName
             }
             return t

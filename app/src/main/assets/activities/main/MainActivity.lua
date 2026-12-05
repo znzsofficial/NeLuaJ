@@ -356,7 +356,14 @@ function onResume()
 end
 
 -- 子页 this.result / ActivityUtil.finishWith 回传
-function onResult(name, action, path, requestId)
+function onResult(name, action, path, requestId, version, value)
+  -- Layout workspace results are tied to its launch, independent of pending navigation.
+  if action == "apply_layout_edit" then
+    return Actions.applyLayoutEdit(name, path, requestId, version, value)
+  end
+  if action == "layout_source_location" then
+    return Actions.openLayoutSource(name, path, requestId, version, value)
+  end
   if requestId and completedRequests[requestId] then return true end
   local pending = ActivityUtil.peekPending()
   if requestId and pending and pending.id ~= requestId then return false end
@@ -468,7 +475,6 @@ function onCreateOptionsMenu(menu)
   end
   addItem(codeMenu, res.string.block_comment, Actions.toggleBlockComment, nil, icon("comment"))
   addItem(codeMenu, res.string.check_error, Actions.checkError, nil, icon("bug_report"))
-  addItem(codeMenu, "Java" .. res.string.editor, Actions.openJavaEditor, nil, icon("java"))
   addItem(codeMenu, res.string.analysis_import, Actions.openJavaAnalysis, nil, icon("code"))
 
   local projectMenu = menu.addSubMenu(res.string.project .. "…")

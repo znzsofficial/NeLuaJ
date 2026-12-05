@@ -39,6 +39,8 @@ for _, path in ipairs({
   "activities/main/MainActivity.lua", "activities/main/TabletMode.lua", "res/layout/new_project.lua",
   "activities/projectcreate/Preview.lua", "activities/projectcreate/CreateProjectActivity.lua",
   "mods/mcp/ServerUi.lua", "mods/mcp/ProjectPickerUi.lua",
+  "activities/main/Actions.lua", "activities/layouthelper/LayoutHelperActivity.lua",
+  "activities/layouthelper/LayoutHelperActivity$screen.lua", "activities/layouthelper/LayoutEditSession.lua",
 }) do
   local text = read(path)
   for key in text:gmatch("res%.string%.([%a_][%w_]*)") do
@@ -49,6 +51,18 @@ for _, path in ipairs({
   end
 end
 print("PASS home and editor literal resource references resolve in both languages")
+
+for _, name in ipairs({ "zh-rTW", "zh-rHK", "ja" }) do
+  local strings = locale(name)
+  for key, value in pairs(zh) do
+    if key:match("^layout_helper_") then
+      assert(type(strings[key]) == "string" and strings[key] ~= "", name .. " missing layout helper locale: " .. key)
+      assert(formats(value) == formats(strings[key]), name .. " layout helper format differs: " .. key)
+    end
+  end
+end
+print("PASS the layout helper has no missing labels in other shipped locale scripts")
+
 package.path = assets .. "?.lua;" .. package.path
 local templates = require "mods.project.templates.Registry"
 for _, template in ipairs(templates.list()) do

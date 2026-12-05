@@ -5,9 +5,9 @@ local luadir = LayoutHelperActivity.data.this_project_lua_dir .. "/"
 local drawableDir = luadir .. "res/drawable/"
 local fontDir = luadir .. "res/font/"
 local Drawable = bindClass "android.graphics.drawable.Drawable"
+local DrawableCompat = bindClass "androidx.core.graphics.drawable.DrawableCompat"
 local Locale = bindClass "java.util.Locale"
 local LuaBitmap = bindClass "com.androlua.LuaBitmap"
-local LuaBitmapDrawable = bindClass "com.androlua.LuaBitmapDrawable"
 local Typeface = bindClass "android.graphics.Typeface"
 
 local function Meta(func)
@@ -37,23 +37,36 @@ local function loadLuaFile(path, env)
   return nil
 end
 
+-- Compatibility layouts can shadow a packaged drawable with a project file.
+local function projectDrawable(key)
+  local path = drawableDir .. key
+  for _, extension in ipairs({ ".png", ".jpg", ".gif", ".jpeg", ".webp" }) do
+    if File(path .. extension).isFile() then return Drawable.createFromPath(path .. extension) end
+  end
+  return loadLuaFile(path .. ".lua")
+end
+
 local res = {
   env = _G,
   language = Locale.default.language,
   orientation = activity.resources.configuration.orientation,
-  drawable = Meta(function(_, key)
-    local path = drawableDir .. key
-    if File(path .. ".png").exists() == true then
-      return Drawable.createFromPath(path .. ".png")
-     elseif File(path .. ".jpg").exists() == true then
-      return Drawable.createFromPath(path .. ".jpg")
-     elseif File(path .. ".gif").exists() == true then
-      return Drawable.createFromPath(path .. ".gif")
-     elseif File(path .. ".lua").exists() == true then
-      return loadLuaFile(path .. ".lua")
-    end
-    return nil
-  end),
+  drawable = setmetatable({}, {
+    __index = function(_, key)
+      return projectDrawable(key) or old_res.drawable[key]
+    end,
+    __call = function(_, key, tint)
+      if type(key) ~= "string" then return nil end
+      local drawable = projectDrawable(key)
+      if drawable == nil then return old_res.drawable(key, tint) end
+      if type(tint) == "function" then
+        tint(drawable)
+      elseif type(tint) == "number" and luajava.instanceof(drawable, Drawable) then
+        drawable = DrawableCompat.wrap(drawable.mutate())
+        DrawableCompat.setTint(drawable, tint)
+      end
+      return drawable
+    end,
+  }),
   bitmap = Meta(function(_, key)
     local path = drawableDir .. key
     if File(path .. ".png").exists() == true then
@@ -80,7 +93,7 @@ local res = {
     local path = fontDir .. key
     if File(path .. ".ttf").exists() == true then
       return Typeface.createFromFile(path .. ".ttf")
-     elseif File(path .. ".otf").exists == true then
+     elseif File(path .. ".otf").exists() then
       return Typeface.createFromFile(path .. ".otf")
     end
     return nil
@@ -102,14 +115,16 @@ for k, v in pairs(defTable) do
 end
 
 p = luadir .. "res/string/" .. res.language .. ".lua"
--- 如果当前语言文件不存在
-if File(p).exists() == false then
-  -- 从default.lua中读取默认语言
-  res.defaultLanguage = loadLuaFile(luadir .. "res/string/default.lua")
-  p = luadir .. "res/string/" .. res.defaultLanguage .. ".lua"
-end
 local langTable = {}
-loadLuaFile(p,langTable)
+if File(p).isFile() then
+  loadLuaFile(p,langTable)
+else
+  local defaultLanguage = loadLuaFile(luadir .. "res/string/default.lua")
+  if type(defaultLanguage) == "string" and defaultLanguage ~= "" then
+    res.defaultLanguage = defaultLanguage
+    loadLuaFile(luadir .. "res/string/" .. defaultLanguage .. ".lua",langTable)
+  end
+end
 for k, v in pairs(langTable) do
   res.string[k] = v
 end

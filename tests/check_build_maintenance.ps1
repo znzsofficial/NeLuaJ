@@ -39,8 +39,9 @@ try {
     $invalid = Join-Path $sandboxTests "invalid.lua"
     Write-Fixture $valid 'return true'
     Write-Fixture $invalid 'local ='
-    Assert-Runner "valid syntax" $true @("-Check", $valid)
-    Assert-Runner "invalid syntax propagates failure" $false @("-Check", $invalid)
+    Assert-Runner "valid syntax" $true @("-Luajpp", $jar, "-Check", $valid)
+    Assert-Runner "invalid syntax propagates failure" $false @("-Luajpp", $jar, "-Check", $invalid)
+    Assert-Runner "default syntax check does not fall back to the legacy compiler" $false @("-Check", $valid)
     Write-Fixture (Join-Path $sandboxTests "TestMaintenance.lua") 'print("ALL-PASS"); os.exit(7)'
     Assert-Runner "nonzero test exit overrides pass marker" $false @("-Suite", "TestMaintenance")
     Write-Fixture (Join-Path $sandboxTests "TestMaintenance.lua") 'print("not a pass marker")'

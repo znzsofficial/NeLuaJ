@@ -73,7 +73,6 @@ local toint = {
     high = 2,
 
     --android:importantForAccessibility
-    auto = 0,
     yes = 1,
     no = 2,
 
@@ -85,7 +84,6 @@ local toint = {
     --android:layoutDirection
     ltr = 0,
     rtl = 1,
-    inherit = 2,
     locale = 3,
 
     --android:scrollbarStyle
@@ -107,7 +105,6 @@ local toint = {
     match = -1,
 
     --android:autoLink
-    none = 0x00,
     web = 0x01,
     email = 0x02,
     phon = 0x04,
@@ -157,7 +154,6 @@ local toint = {
     viewEnd = 6,
 
     --android:inputType
-    none = 0x00000000,
     text = 0x00000001,
     textCapCharacters = 0x00001001,
     textCapWords = 0x00002001,

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -141,6 +141,22 @@ finally
   print("finally")
 end
 </code></pre>
+<h5 id="try-loop-control">在 try / catch / finally 中使用 break 和 continue</h5>
+<p>当异常块写在循环里时，<code>break</code> 结束最近一层循环，<code>continue</code> 跳过本轮剩余语句。异常块内若还有一层循环，先作用于那一层。普通函数仍是边界，函数里的跳转只能作用于函数自己的循环。</p>
+<p>从 <code>try</code> 或 <code>catch</code> 跳出时，会先执行 <code>finally</code>。如果 <code>finally</code> 自己也执行了 <code>break</code> 或 <code>continue</code>，以它的跳转为准。</p>
+<pre><code class="language-lua">for i = 1, 4 do
+  try
+    if i == 1 then continue end
+    if i == 3 then break end
+    print("try " .. i)
+  finally
+    print("finally " .. i)
+  end
+  print("after " .. i)
+end
+</code></pre>
+<p>依次输出 <code>finally 1</code>、<code>try 2</code>、<code>finally 2</code>、<code>after 2</code>、<code>finally 3</code>。第 1 轮跳过了 <code>after</code>，第 3 轮执行完 <code>finally</code> 后结束循环。</p>
+<p>把含有这种跨异常块跳转的脚本预编译成 Lua 字节码时，请使用包含此修复的 Builder 和 NeLuaJ+ 底包。</p>
 <h4><strong>支持 lambda</strong></h4>
 <p>可以使用反斜杠代替 lambda 关键字。</p>
 <pre><code class="language-lua">lambda a,b-&gt;a+b
@@ -204,5 +220,4 @@ a/=1
     </main>
   </body>
 </html>
-
 

@@ -3,6 +3,7 @@
 local M = {}
 local array, number, null = {}, {}, {}
 M.null = null
+M.ARGUMENT_LIMIT = 1024 * 1024
 
 function M.isObject(value)
   return type(value) == "table" and value ~= null and getmetatable(value) == nil
@@ -155,6 +156,44 @@ function M.decode(text, limit, keepNumbers)
   if type(text) ~= "string" or #text > limit then return nil end
   local ok, value = pcall(parse, text, keepNumbers)
   if ok then return value end
+end
+
+-- A comparison key only: retain exact number tokens and JSON types, sort
+-- object members at every depth, and leave array order and the wire JSON alone.
+function M.argumentKey(text)
+  local root = M.decode(text, M.ARGUMENT_LIMIT, true)
+  if not M.isObject(root) then return nil end
+  local parts = {}
+  local function addToken(tag, token)
+    parts[#parts + 1] = tag .. #token .. ":" .. token
+  end
+  local function append(value)
+    if value == null then
+      parts[#parts + 1] = "n"
+    elseif type(value) == "boolean" then
+      parts[#parts + 1] = value and "t" or "f"
+    elseif type(value) == "string" then
+      addToken("s", value)
+    elseif getmetatable(value) == number then
+      addToken("d", value.token)
+    elseif M.isArray(value) then
+      parts[#parts + 1] = "["
+      for _, item in ipairs(value) do append(item) end
+      parts[#parts + 1] = "]"
+    else
+      local keys = {}
+      for key in pairs(value) do keys[#keys + 1] = key end
+      table.sort(keys)
+      parts[#parts + 1] = "{"
+      for _, key in ipairs(keys) do
+        addToken("s", key)
+        append(value[key])
+      end
+      parts[#parts + 1] = "}"
+    end
+  end
+  append(root)
+  return table.concat(parts)
 end
 
 function M.safeInteger(value)

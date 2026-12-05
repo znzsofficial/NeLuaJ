@@ -1,14 +1,9 @@
 -- Shared editor preparation and decorations. The user explicitly invokes this
 -- preview; resolving layout/style modules and project drawables executes Lua.
 local bindClass = luajava.bindClass
-local ViewGroup = bindClass "android.view.ViewGroup"
 local GradientDrawable = bindClass "android.graphics.drawable.GradientDrawable"
 local LuaDrawable = bindClass "com.androlua.LuaDrawable"
-local File = bindClass "java.io.File"
-local MotionEvent = bindClass "android.view.MotionEvent"
 local AndroidR = bindClass "android.R"
-
-local imageExtensions = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".lua" }
 
 local function trim(s)
     return s:match("^%s*(.-)%s*$")
@@ -29,19 +24,11 @@ local function resourceName(value, kind)
     return (value:gsub("^[@?]", "")), kind
 end
 
-local function begin(root)
+local function begin(root, workspace)
     local context = activity or service
-    local data = LayoutHelperActivity.data
     local env = root or _G
     local resources, appPackage = context.getResources(), context.getPackageName()
-    local metrics = resources.getDisplayMetrics()
-    local density = metrics.density
-    local accent = ColorUtil.getColorAccent()
-    local projectDir = (data.this_project_lua_dir or ""):gsub("[/\\]+$", "")
-    local identifiers, projectDrawables, styleModules = {}, {}, {}
-    local nodes, views = {}, {}
-    local selected = data.current_view
-    local selectedSource = selected and selected ~= "" and selected.getTag() or nil
+    local identifiers, styleModules = {}, {}
 
     local function identifier(package, kind, name)
         local key = package .. ":" .. kind .. "/" .. name
@@ -117,7 +104,7 @@ local function begin(root)
         return styleModules[name] or nil
     end
 
-    local function copyLayout(source, legacy)
+    local function copyLayout(source, legacy, edits)
         local layout, visiting = {}, {}
         local function inherit(t)
             if visiting[t] then error("loadlayout: cyclic table style", 0) end
@@ -131,16 +118,56 @@ local function begin(root)
                 -- The old loader applied inherited attributes but only walked
                 -- children and bound IDs declared on the node itself.
                 if not legacy or t == source or key == 1 or (key ~= "id" and not tonumber(key)) then
-                    if key ~= "style" or not style then layout[key] = value end
+                    if (key ~= "style" or not style) and not (edits and t == source and edits[key]) then
+                        layout[key] = value
+                    end
                 end
             end
             visiting[t] = nil
         end
         inherit(source)
-        layout.onClick = nil
-        layout.onTouch = nil
+        if workspace then
+            if edits then
+                for key, edit in pairs(edits) do
+                    -- A nil edit leaves any inherited setting in place.
+                    if edit.after ~= nil then layout[key] = edit.after end
+                end
+            end
+            -- A declaration must not install a project callback in either mode.
+            for key in pairs(layout) do
+                if type(key) == "string" and key:sub(1, 2):lower() == "on" then layout[key] = nil end
+            end
+        else
+            layout.onClick = nil
+            layout.onTouch = nil
+        end
         return layout
     end
+
+    local function namedBackground(value, bindings)
+        if type(value) ~= "string" then return nil end
+        value = trim(value)
+        local named = rawget(bindings or env, value) or rawget(_G, value)
+        if type(named) == "function" then return LuaDrawable(named) end
+        if type(named) == "userdata" then return named end
+    end
+
+    local preview = {
+        env = env, context = context, resourceId = resourceId, styleId = styleId,
+        styleValue = styleValue, copyLayout = copyLayout, namedBackground = namedBackground,
+    }
+    if workspace then return preview end
+
+    local data = LayoutHelperActivity.data
+    local ViewGroup = bindClass "android.view.ViewGroup"
+    local MotionEvent = bindClass "android.view.MotionEvent"
+    local Resources = bindClass "org.luaj.android.res"
+    local metrics = resources.getDisplayMetrics()
+    local density, accent = metrics.density, ColorUtil.getColorAccent()
+    local projectDir = (data.this_project_lua_dir or ""):gsub("[/\\]+$", "")
+    local projectDrawables, views = {}, {}
+    local selected = data.current_view
+    local selectedSource = selected and selected ~= "" and selected.getTag() or nil
 
     local function projectPath(path)
         if projectDir == "" or path:sub(1, 1) == "/" or path:match("^%a[%w+.-]*:") then return path end
@@ -151,12 +178,8 @@ local function begin(root)
         local path = projectDrawables[name]
         if path == nil then
             local base = projectPath("res/drawable/" .. name)
-            for _, extension in ipairs(imageExtensions) do
-                if File(base .. extension).isFile() then
-                    path = base .. extension
-                    break
-                end
-            end
+            local file = Resources.findDrawableFile(base)
+            path = file and file.getAbsolutePath()
             projectDrawables[name] = path or false
         end
         if path and path:sub(-4) == ".lua" then
@@ -166,14 +189,13 @@ local function begin(root)
         return path or nil
     end
 
-    local function imageValue(value, background, nativeSrc, bindings)
+    local function imageValue(value, background, _, bindings)
         if type(value) ~= "string" then return value end
         value = trim(value)
         if value == "" then return value end
         if background then
-            local named = rawget(bindings or env, value) or rawget(_G, value)
-            if type(named) == "function" then return LuaDrawable(named) end
-            if type(named) == "userdata" then return named end
+            local named = namedBackground(value, bindings)
+            if named then return named end
         end
         local name = value:match("^@?drawable/(.+)$")
         local androidName = value:match("^@android:drawable/(.+)$")
@@ -186,7 +208,6 @@ local function begin(root)
                 id = identifier(appPackage, "drawable", name) or identifier(appPackage, "drawable", "ic_" .. name)
             end
             if id then
-                if nativeSrc and not background then return value end
                 return resources.getDrawable(id, context.getTheme())
             end
             return name and projectDrawable(name) or value
@@ -220,27 +241,21 @@ local function begin(root)
             end
         else
             view.setTag(source)
-            nodes[view] = source
             views[source] = view
             view.onTouch = absoluteParent and onAbsoluteLayoutChildViewTouch or onViewTouch
         end
     end
 
-    local function publish(result, loader, applyAttribute)
-        data.previewLoader = loader
+    local function publish(result, _, applyAttribute)
         data.previewBindings = env
-        data.previewNodes = nodes
-        data.previewViews = views
         data.current_view = views[selectedSource] or result
         LayoutHelperActivity.applyLayoutAttribute = applyAttribute
         return result
     end
 
-    return {
-        env = env, context = context, metrics = metrics,
-        resourceId = resourceId, styleId = styleId, styleValue = styleValue,
-        copyLayout = copyLayout, imageValue = imageValue, created = created, loaded = loaded, publish = publish,
-    }
+    preview.metrics, preview.imageValue = metrics, imageValue
+    preview.created, preview.loaded, preview.publish = created, loaded, publish
+    return preview
 end
 
 local function resolveLayout(source, importedPath)
@@ -252,4 +267,26 @@ local function resolveLayout(source, importedPath)
     return source, importedPath
 end
 
-return { begin = begin, resolveLayout = resolveLayout }
+local function outline(view, density)
+    local drawable = GradientDrawable()
+    drawable.setColor(0)
+    drawable.setStroke(math.max(1, math.floor(density + 0.5)), ColorUtil.getColorAccent())
+    local function updateBounds()
+        drawable.setBounds(0, 0, view.getWidth(), view.getHeight())
+    end
+    local overlay = view.getOverlay()
+    local listener = luajava.createProxy("android.view.View$OnLayoutChangeListener", { onLayoutChange = updateBounds })
+    updateBounds()
+    view.addOnLayoutChangeListener(listener)
+    local ok, err = pcall(function() overlay.add(drawable) end)
+    if not ok then
+        view.removeOnLayoutChangeListener(listener)
+        error(err, 0)
+    end
+    return function()
+        overlay.remove(drawable)
+        view.removeOnLayoutChangeListener(listener)
+    end
+end
+
+return { begin = begin, resolveLayout = resolveLayout, outline = outline }

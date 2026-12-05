@@ -8,7 +8,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.androlua.LuaActivity
-import org.luaj.LuaClosure
+import com.nekolaska.io.AtomicFile
 import org.luaj.LuaError
 import org.luaj.LuaFunction
 import org.luaj.LuaTable
@@ -18,12 +18,7 @@ import org.luaj.lib.jse.JsePlatform
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.InputStream
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
-import java.nio.file.FileAlreadyExistsException
-import java.nio.file.StandardCopyOption
 
 class LuaActivityFiles(private val activity: LuaActivity) {
 
@@ -233,13 +228,8 @@ internal object LuaBytecodeCompiler {
             return LuaBytecodeCompileResult(false, output.absolutePath, "Cannot create output directory: ${parent.absolutePath}")
         }
 
-        val temp = File(parent, ".luac-${System.nanoTime()}.tmp")
         return try {
-            FileOutputStream(temp).use { stream ->
-                stream.write(bytecode)
-                stream.fd.sync()
-            }
-            replaceOutput(temp, output)
+            AtomicFile.replaceBytesOrThrow(output.absolutePath, bytecode)
             LuaBytecodeCompileResult(true, output.absolutePath)
         } catch (error: Exception) {
             LuaBytecodeCompileResult(
@@ -247,13 +237,11 @@ internal object LuaBytecodeCompiler {
                 output.absolutePath,
                 error.message?.trim().orEmpty().ifEmpty { error.javaClass.simpleName }
             )
-        } finally {
-            temp.delete()
         }
     }
 
     private fun compileBytecode(path: String): ByteArray {
-        val closure = globals.loadfile(path).checkfunction(1) as LuaClosure
+        val closure = globals.loadfile(path).checkclosure()
         return ByteArrayOutputStream().use { stream ->
             try {
                 DumpState.dump(closure.c, stream, true)
@@ -261,23 +249,6 @@ internal object LuaBytecodeCompiler {
             } catch (error: Exception) {
                 throw LuaError(error)
             }
-        }
-    }
-
-    private fun replaceOutput(temp: File, output: File) {
-        try {
-            Files.move(
-                temp.toPath(),
-                output.toPath(),
-                StandardCopyOption.ATOMIC_MOVE,
-                StandardCopyOption.REPLACE_EXISTING
-            )
-        } catch (_: AtomicMoveNotSupportedException) {
-            Files.move(temp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: UnsupportedOperationException) {
-            Files.move(temp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        } catch (_: FileAlreadyExistsException) {
-            Files.move(temp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
     }
 

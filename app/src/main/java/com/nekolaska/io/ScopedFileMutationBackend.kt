@@ -1,5 +1,6 @@
 package com.nekolaska.io
 
+import org.json.JSONObject
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -120,4 +121,7 @@ class ScopedFileMutationBackend internal constructor(
     fun listResults(storageDir: String, scopeId: String): String = FileMutationEngine.listResults(storageDir, scopeId, this)
 
     fun getResult(storageDir: String, transactionId: String): String = FileMutationEngine.getResult(storageDir, transactionId, this)
+
+    internal fun getResultByRequestId(requestId: String): JSONObject? =
+        FileMutationEngine.getResultByRequestId(storageDir, requestId, this)
 }

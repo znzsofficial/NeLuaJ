@@ -13,6 +13,7 @@ import android.widget.AbsoluteLayout
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.RelativeLayout
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.recyclerview.widget.RecyclerView
 import com.androlua.LuaContext
@@ -24,9 +25,11 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.luaj.LuaTable
 import org.luaj.LuaValue
+import org.luaj.Varargs
 import org.luaj.lib.OneArgFunction
 import org.luaj.lib.ThreeArgFunction
 import org.luaj.lib.TwoArgFunction
+import org.luaj.lib.VarArgFunction
 import org.luaj.lib.jse.JsePlatform
 import java.lang.reflect.Proxy
 
@@ -72,6 +75,12 @@ class LayoutPreviewTest {
         val added = mutableListOf<View>()
         override fun addView(child: View) { added += child }
         override fun setLayoutParams(params: ViewGroup.LayoutParams) {}
+    }
+
+    class RecordingRelativeParams : RelativeLayout.LayoutParams(-2, -2) {
+        val recordedRules = mutableSetOf<Int>()
+        override fun addRule(verb: Int) { recordedRules += verb }
+        override fun removeRule(verb: Int) { recordedRules -= verb }
     }
 
     class RecordingImageView(context: Context) : ImageView(context) {
@@ -201,6 +210,76 @@ class LayoutPreviewTest {
         assertSame(ImageView.ScaleType.CENTER_CROP, image.recordedScaleType)
         assertSame(TextUtils.TruncateAt.END, editor.recordedEllipsize)
         assertEquals("about:blank", web.recordedUrl)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Test fun strictDecorationRejectsAnInvalidPropertyOnlyWithinThatPreview() {
+        val (loader, context, errors) = fixture()
+        val layout = layoutFor(RecordingView(context)).apply { set("alpha", "invalid-alpha") }
+        val hooks = LuaTable().apply { set("strict", LuaValue.TRUE) }
+
+        val error = runCatching { loader.loadDecorated(layout, LuaTable(), hooks, paramsFactory()) }.exceptionOrNull()
+        assertTrue(error?.message.orEmpty().contains("alpha"))
+        assertTrue(errors.isEmpty())
+
+        loader.load(layout, LuaTable(), paramsFactory())
+        assertEquals(1, errors.size)
+        assertTrue(errors.single().contains("alpha"))
+    }
+
+    @Test fun tolerantDecorationReportsExactKeysAndCollectsEveryInvalidDimension() {
+        val (loader, context, errors) = fixture()
+
+        fun collect(alpha: String): Map<String, String> {
+            val host = RecordingView(context)
+            val child = layoutFor(host).apply {
+                set("alpha", alpha)
+                set("layout_marginEnd", "invalid-margin")
+                set("paddingLeft", "invalid-padding")
+                set("paddingTop", 9)
+            }
+            val parent = layoutFor(RecordingGroup(context)).apply { set(2, child) }
+            val diagnostics = mutableMapOf<String, String>()
+            val hooks = LuaTable().apply {
+                set("onDiagnostic", object : VarArgFunction() {
+                    override fun invoke(args: Varargs): Varargs {
+                        assertSame(child, args.arg1())
+                        assertEquals("error", args.arg(4).tojstring())
+                        val key = args.arg(2).tojstring()
+                        assertNull(diagnostics.put(key, args.arg(3).tojstring()))
+                        return LuaValue.NIL
+                    }
+                })
+            }
+            loader.loadDecorated(parent, LuaTable(), hooks, paramsFactory())
+            assertEquals(9, host.recordedPadding[1])
+            return diagnostics
+        }
+
+        val baseline = collect("invalid-alpha")
+        assertEquals(setOf("alpha", "layout_marginEnd", "paddingLeft"), baseline.keys)
+        assertEquals(baseline - "alpha", collect("0.25"))
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Test fun falseRelativeRuleClearsPresetRuleInProductionInflation() {
+        val (loader, context, errors) = fixture()
+        val params = RecordingRelativeParams().apply {
+            addRule(RelativeLayout.ALIGN_PARENT_TOP)
+            addRule(RelativeLayout.CENTER_IN_PARENT)
+        }
+        val factory = object : TwoArgFunction() {
+            override fun call(width: LuaValue, height: LuaValue) = params.toLuaInstance()
+        }
+        val layout = layoutFor(RecordingView(context)).apply {
+            set("layout_alignParentTop", LuaValue.FALSE)
+            set("layout_centerInParent", "false")
+            set("layout_centerVertical", LuaValue.TRUE)
+        }
+
+        loader.load(layout, LuaTable(), factory)
+
+        assertEquals(setOf(RelativeLayout.CENTER_VERTICAL), params.recordedRules)
         assertTrue(errors.toString(), errors.isEmpty())
     }
 

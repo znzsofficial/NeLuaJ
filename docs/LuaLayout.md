@@ -74,6 +74,7 @@ app/src/main/java/com/androlua/layout/
   LayoutTextSupport.kt             -- TextView / TextInputLayout 文字与提示代理
   LayoutSchema.kt                  -- 布局工具的属性描述与适用条件
   LayoutSource.kt                  -- 有限静态布局表读取，不执行源码
+  LayoutEditorSource.kt            -- 布局助手 树节点与源码范围、字面量局部修改
   LayoutTools.kt                   -- Agent 查询与检查入口
 ```
 
@@ -244,16 +245,28 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 - `com.androlua.layout.LayoutSchema` 描述专用属性、别名、单位与控件/父容器条件，枚举复用 `LayoutEnums`；反射能力复用 `LayoutReflection`，父容器 LP 查询复用 `LayoutParamsApplier`。
 - `LayoutTools.describe` / `checkFile` 由 Agent 的 `layout_describe` / `layout_check` 调用。后者先编译 LuaJ++，再用 `LayoutSource` 做受限字面量表读取，不执行源码或创建 View。
 - 未知动态值、自定义控件、适配器模板及未描述反射属性明确返回 unknown；诊断包含节点路径与可获得的行列。128 KiB 输入和诊断/节点上限避免无界分析。
-- 原始 `LuaLayout.load` 不接入自动预检，也不改变容错、引用顺序或绑定行为。严格加载仍待后续实施。
+- 原始 `LuaLayout.load` 不接入自动预检，也不改变容错、引用顺序或绑定行为。布局助手试改后的预览通过独立钩子拒绝加载错误；通用的严格加载模式仍待后续实施。
 - 编写规范与工具边界见 `res/doc/layout_ai.md`；静态规则完成不代表真机/视觉验收。
 
 ### 7.0.1 布局助手复用生产加载器
 
-`activities/layouthelper/LayoutHelperActivity$loadlayout.lua` 默认准备独立运行表后调用 `LuaLayout.loadDecorated`，属性、子节点和 LayoutParams 由生产实现处理。装饰钩子在属性前/完成后执行，用于轮廓、最小可点击尺寸、源表 Tag、选择映射与触摸；普通 `load` 调用不保留装饰钩子。四参 `AbsoluteLayout.LayoutParams` 由生产加载器直接构造。
+从编辑器打开「布局助手」后，先静态识别布局；点「运行工程预览」才执行项目 Lua 和资源脚本。编辑时可从画布或可搜索、折叠的控件树选择控件。属性表支持文本、尺寸、图片源、ID、部分父容器规则和组合枚举；可以定位到同一版本的源码行。
 
-`activities/layouthelper/LayoutHelperActivity$preview.lua` 为两条预览路径共享工程资源解析、运行副本与编辑装饰；样式表保持原样，资源查找可在同一次预览内复用。`activities/layouthelper/LayoutHelperActivity$legacyloadlayout.lua` 保留旧构造和 setter 兼容语义，由 `LayoutHelperActivity.useLegacyLayoutLoader = true` 显式选择。用户主动打开的布局助手会执行布局／资源源码，**不是沙盒或 AI 自动预览工具**。
+直接返回的布局表、LuaJ++ 裸表、`local layout = {...}; return layout` 和内置模板的 `Screen.wrap(...)` 支持局部编辑。局部变量写法允许在前面声明简单局部量或 `luajava.bindClass` 类名别名；布局表须在声明后直接返回同一变量。重新赋值、修改表、经其他变量返回或更复杂的控制流程保持只读。静态识别只编译、读取源码；类名别名须与实际 View 类一致。
 
-`TestLayoutPreview` 验证适配器边界与映射；`LayoutPreviewTest` 执行真实 Kotlin 加载方法，但通过平台替身及跳过 Android/Coil 构造来验证属性和钩子。主题、图片、触摸拖拽和实际视觉仍需真机验收。
+可定位的静态分页也进入控件树。属性表达式、导入布局、不支持的控件属性和不能确定的源码声明会分别提示原因。源码定位只对运行时匹配成功、能对应原文件版本的节点开放。明确的字面量子表支持添加、删除、上下移动和复制节点源码；有歧义的索引或注释会拒绝结构操作。绝对布局子项可以拖动、缩放，抬手只记一次撤销。字符串和注释保留 Unicode，不能可靠分词的源码支持预览。
+
+`LayoutDocument.lua` 管理版本化源码和编辑历史，`LayoutEditorSource.kt` 按静态范围修改，不把 Lua 运行表重新序列化。`LayoutPreviewTree.lua` 把同一组操作应用到运行表副本，`LayoutEditSession.lua` 管理选择、手势及画布发布。点底栏「保存到源文件」直接回到编辑器，也可先「查看差异」。父编辑器核对原标签、缓冲内容和磁盘版本，通过现有保存协调器发布。忙时可以重试；已提交但尚未同步的文件只重试载入。正常保存作为一笔可撤销的源编辑。
+
+`LayoutHelperActivity$loadlayout.lua` 只接现代工作区，调用正式 `LuaLayout.loadDecorated`。资源表、预览的 `src`、背景、`res.view` 使用同一工程根；可复制的 Drawable 候选使用独立实例。预览先收集基线诊断；无关的旧错误不阻止本次合法改动，新增诊断或本次属性失败会保留原画布。普通 `load` 保留原来的告警策略。异步图片结果不参与同步预览诊断。
+
+预览在工程根使用正式 `res` 读取地区语言、颜色、尺寸、复数及其他资源；构建画布时临时使用该表，工具界面继续读取应用资源。改属性或撤销重做时，`LayoutPreviewPosition.lua` 按节点保存滚动及可识别的分页位置，在新画布完成布局后恢复。适配器自行管理的列表内容不迁移。
+
+`LayoutDraftStore.lua` 将未提交草稿原子写入应用私有目录，按文件与启动票据记录。重建或重新打开文件时可在版本一致的前提下恢复操作、附近历史和输入。源文件已变化可复制草稿后合并。提交前先保留草稿，父编辑器确认落盘后才清理对应票据；回传或写入失败不会提前清除它。
+
+「兼容编辑」直连旧 Lua 加载器和旧资源表，保留特殊构造次序、属性容错及不在新版支持范围的操作；剪贴板导出不写文件。待旧主题、同名资源、旧适配器及真机手势通过对照，再退役旧入口。MCP 的 `layout_check` 仍只做静态检查。
+
+`TestLayoutPreview` 覆盖预览适配和节点映射；`LayoutPreviewTest` 执行真实 Kotlin 加载方法并用平台替身验证属性和钩子。属性的源码范围和版本发布有单独行为回归。主题、图片、触摸选择／拖动和实际视觉仍需真机验收。
 
 下面各节为后续候选方案，不表示已经实现。
 

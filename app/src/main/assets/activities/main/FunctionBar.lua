@@ -69,7 +69,6 @@ local function buildClickMap(Actions)
     check_error = function() Actions.checkError() end,
     compile = function() Actions.compileCurrentFile() end,
     analysis_import = function() Actions.openJavaAnalysis() end,
-    java_editor = function() Actions.openJavaEditor() end,
     layout_helper = function() Actions.openLayoutHelper() end,
     api = function() Actions.openApi() end,
     resource = function() Actions.openResource() end,

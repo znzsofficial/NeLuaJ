@@ -1,6 +1,6 @@
 # LuaJ JSE 运行时维护说明
 
-本项目使用 `app/libs/luajpp_nocglib.jar` 作为 LuaJ JSE 基础实现。`filteredLuajppJar` 会移除已由项目源码接管的同名类，避免运行时出现重复定义。当前接管类位于 `app/src/main/java/org/luaj/lib/jse/`。
+本项目使用 `app/libs/luajpp_nocglib.jar` 作为 LuaJ JSE 基础实现。构建先对固定哈希的原始 JAR 应用 `gradle/runtime-patch/` 下的字节码补丁，再由 `filteredLuajppJar` 移除源码接管的同名类及内部类。APK 只使用过滤后的产物。
 
 ## 接管兼容性
 
@@ -84,6 +84,22 @@ Java 17 的 `jvmToolchain`、`sourceCompatibility` 和 `targetCompatibility` 只
 - 不改变零参构造失败时的兼容路径。该路径值得单独修复和测试，但不属于纯性能改动。
 
 性能相关回归覆盖：`JseBridgeTest.boundJavaMethodsAreCachedAndInvokeCorrectly`、`JseBridgeTest.javaClassSpecialMembersDoNotChangeStaticMemberLookup`、`JseBridgeTest.collectionIterationKeepsOrderingAndObservesLaterMutations`、`JseBridgeTest.collectionKeysDoNotPopulateSharedMemberDispatchCaches`、`JseBridgeTest.coercionDoesNotCacheDynamicTargetClasses`、`JseBridgeTest.constructorLookupSkipsClassesWithoutPublicConstructors`、`JseBridgeTest.luaValuesAreReturnedWithoutAdditionalWrapping` 与 `LuaValueExtensionTest`。
+
+## 上游 20261203 APK 对照
+
+对照 `LuaJ++20260528.apk` 与 `LuaJ++20261203.apk` 的 DEX：新版让 `try`／`catch`／`finally` 中的 `break`、`continue` 能传到外层循环。`OP_TCALL` 的 B 参数增加 `0x100` 标记，`OP_RETURN` 的 C 参数用 `1`、`2` 传递两种跳转，`LuaClosure` 负责解释。旧 VM 不理解这些新增编码。
+
+NeLuaJ+ 的 `:app:patchLuajppRuntime` 将这项修复同时应用到运行时编译器、VM 和 TextWarrior 的编辑器编译器。原始 JAR 保留；补丁程序检查被修改类的继承关系、字段和方法描述符以及访问标志。回归通过 App 的实际依赖运行，覆盖 `finally`、嵌套和编译回读。含新跳转的 `.luac` 需要匹配的运行时；NeLuaJ+ 底包在应用 Manifest 中用 `com.nekolaska.luajpp.try_loop_transfer=1` 声明支持。
+
+`:app:patchLuajppCompilerJar` 把产物放到 App 构建目录的 `runtime-patch` 子目录。默认用固定的桌面测试 JAR 生成 `luajpp-compiler-patched.jar`；测试 runner 的 `-Check` 会调用此任务。接 Builder 时传 `-PluajppCompilerJar=../NeLuaJ+Builder/app/libs/luajpp.jar -PluajppCompilerOverlay=true`，生成只包含四个替换类的 `luajpp-try-transfer.jar`。
+
+两包都已包含 64 位 `tointeger`。新版另有 `LuaTable._extends()` 的惰性表继承。DEX 构建标记的 R8 从 `1.4.77` 变为 `3.2.74`，本补丁不携带这些独立改动。
+
+## App 运行时补丁的维护边界
+
+- Android 运行时、桌面编译器和 Builder overlay 各自绑定固定输入哈希。补丁器处理的是完成哈希校验的同一份字节；新增 Android 行为修复不需要重做 Builder 的语法补丁。变更原 JAR 时先对照 JVM 成员描述符和被改方法，再为新版本更新补丁入口。
+- `LuaTable.copy` 在列表、别名重叠和只读目标这类特殊情况下交给可读的 Java 实现。使用 Lua 的 1 起始、包含末端的源范围；重叠复制先保留原值，跨表和列表写入遵守各自的存储规则与只读约束。普通表的快速复制路径保留。覆盖见 `LuaTableCopyTest`。
+- `Globals.loadfile` 关闭自己从 `ResourceFinder` 取得的流，成功与失败都释放；直接调用 `Globals.load(InputStream, …)` 时由传入流的一方管理。IDE 的 `.luac` 编译复用 `AtomicFile` 原子替换输出，编译失败保留旧文件。
 
 ## `xTask` 协程边界
 

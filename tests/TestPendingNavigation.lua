@@ -161,6 +161,11 @@ nav.setPending("open_file", "/p/main.lua")
 p = nav.peekPending()
 assert(not onResult("stale", "open_agent_conv", "exists", "old-id"))
 assert(nav.peekPending().token == p.token and opened == before)
+local layoutResult
+init.Actions.applyLayoutEdit = function(...) layoutResult = { ... }; return true end
+assert(onResult("layouthelper", "apply_layout_edit", "/p/main.lua", "ticket", "version", "candidate"))
+assert(table.concat(layoutResult, "/") == "layouthelper//p/main.lua/ticket/version/candidate")
+assert(nav.peekPending().token == p.token, "layout results must not replace a pending navigation")
 print("PASS actual MainActivity verifies destination, preserves failed requests, gives retry/dismiss feedback and validates scope")
 nav.takePending()
 local refreshCount, saves = 0, 0
@@ -187,4 +192,181 @@ p = nav.peekPending()
 assert(not onResult("creator", "open_project", "/p"))
 assert(nav.peekPending().token == p.token and switched == 1)
 print("PASS creator results preserve save guard, scope, pending ownership and deduplication")
+
+-- Exercise the actual result handler and private draft store with a deterministic file bridge.
+local copied, launched, changes, reloaded, notified, location = nil, nil, 0, 0, nil, nil
+local draftFiles, payloads, sequence, nextTicket = {}, {}, 0, 0
+local function draftFile(parent, child)
+  local path = child and (parent.getPath() .. "/" .. child) or parent
+  local function listFiles()
+    local entries, count = {}, 0
+    for file in pairs(draftFiles) do
+      if file:sub(1, #path + 1) == path .. "/" and not file:sub(#path + 2):find("/", 1, true) then
+        entries[count], count = draftFile(file), count + 1
+      end
+    end
+    return setmetatable(entries, { __len = function() return count end })
+  end
+  return { getPath = function() return path end, getName = function() return path:match("[^/]+$") end,
+    getCanonicalPath = function() return path:gsub("^/Alias/", "/Projects/") end,
+    lastModified = function() return draftFiles[path].modified end,
+    isFile = function() return draftFiles[path] ~= nil end,
+    exists = function() return draftFiles[path] ~= nil or #listFiles() > 0 end,
+    delete = function() draftFiles[path] = nil; return true end, listFiles = listFiles }
+end
+local originalOpen, java = io.open, luajava
+io.open = function(path, mode)
+  if path:sub(1, 9) ~= "/private/" then return originalOpen(path, mode) end
+  local file = draftFiles[path]
+  if file then return { read = function() return file.text end, close = noop } end
+end
+package.loaded.json = {
+  encode = function(record)
+    sequence = sequence + 1
+    local text = tostring(sequence)
+    payloads[text] = record
+    return text
+  end,
+  decode = function(text)
+    local record = {}
+    for key, value in pairs(assert(payloads[text])) do record[key] = value end
+    return record
+  end,
+}
+luajava = {
+  newInstance = function(name, ...)
+    if name == "java.lang.String" then return java.newInstance(name, ...) end
+    return {}
+  end,
+  kotlinObject = function(name)
+    assert(name == "com.nekolaska.io.LuaFileUtil")
+    return { replaceText = function(path, text)
+      draftFiles[path] = { text = text, modified = sequence }
+      return true
+    end }
+  end,
+  bindClass = function(name)
+    if name == "java.util.UUID" then return { randomUUID = function()
+      nextTicket = nextTicket + 1
+      return "unique-layout-ticket-" .. nextTicket
+    end } end
+    if name == "java.io.File" then return draftFile end
+    if name == "java.security.MessageDigest" then return java.bindClass(name) end
+    assert(name == "android.content.ClipData")
+    return { newPlainText = function(_, value) return value end }
+  end,
+}
+activity.getSystemService = function() return { setPrimaryClip = function(value) copied = value end } end
+activity.getFilesDir = function() return draftFile("/private") end
+activity.newActivity = function(_, name, args) launched = { name = name, args = args } end
+MainActivity.Public = { snack = function(value) notified = value end }
+package.loaded["mods.project.RunLauncher"] = {}
+for _, imported in ipairs({ "android.content.Intent", "android.content.ComponentName",
+  "android.animation.AnimatorSet", "android.animation.ObjectAnimator" }) do
+  package.loaded[imported] = {}
+end
+Bean.Path.app_root_pro_dir = "/Projects"
+currentFile = "/Projects/Example/res/layout/main.lua"
+local editorSession = require "mods.editor.EditorSession"
+editorSession.setCurrent(currentFile)
+local binding = editorSession.identity()
+local DraftStore = require "activities.layouthelper.LayoutDraftStore"
+local function openDraft(ticket) return DraftStore.open(activity, currentFile, ticket) end
+local function draft(text) return { version = "before", text = text } end
+local older = openDraft("older-ticket")
+assert(older.write(draft("older candidate"), {}))
+local reopened = DraftStore.open(activity, "/Alias/Example/res/layout/main.lua", "new-ticket")
+local recovered = assert(reopened.read())
+assert(recovered.ticket == "older-ticket" and recovered.session.text == "older candidate" and not reopened.read(true))
+assert(not DraftStore.open(activity, currentFile .. ".new", "other-path").read())
+assert(older.write(draft("updated by older activity"), {}))
+assert(not reopened.clear(recovered) and reopened.clear())
+assert(reopened.read().session.text == "updated by older activity", "a stale cleanup cannot remove another activity's record")
+local outcome = "busy"
+editor.captureLayoutEdit = function() return binding end
+editor.applyLayoutEdit = function(snapshot, version, text)
+  assert(snapshot == binding and version == "before" and text == "candidate")
+  changes = changes + 1
+  if outcome ~= "refresh_pending" then return false, outcome end
+  return true, "refresh_pending", "published"
+end
+editor.reloadLayoutEdit = function(snapshot, version)
+  assert(snapshot == binding and version == "published")
+  reloaded = reloaded + 1
+  return true
+end
+editor.openLayoutSource = function(snapshot, version, line)
+  assert(snapshot == binding and version == "before" and line == 7)
+  location = line
+  return true
+end
+init.Actions.applyLayoutEdit = nil
+local actions = assert(loadfile(assets .. "activities/main/Actions.lua"))()
+init.Actions.applyLayoutEdit = actions.applyLayoutEdit
+init.Actions.openLayoutSource = actions.openLayoutSource
+local name = nav.path("layouthelper")
+assert(onResult(name, "apply_layout_edit", currentFile, "old-ticket", "before", "candidate"))
+local issue = dialogs[#dialogs]
+assert(changes == 0 and issue.setMessageValue == "layout_helper_source_changed" and not issue.setNeutralButtonCallback)
+issue.setPositiveButtonCallback()
+assert(copied == "candidate" and nav.peekPending().token == p.token)
+actions.openLayoutHelper()
+assert(launched.name == name and launched.args[1] == currentFile and launched.args[2] == "/Projects/Example")
+local ticket = launched.args[3]
+local submitted = openDraft(ticket)
+assert(submitted.write(draft("candidate"), {}))
+assert(onResult(name, "apply_layout_edit", currentFile, ticket, "before", "candidate"))
+issue = dialogs[#dialogs]
+assert(changes == 1 and issue.setMessageValue == "file_ops_busy"
+  and issue.setNeutralButtonValue == "layout_helper_retry_apply" and submitted.read(true))
+local retry = issue.setNeutralButtonCallback
+outcome = "refresh_pending"
+retry()
+issue = dialogs[#dialogs]
+assert(changes == 2 and issue.setMessageValue == "layout_helper_published_reload"
+  and not submitted.read(true) and older.read(true), "clear only the published ticket, even when refresh must wait")
+local originalReload = issue.setNeutralButtonCallback
+issue.setPositiveButtonCallback()
+local saveLayout = editor.save
+local reopenSaves = 0
+editor.save = function() reopenSaves = reopenSaves + 1; return false end
+actions.openLayoutHelper()
+editor.save = saveLayout
+local reopenedIssue = dialogs[#dialogs]
+assert(reopenedIssue ~= issue and launched.args[3] == ticket and reloaded == 0 and reopenSaves == 0
+  and reopenedIssue.setMessageValue == "layout_helper_published_reload")
+reopenedIssue.setNeutralButtonCallback()
+originalReload()
+assert(reloaded == 1 and notified == "layout_helper_applied")
+retry()
+assert(onResult(name, "apply_layout_edit", currentFile, ticket, "before", "candidate"))
+assert(changes == 2, "after publication neither an old retry nor a duplicate result can write again")
+
+actions.openLayoutHelper()
+ticket = launched.args[3]
+assert(onResult(name, "apply_layout_edit", currentFile, ticket, "before", "candidate"))
+assert(changes == 2 and dialogs[#dialogs].setMessageValue == "layout_helper_draft_unavailable")
+actions.openLayoutHelper()
+ticket = launched.args[3]
+submitted = openDraft(ticket)
+assert(submitted.write(draft("candidate"), {}))
+outcome = "stale"
+assert(onResult(name, "apply_layout_edit", currentFile, ticket, "before", "candidate"))
+assert(changes == 3 and submitted.read(true) and dialogs[#dialogs].setMessageValue == "layout_helper_apply_conflict_draft")
+assert(not dialogs[#dialogs].setNeutralButtonCallback, "a source conflict must not offer to write again")
+editor.save = function() return false end
+actions.openLayoutHelper()
+assert(launched.name == name and launched.args[1] == currentFile and not launched.args[3], "draft recovery stays available after a save conflict")
+editor.save = function() return true end
+
+actions.openLayoutHelper()
+ticket = launched.args[3]
+submitted = openDraft(ticket)
+assert(submitted.write(draft("candidate"), {}))
+assert(onResult(name, "layout_source_location", currentFile, "old-ticket", "before", "7"))
+assert(not location and notified == "layout_helper_source_location_stale")
+assert(onResult(name, "layout_source_location", currentFile, ticket, "before", "7"))
+assert(location == 7 and changes == 3 and submitted.read(true) and nav.peekPending().token == p.token)
+io.open = originalOpen
+print("PASS layout delivery preserves busy/conflicting drafts, only clears a committed ticket, and routes source location independently")
 print("ALL-PASS")

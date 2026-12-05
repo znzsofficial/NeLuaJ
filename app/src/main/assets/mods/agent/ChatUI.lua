@@ -81,7 +81,8 @@ local MessageItemFlattener = require("mods.agent.MessageItemFlattener")
 local chatAdapter = nil
 local currentVisualCards = {}
 
-local saveHistory, loadHistory, renderCards, showModelManager, showModelPicker, showConvManager, showConvList, showSettings, addMessageBubble, addToolBubble, updateProjectLabel, sendMessage, addRequestErrorBubble
+local saveHistory, loadHistory, renderCards, showModelManager, showModelPicker, showConvManager, showConvList, showSettings, addMessageBubble, updateProjectLabel, sendMessage, addRequestErrorBubble
+local unsavedHistory
 local regenerateLastTurn, editUserMessage
 local refreshMessageList, updatePlanStrip
 
@@ -206,12 +207,6 @@ end
 -- loadHistory / AgentTurn 钩子 / SubagentRunner 进度等调用点零改动。
 local BubbleRenderer = require("mods.agent.BubbleRenderer")
 addMessageBubble = BubbleRenderer.renderMessage
-  addToolBubble = function(name, args, result)
-    if AgentChat.normalizeToolName(name) == "update_todos" then
-      updatePlanStrip()
-    end
-    refreshMessageList()
-  end
 
 --- 任务计划置顶条：显示当前计划的完成进度，点击弹出完整清单。
 --- 数据源就是 TodoManager 的实时状态（系统提示注入的同一份）。
@@ -321,7 +316,7 @@ end
 local function maybeGenerateTitle()
   if titleInFlight or AgentTurn.isActive() or not Session.loaded() then return end
   local conv = AgentChat.getCurrentConv()
-  if not conv or conv.titled then return end
+  if not conv or conv.id ~= Session.id() or conv.titled then return end
   if #AgentChat.loadModels() == 0 then return end
   local convId = Session.id()
   local firstUser, firstAssistant
@@ -399,9 +394,10 @@ refreshMessageList = function()
     return
   end
   isRefreshing = true
+  local rendered = true
   repeat
     pendingRefresh = false
-    pcall(function()
+    rendered = pcall(function()
       updatePlanStrip()
       if renderCards then
         renderCards()
@@ -409,8 +405,9 @@ refreshMessageList = function()
         loadHistory(false)
       end
     end)
-  until not pendingRefresh
+  until not rendered or not pendingRefresh
   isRefreshing = false
+  return rendered
 end
 
 local function undoLastTurn()
@@ -970,9 +967,15 @@ saveHistory = function(updates)
     merged.todos = TodoManager.get() or {}
     merged.usage = Session.usageRecord()
   end
-  local saved = AgentChat.saveConversation(Session.id(), Session.messages(), merged)
-  if saved then Session.syncHadMessages() end
-  return saved
+  local id, workset = Session.id(), Session.messages()
+  local ok, saved = pcall(AgentChat.saveConversation, id, workset, merged)
+  if ok and saved then
+    if unsavedHistory and unsavedHistory.messages == workset then unsavedHistory = nil end
+    Session.syncHadMessages()
+    return saved
+  end
+  unsavedHistory = { id = id, projectPath = projectPath, messages = workset }
+  return false
 end
 
 local function conversationMessageCount(conv)
@@ -1016,12 +1019,27 @@ local function ensureConversation()
 end
 
 loadHistory = function(resetTurnHistory)
-  if resetTurnHistory ~= false then
+  local projectPath = AgentChat.getCurrentProjectPath()
+  local dirty = unsavedHistory and unsavedHistory.messages == messages()
+    and unsavedHistory.id == Session.id() and unsavedHistory.projectPath == projectPath
+  -- The persisted copy can be stale or even look like an empty placeholder after a failed save.
+  local conv = dirty and AgentChat.getCurrentConv()
+  if not conv or conv.id ~= Session.id() then conv = resumeConversation() end
+  local sameConversation = conv and Session.loaded()
+    and Session.id() == conv.id and Session.projectPath() == projectPath
+  -- 同一会话重开面板时，回调仍持有工作集里的消息对象。
+  local keepWorkset = sameConversation and (dirty or resetTurnHistory == false)
+  if dirty and sameConversation and not AgentTurn.isActive() then saveHistory({ running = false }) end
+  if not keepWorkset then
+    if AgentTurn.isActive() or (Session.loaded() and not sameConversation) then
+      -- 当前选择可能已改变；先收尾旧会话，不改存储中的选择。
+      AgentTurn.invalidate()
+    end
+    unsavedHistory = nil
+    editingMessageIndex = nil
     Session.resetTurns()
     if AgentChat.clearActiveSkill then AgentChat.clearActiveSkill() end
   end
-  local conv = resumeConversation()
-  local projectPath = AgentChat.getCurrentProjectPath()
   if not conv then
     Session.beginDraft(projectPath)
     TodoManager.set(nil)
@@ -1031,9 +1049,6 @@ loadHistory = function(resetTurnHistory)
     renderCards(true)
     return 0
   end
-  -- 同一会话重开面板时，回调仍持有工作集里的消息对象。
-  local keepWorkset = resetTurnHistory == false and Session.loaded()
-    and Session.id() == conv.id and Session.projectPath() == projectPath
   if not keepWorkset then
     Session.activate(conv, projectPath)
     -- 会话的任务计划随会话切换整体注入（空/缺失即清空）
@@ -1042,12 +1057,13 @@ loadHistory = function(resetTurnHistory)
     if type(conv.skills) == "table" and next(conv.skills) ~= nil then
       pcall(function() AgentChat.restoreSkillFromConv(conv) end)
     end
-    -- 上次会话的任务可能被应用退出打断：注入提示并清除标记
-    -- （必须在 activate 置位之后，saveHistory 才会真正落盘）
-    if conv.running and not AgentTurn.isActive() then
-      conv.running = false
+    local repaired = Session.closeInterruptedTools(S.ai_tool_result_unconfirmed)
+    -- 上次会话的任务可能被应用退出打断：注入提示并清除标记。
+    if conv.running then
       messages()[#messages() + 1] = { role = "assistant", content = S.ai_task_interrupted }
-      saveHistory({ running = false })
+    end
+    if repaired or conv.running then
+      pcall(saveHistory, { running = false })
     end
     Session.syncHadMessages()
   end
@@ -1574,7 +1590,6 @@ function _M.show(startDraft)
   dialog.setOnDismissListener(function()
     saveHistory()
     streamView = {}
-    activeToolConfirm = nil
     chatAdapter = nil
     views = {}
     if savedNav ~= nil then
@@ -1805,7 +1820,6 @@ ConvUi.configure({
   onAfterDelete = function(convId)
     -- 只有删除的是当前活跃会话时，才重置当前会话内存状态与视图
     if convId == Session.id() then
-      Session.setMessages({})
       loadHistory(true)
       if views.aiTitle then
         local c = AgentChat.getCurrentConv()
@@ -1848,9 +1862,8 @@ AgentTurn.configure({
   isPanelVisible = isPanelVisible,
   scrollDown = scrollDown,
   updateContextUsage = updateContextUsage,
-  saveHistory = function(updates) saveHistory(updates) end,
-  refreshMessageList = function() refreshMessageList() end,
-  addToolBubble = function(name, args, result) addToolBubble(name, args, result) end,
+  saveHistory = saveHistory,
+  refreshMessageList = function() return refreshMessageList() end,
   showToolConfirm = function(name, args, onAllow, onDeny) showToolConfirm(name, args, onAllow, onDeny) end,
   cancelToolConfirm = function()
     if activeToolConfirm then activeToolConfirm.cancel() end

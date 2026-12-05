@@ -33,7 +33,6 @@ local res = res
 local table = table
 local utf8 = utf8
 local string = string
-local rawget = rawget
 local R = R
 
 local _M = {}
@@ -44,83 +43,35 @@ local selectMode = false
 local selected = {} -- path -> true
 local fileClipboard = nil
 
--- 扩展名 → 图标名
-local suffix_image = setmetatable({
-    lua = "file_code",
-    luac = "file_c_code",
-    java = "file_java",
-    kt = "file_code",
-    kts = "file_code",
-    xml = "file_xml",
-    apk = "file_apk",
-    aab = "file_apk",
-    class = "file_java",
-    jar = "file_java",
-    jad = "file_java",
-    smali = "file_java",
-    dex = "file_dex",
-    alp = "file_zip",
-    zip = "file_zip",
-    bak = "file_zip",
-    yml = "file_json",
-    yaml = "file_json",
-    json = "file_json",
-    txt = "file_text",
-    flac = "file_audio",
-    mp3 = "file_audio",
-    wav = "file_audio",
-    ogg = "file_audio",
-    mp4 = "file_video",
-    m3u8 = "file_video",
-    avi = "file_video",
-    mkv = "file_video",
-    idsig = "file_sig",
-    png = "file_img",
-    jpg = "file_img",
-    jpeg = "file_img",
-    gif = "file_img",
-    bmp = "file_img",
-    svg = "file_img",
-    webp = "file_img",
-    heif = "file_img",
-    heic = "file_img",
-    avif = "file_img",
-    md = "file_text",
-    log = "file_text",
-    properties = "file_text",
-    gradle = "file_code",
-    toml = "file_json",
-    cfg = "file_json",
-    ini = "file_json",
-    sh = "file_code",
-    bat = "file_code",
-    html = "file_code",
-    css = "file_code",
-    js = "file_code",
-}, {
-    __index = function(self, key)
-        return rawget(self, key) or "file"
-    end
-})
-
--- 图标名 → 打开方式
--- "editor"=编辑器打开, "image"=图片查看, "dex"=dex工具, "install"=安装, "external"=系统打开
-local openAction = {
-    file_code   = "editor",
-    file_xml    = "editor",
-    file_json   = "editor",
-    file_text   = "editor",
-    file_img    = "image",
-    file_dex    = "dex",
-    file_java   = "external",
-    file_apk    = "install",
-    file_zip    = "external",
-    file_sig    = "external",
-    file_audio  = "external",
-    file_video  = "external",
-    file_c_code = "external",
-    file        = "external",
+-- 按打开方式登记扩展名及其图标；同一个图标可以用于不同的打开方式。
+local typesByAction = {
+    editor = {
+        lua = "file_code", java = "file_java", kt = "file_code", kts = "file_code",
+        gradle = "file_code", sh = "file_code", bat = "file_code",
+        html = "file_code", css = "file_code", js = "file_code",
+        xml = "file_xml", json = "file_json", yml = "file_json", yaml = "file_json",
+        toml = "file_json", cfg = "file_json", ini = "file_json",
+        txt = "file_text", md = "file_text", log = "file_text", properties = "file_text",
+    },
+    image = {
+        png = "file_img", jpg = "file_img", jpeg = "file_img", gif = "file_img", bmp = "file_img",
+        svg = "file_img", webp = "file_img", heif = "file_img", heic = "file_img", avif = "file_img",
+    },
+    dex = { dex = "file_dex" },
+    install = { apk = "file_apk", aab = "file_apk" },
+    external = {
+        luac = "file_c_code", class = "file_java", jar = "file_java", jad = "file_java", smali = "file_java",
+        alp = "file_zip", zip = "file_zip", bak = "file_zip", idsig = "file_sig",
+        flac = "file_audio", mp3 = "file_audio", wav = "file_audio", ogg = "file_audio",
+        mp4 = "file_video", m3u8 = "file_video", avi = "file_video", mkv = "file_video",
+    },
 }
+local fileTypes = {}
+for action, extensions in pairs(typesByAction) do
+    for extension, icon in pairs(extensions) do
+        fileTypes[extension] = { img = icon, action = action }
+    end
+end
 
 -- 文件夹名（小写）→ 图标类型
 local folder_icon_by_name = {
@@ -453,11 +404,7 @@ _M.init = function()
                             return
                         end
 
-                        local action = openAction[v.img]
-                        if not action then
-                            action = "external"
-                        end
-
+                        local action = v.openAction
                         if action == "editor" then
                             EditorUtil.fromRecy = true
                             EditorUtil.load(v_path)
@@ -592,8 +539,10 @@ local getList = function(path, systemRoot, projectRoot)
     for i = 1, fileCount do
         idx = idx + 1
         local f = regulars[i]
-        local ext = match(f.path, "%.([^%.]+)$")
-        f.img = suffix_image[ext]
+        local ext = match(f.file_name, "%.([^%.]+)$")
+        local fileType = ext and fileTypes[ext:lower()]
+        f.img = fileType and fileType.img or "file"
+        f.openAction = fileType and fileType.action or "external"
         list[idx] = f
     end
 
