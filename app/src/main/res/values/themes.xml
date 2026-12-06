@@ -11,6 +11,11 @@
         <item name="windowActionModeOverlay">true</item>
     </style>
 
+    <style name="ThemeOverlay.NeLuaJ.LayoutHelper.Overflow" parent="">
+        <!-- Inherit the active palette rather than reapplying the Material 3 baseline colors. -->
+        <item name="actionBarPopupTheme">@null</item>
+    </style>
+
     <!-- 状态栏/导航栏跟 surface，避免 Material 父主题落到 colorPrimary -->
     <style name="Theme.NeLuaJ.Material3.NoActionBar" parent="Theme.Material3Expressive.DayNight.NoActionBar">
         <item name="android:statusBarColor">?attr/colorSurface</item>

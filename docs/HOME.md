@@ -55,6 +55,8 @@
 
 首页按实际宽度在 600dp 阈值切换底栏/导航轨，不重建 pager；编辑器平板模式把保存偏好和当前有效宽度分开，窄窗临时回退抽屉，不改写偏好。
 
+快捷工具栏和底部符号栏默认 `14sp`，分别支持 `12–24sp`。设置页与两条栏共用 `mods/utils/EditorBarTextSize.lua`；过小的旧值按默认字号显示，新选项按字符串保存，已有有效数值或字符串都能读取。双行符号栏与选中 Java 类名后出现的提示栏各自显示和清理。
+
 Fragment 通过稳定 arguments 页面键向新 Activity 的命名 Lua 宿主重新建页，不持久化 Lua closure。关键视图有稳定 ID；列表 LayoutManager 状态与 ScrollView 偏移等待 `__homeUi.pageContentReady(key)` 后恢复，避免空 Adapter 提前恢复导致位置丢失。真实系统回收、主题重建与横竖屏恢复仍需设备验证。
 
 ### 帮助目录与阅读页
@@ -96,6 +98,10 @@ UI.textField { id = "path", hint = "目录路径", text = "/sdcard/Projects",
 - 原生属性、监听器等放进 `props`，最后覆盖默认值；例如 `props = { onClick = save }`。
   传入的 options 不会被修改，props 中嵌套对象按引用使用；不要跨页面复用带 View/Activity 的对象。
 - 业务校验、提交、加载状态与点击行为由页面管理。未知按钮 variant 会显式报错。
+
+### 操作反馈
+
+编辑器的日志反馈，以及 API、资源、媒体和导入分析的复制确认，用当前页面的 Material Snackbar。复制确认只显示结果，剪贴板保留完整内容；详情和预览关闭后再显示页面提示。「关于」里的 QQ 跳转失败直接显示在弹窗内。创建完成立即退出、换色后重建页面时仍用系统 Toast；Lua 服务、vConsole 和未接入页面反馈的日志调用也保留 Toast。
 
 ## 验证边界
 

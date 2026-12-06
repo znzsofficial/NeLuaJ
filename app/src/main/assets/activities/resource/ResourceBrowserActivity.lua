@@ -1,13 +1,14 @@
 require "mods.bootstrap"
+import "android.content.ClipData"
 import "android.content.Context"
 import "android.view.View"
 import "android.widget.LinearLayout"
 import "android.widget.ImageView"
-import "android.widget.Toast"
 import "android.graphics.drawable.ColorDrawable"
 import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.card.MaterialCardView"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
+import "com.google.android.material.snackbar.Snackbar"
 import "android.text.SpannableString"
 import "android.text.style.ForegroundColorSpan"
 import "android.widget.ArrayAdapter"
@@ -85,9 +86,15 @@ local currentFields = {}
 local initialized = false
 local onSubClassChipChanged
 
-local function copyText(content)
-  activity.getSystemService(Context.CLIPBOARD_SERVICE).setText(tostring(content))
-  Toast.makeText(activity, tostring(content) .. res.string.copy_success, Toast.LENGTH_LONG).show()
+local function copyText(value)
+  local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+  clipboard.setPrimaryClip(ClipData.newPlainText(res.string.resource_browser, tostring(value)))
+end
+
+local function showCopied()
+  if not activity.isFinishing() and content.isAttachedToWindow() then
+    Snackbar.make(content, res.string.copy_success, Snackbar.LENGTH_SHORT).show()
+  end
 end
 
 -- 获取 R 类的所有子类名（有字段的）
@@ -253,13 +260,19 @@ local function showFieldDetail(fieldInfo)
 
   detail.detailText.setText(fieldInfo.fullRef .. "\n\n" .. valueLabel .. ": " .. displayValue)
 
+  local copied = false
   dialog.setPositiveButton(res.string.copy_field, function()
     copyText(fieldInfo.fullRef)
+    copied = true
   end)
   dialog.setNeutralButton(string.format(res.string.copy_value, valueLabel), function()
     copyText(displayValue)
+    copied = true
   end)
   dialog.setNegativeButton(android.R.string.cancel, nil)
+  dialog.setOnDismissListener(function()
+    if copied then showCopied() end
+  end)
   dialog.show()
 end
 
@@ -363,6 +376,7 @@ resourceList.onItemLongClick = function(listView, itemView)
   for _, field in ipairs(currentFields) do
     if field.name == plainText then
       copyText(field.fullRef)
+      showCopied()
       return true
     end
   end

@@ -2,10 +2,10 @@ require "mods.bootstrap"
 import "android.content.ClipData"
 import "android.content.Context"
 import "android.view.View"
-import "android.widget.Toast"
 import "com.androlua.LuaLexer"
 import "com.androlua.LuaTokenTypes"
 import "com.androlua.adapter.ArrayListAdapter"
+import "com.google.android.material.snackbar.Snackbar"
 this.dynamicColor()
 require("mods.utils.SystemBars").apply(activity.getWindow(), this.themeUtil.getColorBackground())
 
@@ -23,6 +23,10 @@ activity.setContentView(content)
 local actionBar = activity.getSupportActionBar()
 actionBar.setElevation(0)
 actionBar.setDisplayHomeAsUpEnabled(true)
+
+local function snack(message)
+  Snackbar.make(content, message, Snackbar.LENGTH_SHORT).show()
+end
 
 local function fixImport()
   ClassesNames.ensure()
@@ -106,7 +110,6 @@ function onCreateOptionsMenu(menu)
   end
 end
 
-
 function onOptionsItemSelected(item)
   if item.getItemId() == android.R.id.home then
     activity.finish()
@@ -114,16 +117,20 @@ function onOptionsItemSelected(item)
   end
   local title = tostring(item.getTitle())
   if title == S.logs then
-    require("mods.utils.ActivityUtil").showLog(activity)
+    require("mods.utils.ActivityUtil").showLog(activity, snack)
   elseif clazzList and title == S.copy then
     local buffer = {}
     local checked = list.getCheckedItemPositions()
     for index, className in ipairs(clazzList) do
-      if checked.get(index - 1) then buffer[#buffer + 1] = string.format('import "%s"', className) end
+      if checked and checked.get(index - 1) then buffer[#buffer + 1] = string.format('import "%s"', className) end
+    end
+    if #buffer == 0 then
+      snack(S.analysis_import_select)
+      return
     end
     local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
     clipboard.setPrimaryClip(ClipData.newPlainText("import", table.concat(buffer, "\n")))
-    Toast.makeText(activity, S.copy_success, Toast.LENGTH_SHORT).show()
+    snack(S.copy_success)
   elseif clazzList and title == S.invert then
     for index = 0, #clazzList - 1 do
       list.setItemChecked(index, not list.isItemChecked(index))

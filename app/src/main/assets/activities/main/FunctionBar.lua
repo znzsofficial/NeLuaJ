@@ -3,51 +3,30 @@ import "android.widget.LinearLayout"
 import "android.widget.TextView"
 
 local FunctionBarConfig = require "mods.utils.FunctionBarConfig"
-local ActivityUtil = require "mods.utils.ActivityUtil"
+local BarTextSize = require "mods.utils.EditorBarTextSize"
 local loadlayout = loadlayout
 local rippleRes = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground }).getResourceId(0, 0)
 
-local DEFAULT_FUNCTION_TAB_TEXT_SIZE = 5
-local MIN_BAR_TEXT_SIZE = 5
-local MAX_BAR_TEXT_SIZE = 24
-
 local _M = {}
 
-local function clampBarTextSize(value, defaultSize)
-  local n = tonumber(value)
-  if not n then return defaultSize end
-  n = math.floor(n + 0.5)
-  if n < MIN_BAR_TEXT_SIZE then return MIN_BAR_TEXT_SIZE end
-  if n > MAX_BAR_TEXT_SIZE then return MAX_BAR_TEXT_SIZE end
-  return n
-end
-
-local function getFunctionTabTextSize()
-  return clampBarTextSize(
-    this.getSharedData("function_tab_text_size", DEFAULT_FUNCTION_TAB_TEXT_SIZE),
-    DEFAULT_FUNCTION_TAB_TEXT_SIZE
-  )
-end
-
-local function addChip(parent, text, onClick, onLongClick)
-  local textSize = getFunctionTabTextSize()
+local function addChip(parent, action, textSize)
   local chip = {
     TextView,
     textSize = textSize .. "sp",
     backgroundResource = rippleRes,
-    text = text,
+    text = action.title,
     paddingLeft = "8dp",
     paddingRight = "8dp",
     paddingTop = "6dp",
     paddingBottom = "6dp",
     clickable = true,
     focusable = true,
-    onClick = onClick,
+    onClick = action.onClick,
   }
-  if onLongClick then
+  if action.onLongClick then
     chip.longClickable = true
     chip.onLongClick = function()
-      onLongClick()
+      action.onLongClick()
       return true
     end
   end
@@ -77,7 +56,7 @@ local function buildClickMap(Actions)
     create_project = function() Actions.createProject() end,
     project_settings = function() Actions.openProjectSettings() end,
     run = function() Actions.runCurrent() end,
-    logs = function() ActivityUtil.showLog(activity) end,
+    logs = Actions.openLogs,
     help = function() Actions.openHelp() end,
     ai_chat = function() Actions.openAiChat() end,
   }
@@ -130,8 +109,9 @@ end
 
 function _M.render(parent, Actions)
   parent.removeAllViews()
+  local textSize = BarTextSize.read("function_tab_text_size")
   for _, action in ipairs(_M.buildActions(Actions)) do
-    addChip(parent, action.title, action.onClick, action.onLongClick)
+    addChip(parent, action, textSize)
   end
 end
 

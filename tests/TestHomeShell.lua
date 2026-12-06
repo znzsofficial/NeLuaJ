@@ -156,6 +156,7 @@ local function helpClass(name)
   end end
   if name == "androidx.recyclerview.widget.LinearLayoutManager" then return function() return {} end end
   if name == "android.text.TextWatcher" then return function(implementation) return implementation end end
+  if name == "android.view.View" then return { VISIBLE = 0, GONE = 8 } end
   if name == "android.view.inputmethod.EditorInfo" then return { IME_ACTION_SEARCH = 3 } end
   if name == "com.google.android.material.R" then return { style = {} } end
   return name
@@ -190,6 +191,7 @@ loadlayout = function(layout)
   return { generation = inflateCount, layout = layout }
 end
 local settingsPage = assert(loadfile(assets .. "activities/home/SettingsPage.lua"))()
+AboutItem = {}
 local settingsView = settingsPage.build()
 assert(settingsPage.build() == settingsView and wiringCount == 1)
 local mcpRow = settingsView.layout[2][3][2]
@@ -204,6 +206,56 @@ assert(mcpDismissed == 1, "disposing Settings must dismiss its MCP dialog")
 assert(settingsPage.build() ~= settingsView and wiringCount == 2,
   "re-created Settings fragment must rewire new controls")
 assert(recycled == 2 and #settingsSource[2] == 3, "rebuild must not accumulate MCP rows")
+
+do
+  -- The About dialog stays open if its QQ deep link fails; show feedback in that window.
+  local previousLoad, previousBind, previousStart = loadlayout, luajava.bindClass, activity.startActivity
+  local dialogViews, openFails = {}, true
+  this.getVersionName = function() return "73" end
+  res.string.please_install_qq = "QQ isn't installed"
+  for _, name in ipairs({ "android.widget.LinearLayout", "com.google.android.material.textview.MaterialTextView" }) do
+    package.loaded[name] = helpClass(name)
+  end
+  res.layout.dialog_about = assert(loadfile(assets .. "res/layout/dialog_about.lua"))()
+  loadlayout = function(layout, binding)
+    assert(layout == res.layout.dialog_about)
+    for _, child in ipairs(layout) do
+      if type(child) == "table" and child.id then
+        local view = { text = child.text, visibility = child.visibility }
+        view.setVisibility = function(value) view.visibility = value end
+        binding[child.id] = view
+      end
+    end
+    dialogViews = binding
+    return {}
+  end
+  luajava.bindClass = function(name)
+    if name == "com.google.android.material.dialog.MaterialAlertDialogBuilder" then
+      local dialog = {}
+      for _, method in ipairs({ "setTitle", "setView", "setPositiveButton", "setNegativeButton", "setNeutralButton", "show" }) do
+        dialog[method] = function() return dialog end
+      end
+      return function() return dialog end
+    end
+    if name == "android.content.Intent" then
+      return setmetatable({ ACTION_VIEW = "view" }, { __call = function(_, _, url) return url end })
+    end
+    if name == "android.net.Uri" then return { parse = function(url) return url end } end
+    error("Unexpected class in About feedback: " .. name)
+  end
+  activity.startActivity = function(url)
+    assert(url:match("^mqqapi://"))
+    if openFails then error("No activity for QQ") end
+  end
+  AboutItem.onClick()
+  assert(dialogViews.qqUnavailable.visibility == "gone")
+  dialogViews.author.onClick()
+  assert(dialogViews.qqUnavailable.text == res.string.please_install_qq and dialogViews.qqUnavailable.visibility == 0)
+  openFails = false
+  dialogViews.author.onClick()
+  assert(dialogViews.qqUnavailable.visibility == 8)
+  loadlayout, luajava.bindClass, activity.startActivity = previousLoad, previousBind, previousStart
+end
 
 -- Actual Help keeps card/section data but only inflates a constant-size shell.
 local openedDoc

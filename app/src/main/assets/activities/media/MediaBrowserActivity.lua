@@ -4,12 +4,12 @@ require "mods.bootstrap"
 import "java.io.File"
 import "android.os.Environment"
 import "android.view.View"
-import "android.widget.Toast"
 import "android.content.Context"
 import "android.content.ClipData"
 import "android.content.Intent"
 import "android.graphics.drawable.ColorDrawable"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
+import "com.google.android.material.snackbar.Snackbar"
 import "com.androlua.adapter.LuaAdapter"
 import "android.widget.ImageView"
 import "androidx.appcompat.widget.AppCompatTextView"
@@ -23,7 +23,8 @@ local primaryColor = ColorUtil.ColorPrimary
 local cOnSurface = ColorUtil.getColorOnSurface()
 local cOnSurfaceVar = ColorUtil.getColorOnSurfaceVariant()
 
-this.setContentView(loadlayout(res.layout.media_browser))
+local pageRoot = loadlayout(res.layout.media_browser)
+this.setContentView(pageRoot)
   .setTitle(res.string.media_browser)
   .getSupportActionBar()
   .setElevation(0)
@@ -139,14 +140,24 @@ local function isUnderRoot(dir)
   return false
 end
 
-local function snack(msg)
-  Toast.makeText(activity, tostring(msg), Toast.LENGTH_SHORT).show()
+local function snack(msg, previewDialog)
+  local function show()
+    if not activity.isFinishing() and pageRoot.isAttachedToWindow() then
+      Snackbar.make(pageRoot, tostring(msg), Snackbar.LENGTH_SHORT).show()
+    end
+  end
+  -- 预览按钮会关闭弹窗，关闭后再显示页面提示。
+  if previewDialog and previewDialog.isShowing() then
+    previewDialog.setOnDismissListener(show)
+  else
+    show()
+  end
 end
 
-local function copyText(s)
+local function copyText(s, previewDialog)
   local cm = activity.getSystemService(Context.CLIPBOARD_SERVICE)
   cm.setPrimaryClip(ClipData.newPlainText("media", tostring(s)))
-  snack(res.string.copy .. " ✓")
+  snack(res.string.copy_success, previewDialog)
 end
 
 local function readFileLimited(path, maxBytes)
@@ -161,9 +172,9 @@ local function readFileLimited(path, maxBytes)
   return data:gsub("%z", ""), truncated
 end
 
-local function openExternal(path)
+local function openExternal(path, previewDialog)
   this.openFile(path, function()
-    snack(res.string.NoSupport)
+    snack(res.string.NoSupport, previewDialog)
   end)
 end
 
@@ -214,15 +225,15 @@ local function showPreview(path, name)
   MaterialAlertDialogBuilder(activity)
     .setTitle(title)
     .setView(content)
-    .setPositiveButton(res.string.media_open_external, function()
-      openExternal(path)
+    .setPositiveButton(res.string.media_open_external, function(dialog)
+      openExternal(path, dialog)
     end)
-    .setNeutralButton(res.string.media_copy_content, function()
+    .setNeutralButton(res.string.media_copy_content, function(dialog)
       local t = body
       if binding.previewBody then
         t = binding.previewBody.text
       end
-      copyText(t)
+      copyText(t, dialog)
     end)
     .setNegativeButton(android.R.string.cancel, nil)
     .show()

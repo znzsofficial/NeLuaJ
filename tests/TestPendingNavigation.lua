@@ -3,7 +3,18 @@ package.path = assets .. "?.lua;" .. package.path
 local noop = function() end
 package.loaded["mods.mcp.EditorBridge"] = { register = noop, unregister = noop, dispatch = noop }
 _G["import"] = noop
-bindClass = function() return {} end
+local systemToast
+bindClass = function(name)
+  if name == "android.widget.Toast" then
+    return { LENGTH_SHORT = 0, makeText = function(_, text)
+      return { show = function() systemToast = text end }
+    end }
+  end
+  if name == "com.androlua.adapter.ArrayListAdapter" then
+    return function(_, logs) return { getCount = logs.size } end
+  end
+  return {}
+end
 res = { string = setmetatable({}, { __index = function(_, k) return k end }) }
 local data = {}
 this = {
@@ -11,7 +22,18 @@ this = {
   setSharedData = function(key, value) data[key] = value; return true end,
 }
 activity = { getLuaDir = function() return "/assets/activities/main" end }
-package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] = {}
+local dialogs = {}
+MaterialAlertDialogBuilder = function()
+  local d = {}
+  for _, method in ipairs({ "setTitle", "setMessage", "setAdapter", "setPositiveButton", "setNegativeButton", "setNeutralButton", "setOnCancelListener" }) do
+    local name = method
+    d[name] = function(value, callback) d[name .. "Value"] = value; d[name .. "Callback"] = callback; return d end
+  end
+  d.show = function() dialogs[#dialogs + 1] = d; return d end
+  d.getListView = function() return nil end
+  return d
+end
+package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] = MaterialAlertDialogBuilder
 local nav = require "mods.utils.ActivityUtil"
 assert(nav.path("editor") == "/assets/activities/main/MainActivity.lua")
 activity.newActivity = function(_, path, args)
@@ -68,19 +90,9 @@ assert(nav.consumePending(function() called = true; return true end, nav.peekPen
 print("PASS actual ActivityUtil success-only ack, legacy compatibility, expiry, explicit retry and concurrent replacements")
 
 -- Exercise MainActivity's actual callbacks, not a duplicate of the handler.
-local back, dialogs, opened, currentFile, loadSucceeds, chatResult, switched
-dialogs, opened, switched = {}, 0, 0
+local back, opened, currentFile, loadSucceeds, chatResult, switched
+opened, switched = 0, 0
 currentFile, loadSucceeds, chatResult = "/p/old.lua", false, false
-MaterialAlertDialogBuilder = function()
-  local d = {}
-  for _, method in ipairs({ "setTitle", "setMessage", "setPositiveButton", "setNegativeButton", "setNeutralButton", "setOnCancelListener" }) do
-    local name = method
-    d[name] = function(value, callback) d[name .. "Value"] = value; d[name .. "Callback"] = callback; return d end
-  end
-  d.show = function() dialogs[#dialogs + 1] = d; return d end
-  return d
-end
-package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] = MaterialAlertDialogBuilder
 android = { R = { string = { cancel = "cancel" } } }
 GravityCompat = { START = 1 }
 File = function(path)
@@ -322,6 +334,18 @@ editor.openLayoutSource = function(snapshot, version, line)
 end
 init.Actions.applyLayoutEdit = nil
 local actions = assert(loadfile(assets .. "activities/main/Actions.lua"))()
+do
+  local count = 0
+  activity.logs = { size = function() return count end, clear = function() count = 0 end }
+  actions.openLogs()
+  assert(notified == "logs: 0" and not systemToast, "empty editor logs use the editor snackbar")
+  count = 1
+  actions.openLogs()
+  dialogs[#dialogs].setNegativeButtonCallback()
+  assert(count == 0 and notified == "logs_cleared" and not systemToast, "clearing editor logs uses the same snackbar")
+  nav.showLog(activity)
+  assert(systemToast == "logs: 0", "callers without an in-page notifier still use Toast")
+end
 init.Actions.applyLayoutEdit = actions.applyLayoutEdit
 init.Actions.openLayoutSource = actions.openLayoutSource
 init.Actions.openLayoutString = actions.openLayoutString

@@ -1,6 +1,7 @@
 -- Run the actual layout and wiring with Android host doubles, then operate rows.
 local assets = ASSETS or "app/src/main/assets/"
 local bindings, layouts, saved, views = {}, {}, {}, {}
+local picker
 local function widget()
   local v = {children={}}
   return setmetatable(v, {__index=function(_, key)
@@ -8,10 +9,19 @@ local function widget()
     if key == "setOnClickListener" then return function(fn) v.onClick=fn end end
     if key == "removeAllViews" then return function() v.children={} end end
     if key == "addView" then return function(child) v.children[#v.children+1]=child end end
+    if key == "removeView" then return function(child)
+      for index, entry in ipairs(v.children) do
+        if entry == child then table.remove(v.children, index); return end
+      end
+    end end
     if key == "post" then return function(fn) fn() end end
     if key == "requestFocus" then return function() v.focused=true end end
     if key == "performAccessibilityAction" then return function(action) v.accessibilityAction=action end end
     if key == "getResourceId" then return function() return 1 end end
+    if key == "setSingleChoiceItems" then return function(labels, selected, choose)
+      picker = { labels=labels, selected=selected, choose=choose, dialog=v }; return v
+    end end
+    if key == "setNeutralButton" then return function(_, callback) v.reset = callback; return v end end
     return function() return v end
   end})
 end
@@ -42,14 +52,18 @@ android={R={attr={selectableItemBackground=1,selectableItemBackgroundBorderless=
 this={
   themeUtil=setmetatable({}, {__index=function() return function()return 1 end end}),
   getSharedData=function(key,fallback) if key==nil then return saved end; if saved[key]==nil then return fallback end; return saved[key] end,
-  setSharedData=function(key,value)saved[key]=value end,
+  setSharedData=function(key,value)
+    if (key == "function_tab_text_size" or key == "symbol_bar_text_size") and type(value) == "number" then return false end
+    saved[key]=value
+    return true
+  end,
   dpToPx=function(n)return n end,
   getVersionName=function()return "test" end,
 }
 activity={obtainStyledAttributes=function()return widget() end}
 for _,name in ipairs({
   "android.widget.ScrollView", "android.widget.LinearLayout", "android.widget.FrameLayout",
-  "android.widget.SeekBar", "android.widget.CheckBox", "android.widget.Button",
+  "android.widget.SeekBar", "android.widget.CheckBox", "android.widget.Button", "android.widget.TextView",
   "androidx.appcompat.widget.AppCompatImageView", "androidx.appcompat.widget.AppCompatImageButton",
   "android.graphics.Bitmap", "android.graphics.Canvas", "android.graphics.Paint", "android.graphics.drawable.BitmapDrawable",
   "vinx.material.textfield.MaterialTextField", "com.google.android.material.textview.MaterialTextView",
@@ -81,6 +95,7 @@ local FunctionBarConfig = assert(loadfile(assets .. "mods/utils/FunctionBarConfi
 package.loaded["mods.utils.FunctionBarConfig"] = FunctionBarConfig
 assert(FunctionBarConfig.parseIds("java_editor") == nil, "a retired-only configuration must use the defaults")
 saved.function_bar = "save\njava_editor\nredo\nbackup"
+saved.function_tab_text_size, saved.symbol_bar_text_size = "5", 20
 loadlayout(assert(loadfile(assets.."res/layout/setting_layout.lua"))())
 assert(FunctionBarItem.node[3].layout_width == "0dp" and FunctionBarItem.node[3].layout_weight == 1,
   "settings text must share the remaining width with its icon, not overflow a match-parent column")
@@ -89,6 +104,7 @@ local group = layouts[1][2][4]
 assert(group.radius == "16dp" and group.layout_marginLeft == "20dp", "home settings keeps the shared gutter and shape scale")
 assert(loadfile(assets.."mods/settings/SettingsWiring.lua"))().apply()
 assert(FunctionBarItemDesc.text == "save_file · redo · backup", "retired actions must preserve the remaining custom actions and order")
+assert(FunctionTabTextSizeItemDesc.text == "14sp" and SymbolBarTextSizeItemDesc.text == "20sp")
 assert(#bindings==8, "every settings switch must install the supported native delegate")
 for _, pair in ipairs(bindings) do
   local row,toggle=pair[1],pair[2]
@@ -98,6 +114,59 @@ for _, pair in ipairs(bindings) do
   row.onClick(); assert(toggle.checked~=old, "row click did not toggle the controlled switch")
 end
 assert(saved.tablet_mode==true and saved.editor_magnifier==false)
+
+-- Settings and both real bar entry points agree on old, custom and reset sizes.
+local functionBar = require("activities.main.FunctionBar")
+local symbolBar = require("activities.main.SymbolBar")
+local top, bottom = widget(), widget()
+local logOpens = 0
+local actions = { openLogs = function() logOpens = logOpens + 1 end }
+saved.function_bar = saved.function_bar .. "\nlogs"
+saved.symbol_bar, saved.symbol_bar_two_rows = "fun\n+\n-\n*", true
+functionBar.render(top, actions)
+top.children[#top.children].children[1].onClick()
+assert(logOpens == 1, "the log shortcut delegates to the editor action")
+saved.function_bar = saved.function_bar:gsub("\nlogs$", "")
+symbolBar.init(bottom)
+assert(top.children[1].children[1].textSize == "14sp", "old 5sp must recover to the readable default")
+assert(saved.function_tab_text_size == "5", "reading old settings should not rewrite them")
+local firstSymbol = bottom.children[1].children[1]
+assert(firstSymbol.text == "fun" and bottom.children[2].children[1].text == "-")
+assert(firstSymbol.textSize == "20sp" and firstSymbol.node.layout_height == "wrap",
+  "custom symbol text keeps its size and can grow with the system font setting")
+local pasted
+package.loaded["mods.utils.EditorUtil"].currentFile = function() return "/test/main.lua" end
+mLuaEditor = { paste = function(text) pasted = text end }
+firstSymbol.onClick()
+assert(pasted == "function()")
+
+FunctionTabTextSizeItem.onClick()
+assert(picker.labels[1] == "12sp" and picker.labels[#picker.labels] == "24sp" and picker.selected == 2)
+picker.choose(picker.dialog, 0)
+functionBar.render(top, actions)
+assert(saved.function_tab_text_size == "12" and top.children[1].children[1].textSize == "12sp"
+  and FunctionTabTextSizeItemDesc.text == "12sp")
+SymbolBarTextSizeItem.onClick()
+assert(picker.labels[picker.selected + 1] == "20sp")
+picker.choose(picker.dialog, 6)
+symbolBar.init(bottom)
+assert(saved.symbol_bar_text_size == "18" and bottom.children[1].children[1].textSize == "18sp")
+SymbolBarTextSizeItem.onClick()
+picker.dialog.reset()
+symbolBar.init(bottom)
+assert(bottom.children[1].children[1].textSize == "14sp" and SymbolBarTextSizeItemDesc.text == "14sp")
+
+bindClass = luajava.bindClass
+ps_bar = bottom
+local hintBar = widget()
+local preselection = require("mods.PreSelection.SelectMain")
+assert(preselection.addView("android.view.View", nil, nil, hintBar))
+assert(#hintBar.children == 1 and #bottom.children == 2 and hintBar.children[1].children[1].textSize == "14sp",
+  "class hints go in the dedicated strip without altering either symbol row")
+assert(preselection.allMoveView(hintBar) and #hintBar.children == 0 and #bottom.children == 2)
+assert(preselection.addView("android.view.View") and #bottom.children == 3)
+assert(preselection.allMoveView() and #bottom.children == 2, "legacy callers can still omit the target")
+
 FunctionBarItem.onClick()
 local rows={}
 for _,node in ipairs(layouts)do if node[2] and node[2].id=="enabled" then rows[#rows+1]=node end end

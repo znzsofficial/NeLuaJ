@@ -3,6 +3,7 @@
 --- 因此 apply() 必须在「加载布局的同一环境」中调用（当前唯一宿主为首页 tab；
 --- 原独立 SettingActivity 已移除，避免双宿主下的全局 id 相互覆盖）。
 local _M = {}
+local BarTextSize = require "mods.utils.EditorBarTextSize"
 
 local MaterialAlertDialogBuilder = luajava.bindClass "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 local GradientDrawable = luajava.bindClass "android.graphics.drawable.GradientDrawable"
@@ -1020,51 +1021,22 @@ SymbolBarTwoRowsItem.onClick = function()
     this.setSharedData("symbol_bar_two_rows", enabled)
 end
 
-local BAR_TEXT_SIZE_MIN = 3
-local BAR_TEXT_SIZE_MAX = 24
-local DEFAULT_SYMBOL_BAR_TEXT_SIZE = 5
-local DEFAULT_FUNCTION_TAB_TEXT_SIZE = 5
-
-local function clampBarTextSize(value, defaultSize)
-    local n = tonumber(value)
-    if not n then return defaultSize end
-    n = math.floor(n + 0.5)
-    if n < BAR_TEXT_SIZE_MIN then return BAR_TEXT_SIZE_MIN end
-    if n > BAR_TEXT_SIZE_MAX then return BAR_TEXT_SIZE_MAX end
-    return n
-end
-
-local function formatBarTextSizeDesc(value, defaultSize)
-    return string.format("%dsp", clampBarTextSize(value, defaultSize))
-end
-
 local function refreshBarTextSizeDescs()
-    SymbolBarTextSizeItemDesc.text = formatBarTextSizeDesc(
-        this.getSharedData("symbol_bar_text_size", DEFAULT_SYMBOL_BAR_TEXT_SIZE),
-        DEFAULT_SYMBOL_BAR_TEXT_SIZE
-    )
-    FunctionTabTextSizeItemDesc.text = formatBarTextSizeDesc(
-        this.getSharedData("function_tab_text_size", DEFAULT_FUNCTION_TAB_TEXT_SIZE),
-        DEFAULT_FUNCTION_TAB_TEXT_SIZE
-    )
+    SymbolBarTextSizeItemDesc.text = BarTextSize.read("symbol_bar_text_size") .. "sp"
+    FunctionTabTextSizeItemDesc.text = BarTextSize.read("function_tab_text_size") .. "sp"
 end
 
-local function showBarTextSizeDialog(title, key, defaultSize)
-    local sizes = {}
+local function showBarTextSizeDialog(title, key)
     local labels = {}
-    local current = clampBarTextSize(this.getSharedData(key, defaultSize), defaultSize)
-    local checked = 0
-    for size = BAR_TEXT_SIZE_MIN, BAR_TEXT_SIZE_MAX do
-        sizes[#sizes + 1] = size
-        labels[#labels + 1] = string.format("%dsp", size)
-        if size == current then
-            checked = #sizes - 1
-        end
+    for size = BarTextSize.min, BarTextSize.max do
+        labels[#labels + 1] = size .. "sp"
     end
+    local checked = BarTextSize.read(key) - BarTextSize.min
     MaterialAlertDialogBuilder(this)
         .setTitle(title)
         .setSingleChoiceItems(labels, checked, function(dialog, which)
-            this.setSharedData(key, sizes[which + 1])
+            -- Lua numbers reach the generic storage API as Double; it accepts strings.
+            this.setSharedData(key, tostring(which + BarTextSize.min))
             refreshBarTextSizeDescs()
             dialog.dismiss()
         end)
@@ -1077,19 +1049,11 @@ local function showBarTextSizeDialog(title, key, defaultSize)
 end
 
 SymbolBarTextSizeItem.onClick = function()
-    showBarTextSizeDialog(
-        res.string.symbol_bar_text_size,
-        "symbol_bar_text_size",
-        DEFAULT_SYMBOL_BAR_TEXT_SIZE
-    )
+    showBarTextSizeDialog(res.string.symbol_bar_text_size, "symbol_bar_text_size")
 end
 
 FunctionTabTextSizeItem.onClick = function()
-    showBarTextSizeDialog(
-        res.string.function_tab_text_size,
-        "function_tab_text_size",
-        DEFAULT_FUNCTION_TAB_TEXT_SIZE
-    )
+    showBarTextSizeDialog(res.string.function_tab_text_size, "function_tab_text_size")
 end
 
 refreshBarTextSizeDescs()

@@ -53,6 +53,10 @@ function Actions.snack(msg)
   snack(msg)
 end
 
+function Actions.openLogs()
+  ActivityUtil.showLog(activity, snack)
+end
+
 function Actions.requireOpenFile()
   return requireOpenFile()
 end

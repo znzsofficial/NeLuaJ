@@ -5,6 +5,7 @@ local _M = {}
 
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
+local View = luajava.bindClass("android.view.View")
 
 local SettingsWiring = require "mods.settings.SettingsWiring"
 
@@ -40,17 +41,13 @@ local function showExpandedAbout()
     .show()
   -- 作者卡片：跳转 QQ 群名片（未安装 QQ 时提示）
   views.author.onClick = function()
-    xpcall(function()
+    local opened = pcall(function()
       local Intent = luajava.bindClass("android.content.Intent")
       local Uri = luajava.bindClass("android.net.Uri")
       activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(
         "mqqapi://card/show_pslcard?src_type=internal&source=sharecard&version=1&uin=1071723770")))
-    end, function()
-      local Toast = luajava.bindClass("android.widget.Toast")
-      pcall(function()
-        Toast.makeText(activity, res.string.please_install_qq, Toast.LENGTH_SHORT).show()
-      end)
     end)
+    views.qqUnavailable.setVisibility(opened and View.GONE or View.VISIBLE)
   end
 end
 

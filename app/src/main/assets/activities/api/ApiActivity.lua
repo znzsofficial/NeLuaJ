@@ -1,9 +1,10 @@
 require "mods.bootstrap"
 import "android.widget.ArrayAdapter"
-import "android.widget.Toast"
+import "android.content.ClipData"
 import "android.content.Context"
 import "android.graphics.drawable.ColorDrawable"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
+import "com.google.android.material.snackbar.Snackbar"
 this.dynamicColor()
 local res = res
 local ColorUtil = this.themeUtil
@@ -60,6 +61,10 @@ end
 
 local classList
 local classCount
+local views = {}
+local content = loadlayout(res.layout.api_main, views)
+local edit, clist = views.edit, views.clist
+activity.setContentView(content)
 
 -- 检查是否是 dex 文件分析模式
 if type(simpleList) == "string" and simpleList:sub(1, 4) == "dex:" then
@@ -68,23 +73,21 @@ if type(simpleList) == "string" and simpleList:sub(1, 4) == "dex:" then
   local reader = luajava.newInstance("com.nekolaska.internal.ClassNamesReader", activity.applicationContext)
   classList = luajava.astable(reader.readDexTopClasses(dexPath))
   classCount = #classList
-  activity.setContentView(res.layout.api_main)
   activity.setTitle(dexPath:match(".*/(.*)") or dexPath)
 elseif simpleList then
   ClassesNames.ensure()
   classList = ClassesNames.classes
-  activity.setContentView(res.layout.api_main)
   classCount = #classList
  else
   ClassesNames.ensure()
   classList = ClassesNames.top_classes
-  activity.setContentView(res.layout.api_main)
   classCount = #classList
 end
 
 local function copyText(str)
-  activity.getSystemService(Context.CLIPBOARD_SERVICE).setText(str)
-  Toast.makeText(activity, tostring(str) .. res.string.copy_success, Toast.LENGTH_LONG).show()
+  local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+  clipboard.setPrimaryClip(ClipData.newPlainText(res.string.api_title, tostring(str)))
+  Snackbar.make(content, res.string.copy_success, Snackbar.LENGTH_SHORT).show()
 end
 
 clist.onItemLongClick = function(listView, itemView)

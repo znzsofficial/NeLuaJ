@@ -94,7 +94,7 @@ end
 function _M.snack(arg)
     if coordinatorLayout then
         return Snackbar.make(coordinatorLayout, tostring(arg), Snackbar.LENGTH_SHORT)
-                       .setAnimationMode(Snackbar.ANIMATION_MODE_SIDE)
+                       .setAnimationMode(Snackbar.ANIMATION_MODE_SLIDE)
                        .setAnchorView(ps_bar)
                        .show();
     end

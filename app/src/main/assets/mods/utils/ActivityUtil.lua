@@ -192,10 +192,13 @@ function _M.takePending()
   if pending and _M.ackPending(pending) then return pending end
 end
 
-function _M.showLog(context)
+function _M.showLog(context, notify)
+  notify = notify or function(message)
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+  end
   local logs = context.logs
   if not logs or logs.size() == 0 then
-    Toast.makeText(context, res.string.logs .. ": 0", Toast.LENGTH_SHORT).show()
+    notify(res.string.logs .. ": 0")
     return
   end
 
@@ -215,7 +218,7 @@ function _M.showLog(context)
       .setPositiveButton(android.R.string.ok, nil)
       .setNegativeButton(res.string.clear, function()
         logs.clear()
-        Toast.makeText(context, res.string.clear, Toast.LENGTH_SHORT).show()
+        notify(res.string.logs_cleared)
       end)
       .show()
   local listView = dialog.getListView()

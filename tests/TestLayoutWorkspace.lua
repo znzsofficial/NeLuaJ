@@ -12,10 +12,13 @@ local function launch(memory, version, options)
   local appRes = { string = setmetatable({}, { __index = function(_, key) return key end }) }
   local initial = { editing = false, dirty = false, canEdit = not options.previewOnly,
     nodes = { { path = "root" }, { path = "root/2" } }, properties = {}, selected = { path = "root" } }
+  local overflowTheme = 42
   local env = setmetatable({ res = appRes, package = { path = "assets/?.lua", loaded = { res = appRes } },
+    R = { style = { ThemeOverlay_NeLuaJ_LayoutHelper_Overflow = overflowTheme } },
     android = { R = { id = { content = 1 }, string = { cancel = "cancel" } } } }, { __index = _G })
   env._G = env
   local pending
+  local dynamicColorApplied, overflowThemeApplied
   local colors = { getColorBackground = function() return 0 end, getColorPrimary = function() return 0 end }
   local bar = { setSubtitle = noop }
   for _, name in ipairs({ "setElevation", "setBackgroundDrawable", "setDisplayHomeAsUpEnabled" }) do
@@ -24,14 +27,23 @@ local function launch(memory, version, options)
   env.activity = {
     resources = { configuration = { orientation = 1 } },
     getWindow = function() return {} end,
-    getSupportActionBar = function() return bar end,
+    getTheme = function()
+      return { applyStyle = function(style, force)
+        assert(dynamicColorApplied and style == overflowTheme and force == true)
+        overflowThemeApplied = true
+      end }
+    end,
+    getSupportActionBar = function()
+      assert(overflowThemeApplied, "the native overflow must inherit dynamic colors before the ActionBar is created")
+      return bar
+    end,
     setTitle = function() return env.activity end,
     isFinishing = function() return preview.finished == true end,
     finish = function() preview.finished = true end,
     findViewById = function() return {} end,
     getSystemService = function() return { setPrimaryClip = function(value) preview.copied = value end } end,
   }
-  env.this = { dynamicColor = noop, themeUtil = colors,
+  env.this = { dynamicColor = function() dynamicColorApplied = true end, themeUtil = colors,
     delay = function(_, fn) pending = fn end,
     addOnBackPressedCallback = function(callback) preview.back = callback end,
     result = function(args)

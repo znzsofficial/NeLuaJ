@@ -154,7 +154,7 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestPendingNavigation | `mods/utils/ActivityUtil.lua` | 成功确认消费、失败保留、过期与替换请求、新建工程启动入口；布局助手过期回传可复制，刷新失败后可选择载入磁盘新版 |
 | TestConversationRecovery | `mods/agent/ConversationStore.lua` | 迁移失败保源、索引和读取错误；普通保存和改标题只访问目标记录与索引，保留检查点及其他会话 |
 | TestProjectRename | `mods/project/ProjectPersistence.lua` | 工程改名的关联状态与失败恢复 |
-| TestSettingsAccessibility | `mods/settings/SettingsWiring.lua` | 设置开关与排序控件接线；不代替 TalkBack 实测 |
+| TestSettingsAccessibility | `mods/settings/SettingsWiring.lua` | 设置开关、排序接线及编辑器两条栏的字号；不代替 TalkBack 实测 |
 | TestTabletMode | `activities/main/TabletMode.lua` | 可用宽度与有效分栏、窄窗回退、偏好保持 |
 | TestConversationList | `mods/agent/ConvList.lua` | 空态文案参数和会话信息的布局契约 |
 <!-- test-suites:end -->

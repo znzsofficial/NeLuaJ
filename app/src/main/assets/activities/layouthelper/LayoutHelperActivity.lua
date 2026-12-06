@@ -7,6 +7,8 @@ local ColorDrawable = bind "android.graphics.drawable.ColorDrawable"
 local Snackbar = bind "com.google.android.material.snackbar.Snackbar"
 
 this.dynamicColor()
+-- Configure the overflow before AppCompat creates the window ActionBar.
+activity.getTheme().applyStyle(R.style.ThemeOverlay_NeLuaJ_LayoutHelper_Overflow, true)
 local appResources = res
 local S = appResources.string
 local canSave = type(ticket) == "string" and ticket ~= ""

@@ -1,10 +1,10 @@
 require "mods.bootstrap"
+import "android.content.ClipData"
 import "android.content.Context"
 import "android.view.View"
 import "android.widget.ImageView"
 import "android.widget.LinearLayout"
 import "android.widget.RelativeLayout"
-import "android.widget.Toast"
 import "android.graphics.drawable.ColorDrawable"
 import "android.animation.ObjectAnimator"
 import "android.animation.AnimatorSet"
@@ -15,6 +15,7 @@ import "android.text.style.ForegroundColorSpan"
 
 import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
+import "com.google.android.material.snackbar.Snackbar"
 local DecelerateInterpolator = luajava.newInstance "android.view.animation.DecelerateInterpolator"
 
 local table = table
@@ -26,13 +27,15 @@ local clazz = ...
 import "activities.api.sub.util"
 
 this.setTheme(R.style.Theme_NeLuaJ_Material3_DynamicColors)
+this.dynamicColor()
 
 local ColorUtil = this.themeUtil
 local primaryColor = ColorUtil.ColorPrimary
 local secondaryColor = ColorUtil.ColorSecondary
 local tertiaryColor = ColorUtil.ColorTertiary
 
-this.setContentView(loadlayout(res.layout.api_sub))
+local content = loadlayout(res.layout.api_sub)
+this.setContentView(content)
 .setTitle(clazz)
 .getSupportActionBar()
 .setElevation(0)
@@ -47,8 +50,15 @@ require("mods.utils.SystemBars").apply(
 
 local classInfo, targetClass = assignClass(clazz)
 
-local function copyText(content)
-  activity.getSystemService(Context.CLIPBOARD_SERVICE).setText(tostring(content))
+local function snack(message)
+  if not activity.isFinishing() and content.isAttachedToWindow() then
+    Snackbar.make(content, message, Snackbar.LENGTH_SHORT).show()
+  end
+end
+
+local function copyText(value)
+  local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+  clipboard.setPrimaryClip(ClipData.newPlainText(res.string.api_title, tostring(value)))
 end
 
 -- 分离修饰符和方法体，并根据分类做简化
@@ -358,9 +368,8 @@ ed.addTextChangedListener {
 
 -- 长按复制
 li.onItemLongClick = function(listView, itemView)
-  local fieldText = itemView.Tag.ez.Text
-  Toast.makeText(activity, fieldText .. res.string.copy_success, Toast.LENGTH_LONG).show()
-  copyText(tostring(fieldText))
+  copyText(itemView.Tag.ez.Text)
+  snack(res.string.copy_success)
   return true
 end
 
@@ -415,10 +424,16 @@ li.onItemClick = function(listView, itemView, position, index)
   local modifierText = modifierList[index]
   local fieldText = itemView.Tag.ez.Text
   local dialog = MaterialAlertDialogBuilder(this)
+  local feedback
+  local function copyFromDialog(value)
+    copyText(value)
+    feedback = res.string.copy_success
+  end
 
   dialog.setOnDismissListener {
     onDismiss = function()
       itemView.BackgroundColor = 0x00000000
+      if feedback then snack(feedback) end
     end
   }
 
@@ -446,12 +461,12 @@ li.onItemClick = function(listView, itemView, position, index)
     end
 
     dialog.setNegativeButton(btnCopyAll, { onClick = function()
-      copyText(fieldText)
+      copyFromDialog(fieldText)
     end })
 
     if currentCategory == "bb" or currentCategory == "cc" then
       dialog.setNeutralButton(btnCopyNoArgs, { onClick = function()
-        copyText(extractMethodName(fieldText))
+        copyFromDialog(extractMethodName(fieldText))
       end })
     end
 
@@ -459,7 +474,7 @@ li.onItemClick = function(listView, itemView, position, index)
       local start, stop = detailText.getSelectionStart(), detailText.getSelectionEnd()
       if start > stop then start, stop = stop, start end
       if start < 0 or start == stop then
-        print("未选择内容")
+        feedback = res.string.api_select_query_text
         return
       end
       local selected = tostring(detailText.getText().subSequence(start, stop))
@@ -521,17 +536,17 @@ li.onItemClick = function(listView, itemView, position, index)
     end
     detailText.setText(fieldText .. "\n\n" .. valueLabel .. ": " .. value)
     dialog.setNegativeButton(res.string.copy_field, function()
-      copyText(fieldText)
+      copyFromDialog(fieldText)
     end)
     dialog.setNeutralButton(string.format(res.string.copy_value, valueLabel), function()
-      copyText(value)
+      copyFromDialog(value)
     end)
   end
 
   if currentCategory == "aa" or currentCategory == "dd" then
     detailText.setText(fieldText)
     dialog.setNegativeButton(btnCopyAll, { onClick = function()
-      copyText(fieldText)
+      copyFromDialog(fieldText)
     end })
   end
 

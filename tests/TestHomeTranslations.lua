@@ -23,8 +23,9 @@ local creationLocales = {
   zh = zh, en = en, ja = ja, ["zh-rTW"] = locale("zh-rTW"), ["zh-rHK"] = locale("zh-rHK"),
 }
 for language, strings in pairs(creationLocales) do
-  for _, key in ipairs({ "analysis_import_loading", "analysis_import_empty", "analysis_import_failed" }) do
-    assert(type(strings[key]) == "string" and strings[key] ~= "", language .. " missing import analysis state: " .. key)
+  for _, key in ipairs({ "analysis_import_loading", "analysis_import_empty", "analysis_import_failed",
+    "analysis_import_select", "api_select_query_text", "copy_success", "logs_cleared", "please_install_qq" }) do
+    assert(type(strings[key]) == "string" and strings[key] ~= "", language .. " missing state text: " .. key)
   end
 end
 local function formats(text)

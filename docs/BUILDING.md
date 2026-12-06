@@ -62,7 +62,7 @@ Linux/macOS 使用同样任务名，将 `.\gradlew.bat` 换为 `./gradlew`。
 .\gradlew.bat :app:assembleRelease
 ```
 
-输出在 `app/build/outputs/apk/release/`。当前 Release 沿用 **debug 签名配置**，不是生产发布签名方案；不要把 CI 的 release 文件等同于已完成正式签名与设备验收的发行版本。时间戳版本名也不构成可复现构建保证。
+Gradle 的输出在 `app/build/outputs/apk/release/`，沿用 **debug 签名配置**。本机分发签名另出到 `app/build/outputs/apk/release-signed/`：用上一版分发密钥签名后，核对证书 SHA-256、包名、版本码和版本名。同一版本码可以重打，交接时记录完整文件名和 APK 的 SHA-256；[本地 APK 记录](./AGENT_REFACTORING_MASTER.md#本地-apk)区分分发包和本地验收包。时间戳版本名也不构成可复现构建保证。
 
 `app/build.gradle.kts` 的 `localeFilters` 保留默认资源、中英文及其指定地区变体和日文 `ja`，过滤依赖库附带的其他语言。系统语言为日语时，本体从 `app/src/main/res/values-ja/strings.xml` 和 `app/src/main/assets/res/string/ja.lua` 读取日文界面文案；帮助目录也显示日文，有英文版的文章默认打开英文版。Release 保持关闭 R8 裁剪与混淆，用户脚本可继续按原类名、方法名和资源名调用已有接口。
 

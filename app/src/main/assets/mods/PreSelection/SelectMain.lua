@@ -210,24 +210,25 @@ function _M.Obtain(code)
   end)
 end
 
-function _M.addView(text, view, list, id)
+function _M.addView(text, view, list, parent)
   return pcall(function()
     ViewId[#ViewId + 1] = {}
     local Item = loadlayout({
       LinearLayout,
       id = "item_root",
       layout_width = "wrap",
-      layout_height = "36dp",
+      layout_height = "wrap",
       layout_gravity = "center",
       {
         TextView,
         layout_width = "wrap",
-        layout_height = "36dp",
+        layout_height = "wrap",
+        minHeight = "36dp",
         gravity = "center",
         clickable = true,
         focusable = true,
         textStyle = "bold",
-        textSize = "5sp",
+        textSize = "14sp",
         paddingLeft = '10dp',
         paddingRight = '10dp',
         backgroundResource = rippleRes,
@@ -248,7 +249,7 @@ function _M.addView(text, view, list, id)
                 copy(format('luajava.bindClass "%s"', text))
               end
               --mLuaEditor.paste(v)
-              print("已复制导入代码")
+              if MainActivity and MainActivity.Public then MainActivity.Public.snack(res.string.copy_success) end
              case "查看Api"
               activity.newActivity(require("mods.utils.ActivityUtil").assetsRoot() .. "/activities/api/sub/main", { text })
             end
@@ -257,14 +258,14 @@ function _M.addView(text, view, list, id)
         end,
       },
     }, ViewId[#ViewId])
-    ;(ps_bar or id).addView(Item, list or 0)
+    ;(parent or ps_bar).addView(Item, list or 0)
   end)
 end
 
-function _M.allMoveView(id)
+function _M.allMoveView(parent)
   return pcall(function()
     for _, v in pairs(ViewId) do
-      ;(ps_bar or id).removeView(v.item_root)
+      ;(parent or ps_bar).removeView(v.item_root)
     end
     _M.ViewId = {}
     ViewId = _M.ViewId

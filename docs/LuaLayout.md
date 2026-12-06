@@ -271,6 +271,8 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 
 「兼容编辑」每次先确认，再用旧 Lua 加载器和资源表运行当前文件。剪贴板导出不写文件。待旧主题、同名资源、旧适配器及真机手势通过对照，再退役旧入口。MCP 的 `layout_check` 仍只做静态检查。
 
+布局助手先应用动态配色，再用本页的主题叠加清除 `actionBarPopupTheme`，然后取得 ActionBar。Material 3 默认的弹出菜单主题会重新指定背景色；清除该叠加后，右上角菜单继承当前页面的色板。
+
 `TestLayoutPreview` 覆盖预览适配和节点映射；`LayoutPreviewTest` 执行真实 Kotlin 加载方法并用平台替身验证属性和钩子。属性的源码范围和版本发布有单独行为回归。主题、图片、触摸选择／拖动和实际视觉仍需真机验收。
 
 ### 7.0.2 首次编辑与草稿恢复

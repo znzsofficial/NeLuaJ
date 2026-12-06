@@ -185,14 +185,18 @@ Builder Debug 构建与 24 项定向 JVM 回归通过：签名身份稳定、工
 
 ### 本地 APK
 
-配套 Release 分发包（本地）：
+**当前本体 Release 73 修正版**：`app/build/outputs/apk/release-signed/app-73-2026-12-06_19_42_44.APK`，版本码 `73`，版本名 `73_20261206_1942`，APK SHA-256 `05561c5f8c80a931389f29a475db8d848d5e8cd1f8771482aca59617cba5e9c2`。通过 V2 验签，证书 SHA-256 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8` 与上一份 73 分发包一致。配套 Builder 继续使用下列 `1.3.1`。
+
+修正版恢复快捷工具栏与符号栏默认 `14sp`，修正字号保存和独立类名提示栏；布局助手右上角菜单继承当前动态配色。编辑器日志及 API、资源、媒体、导入分析等工具页使用应用内反馈，复制保留完整内容。中英文首页帮助已补字号入口。五套定向 Lua 回归、桌面复制和弹窗冒烟、文档清单及 Release 构建通过；真机显示和覆盖更新见 [73 修正版检查](./HOME_VALIDATION.md#73-本体修正版实机检查)。
+
+首批配套 Release 分发包（本体 73 初版留作对照）：
 
 - **NeLuaJ+**：`app/build/outputs/apk/release-signed/app-73-2026-12-06_18_39_55.APK`，版本码 `73`，版本名 `73_20261206_1839`，SHA-256 `3c7c722ea59fe5833e7f37b8b03b9ee5bf9e4a2e700e438834667d6633411dae`。
 - **Builder**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-06_18_41_00-1.3.1.APK`，版本码 `12`，版本名 `1.3.1`，SHA-256 `6169ebf08973293194e9d96eb39b3f1e3cda8cfcc2e58e93801544866b673547`。
 
 两份 Release 均通过 V2 验签，并与上一版分发证书的 SHA-256 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8` 一致；包名和版本从签名后的 APK 读回核对。设备上的安装和覆盖更新尚未执行。
 
-配套 Debug 联验包：
+布局表收尾的配套 Debug 联验包：
 
 - **NeLuaJ+**：`app/build/outputs/apk/debug/app-73-2026-12-06_18_32_41.APK`，版本码 `73`，版本名 `73_20261206_1832`，SHA-256 `f00a36e3d9aa530e81651aa2343dab55c63053a995a9455586789b1080ad8b5f`。
 - **Builder**：`../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-06_18_32_47-1.3.1.APK`，版本码 `12`，版本名 `1.3.1`，SHA-256 `957ac05972214650476587a70e8ee2f61b1b664262c8fed85f02112bcf4cb341`。
