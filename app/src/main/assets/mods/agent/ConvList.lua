@@ -25,7 +25,6 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
   local ColorText = ColorUtil.surface.onVariant
   local ColorErrorContainer = ColorUtil.error.container
   local ColorOnErrorContainer = ColorUtil.error.onContainer
-  local dp = function(n) return this.dpToPx(n) end
 
   local name = tostring(conv.name or "")
   if name == "" then name = S.ai_unnamed_conv end
@@ -45,17 +44,27 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
     metaParts[#metaParts + 1] = _M.shortProject(projectName)
   end
 
-  local rowViews = {}
+  local avatarBackground = GradientDrawable()
+  avatarBackground.setShape(GradientDrawable.OVAL)
+  avatarBackground.setColor(ColorPrimaryContainer)
+  local badgeBackground
+  if conv.running then
+    badgeBackground = GradientDrawable()
+    badgeBackground.setCornerRadius(this.dpToPx(8))
+    badgeBackground.setColor(ColorErrorContainer)
+  end
+
   local card = loadlayout({
     MaterialCardView,
     radius = "16dp",
     cardElevation = 0,
     strokeWidth = "0dp",
-    CardBackgroundColor = ColorSurfaceContainerLow,
+    cardBackgroundColor = ColorSurfaceContainerLow,
     clickable = true,
     focusable = true,
     layout_width = "match",
     layout_height = "wrap",
+    layout_marginBottom = "8dp",
     {
       LinearLayout,
       orientation = "horizontal",
@@ -67,12 +76,12 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
       paddingBottom = "12dp",
       {
         MaterialTextView,
-        id = "avatar",
         text = firstChar:upper(),
         textSize = "13sp",
         textStyle = "bold",
         textColor = ColorOnPrimaryContainer,
         gravity = "center",
+        background = avatarBackground,
         layout_width = "38dp",
         layout_height = "38dp",
       },
@@ -106,11 +115,11 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
       },
       {
         MaterialTextView,
-        id = "badge",
         text = S.ai_conv_running,
         textSize = "11sp",
         textColor = ColorOnErrorContainer,
         gravity = "center",
+        background = badgeBackground,
         visibility = conv.running and 0 or 8,
         paddingLeft = "8dp",
         paddingRight = "8dp",
@@ -120,19 +129,7 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
         layout_height = "wrap",
       },
     },
-  }, rowViews)
-
-  local ag = GradientDrawable()
-  ag.setShape(GradientDrawable.OVAL)
-  ag.setColor(ColorPrimaryContainer)
-  rowViews.avatar.setBackground(ag)
-
-  if conv.running then
-    local rbg = GradientDrawable()
-    rbg.setCornerRadius(dp(8))
-    rbg.setColor(ColorErrorContainer)
-    rowViews.badge.setBackground(rbg)
-  end
+  }, {}, LinearLayout.LayoutParams)
 
   card.setOnClickListener(function()
     if onOpen then onOpen(conv, projectName) end
@@ -145,9 +142,6 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
     end)
   end
 
-  local cardLp = LinearLayout.LayoutParams(-1, -2)
-  cardLp.bottomMargin = dp(8)
-  card.setLayoutParams(cardLp)
   return card
 end
 
@@ -175,13 +169,11 @@ function _M.renderList(container, rows, onOpen, onLongPress, options)
   end)
 
   if #sorted == 0 then
-    local ColorUtil = this.themeUtil
-    local empty = MaterialTextView(activity)
+    local empty = loadlayout({ MaterialTextView,
+      textSize = "13sp", textColor = this.themeUtil.surface.onVariant,
+      gravity = "center", layout_width = "match", layout_height = "wrap", paddingTop = "48dp", paddingBottom = "48dp",
+    }, {})
     empty.setText(options.emptyText or S.ai_center_empty)
-    empty.setTextSize(13)
-    empty.setTextColor(ColorUtil.surface.onVariant)
-    empty.setGravity(17)
-    empty.setPadding(0, this.dpToPx(48), 0, this.dpToPx(48))
     container.addView(empty)
     return
   end

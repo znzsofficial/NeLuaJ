@@ -238,16 +238,7 @@ class LuaLayout @JvmOverloads constructor(private val initialContext: Context, p
         lp = paramsApplier.create(lp)
         // 首遍收集 margin/padding 原值，结束时一次应用（不再二次 layout["…"]）
         val box = LayoutParamsApplier.Box()
-        val boxKeys = if (diagnosticCallback == null) null else ArrayList<String>()
-        val readBoxDimension: ((String, LuaValue) -> Int?)? = if (boxKeys == null || strictPreview()) null
-        else { key, value ->
-            try {
-                atDiagnosticSite(layout, key) { values.toLayoutSize(value) }
-            } catch (e: Exception) {
-                reportDiagnostic(layout, key, errorDetail(e))
-                null
-            }
-        }
+        val boxValues = if (diagnosticCallback == null) null else mutableMapOf<String, LuaValue>()
         try {
             var key = NIL
             var next: Varargs
@@ -267,7 +258,7 @@ class LuaLayout @JvmOverloads constructor(private val initialContext: Context, p
                         val keyString = key.asString()
                         val value = next.secondArg()
                         if (box.accept(keyString, value)) {
-                            boxKeys?.add(keyString)
+                            boxValues?.put(keyString, value)
                         } else atDiagnosticSite(layout, keyString) {
                             if (keyString.startsWith("layout_")) paramsApplier.applyLayoutParam(keyString, value, lp)
                             else applyAttribute(keyString, value, view, nativeView, env, key)
@@ -279,19 +270,15 @@ class LuaLayout @JvmOverloads constructor(private val initialContext: Context, p
             }
 
             if (box.hasMargin) {
-                try {
+                applyBox(layout, boxValues, "margin", "layout_margin") { readBoxDimension ->
                     paramsApplier.applyMargins(box, lp, readBoxDimension)
-                } catch (e: Exception) {
-                    reportBoxError(layout, boxKeys, "margin", "layout_margin", e)
                 }
             }
 
             assignLayoutParams(view, nativeView, lp)
             if (box.hasPadding) {
-                try {
+                applyBox(layout, boxValues, "padding", "padding") { readBoxDimension ->
                     paramsApplier.applyPadding(box, nativeView ?: view.toView(), readBoxDimension)
-                } catch (e: Exception) {
-                    reportBoxError(layout, boxKeys, "padding", "padding", e)
                 }
             }
         } catch (e: Exception) {
@@ -341,13 +328,36 @@ class LuaLayout @JvmOverloads constructor(private val initialContext: Context, p
         luaContext.sendError(message, e)
     }
 
-    private fun reportBoxError(layout: LuaValue, keys: List<String>?, section: String, prefix: String, e: Exception) {
-        if (strictPreview()) throw LuaError("loadlayout: $section ${layoutIdTag(layout)}: ${e.message}")
-        if (keys == null) {
-            luaContext.sendError("loadlayout $section 解析错误 ${layoutIdTag(layout)}", e)
-        } else {
-            val detail = errorDetail(e)
-            for (key in keys) if (key.startsWith(prefix)) reportDiagnostic(layout, key, detail)
+    private inline fun applyBox(
+        layout: LuaValue, boxValues: Map<String, LuaValue>?, section: String, prefix: String,
+        apply: (((String, LuaValue) -> Int?)?) -> Unit,
+    ) {
+        try {
+            if (boxValues == null || strictPreview()) {
+                apply(null)
+                return
+            }
+            // Report every bad key in a preview, but apply the group only if normal loading would.
+            val dimensions = mutableMapOf<String, Int>()
+            var valid = true
+            for ((key, value) in boxValues) {
+                if (!key.startsWith(prefix)) continue
+                try {
+                    dimensions[key] = atDiagnosticSite(layout, key) { values.toLayoutSize(value) }
+                } catch (e: Exception) {
+                    reportDiagnostic(layout, key, errorDetail(e))
+                    valid = false
+                }
+            }
+            if (valid) apply { key, _ -> dimensions[key] }
+        } catch (e: Exception) {
+            if (strictPreview()) throw LuaError("loadlayout: $section ${layoutIdTag(layout)}: ${e.message}")
+            if (boxValues == null) {
+                luaContext.sendError("loadlayout $section 解析错误 ${layoutIdTag(layout)}", e)
+            } else {
+                val detail = errorDetail(e)
+                for (key in boxValues.keys) if (key.startsWith(prefix)) reportDiagnostic(layout, key, detail)
+            }
         }
     }
 
@@ -542,6 +552,19 @@ class LuaLayout @JvmOverloads constructor(private val initialContext: Context, p
                         view["hint"] = tValue.tostring()
                     }
                 }
+                return
+            }
+
+            "contentDescription", "ContentDescription", "tooltipText", "TooltipText" -> {
+                // These values are literal text. Do not parse %, |, theme tokens, or dimensions.
+                val text = if (tValue.isuserdata(CharSequence::class.java)) {
+                    tValue.touserdata(CharSequence::class.java) as CharSequence
+                } else {
+                    tValue.checkjstring()
+                }
+                val host = requireView()
+                if (keyString.equals("contentDescription", ignoreCase = true)) host.contentDescription = text
+                else host.tooltipText = text
                 return
             }
 

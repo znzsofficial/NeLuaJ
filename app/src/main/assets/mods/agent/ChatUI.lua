@@ -1319,6 +1319,8 @@ function _M.show(startDraft)
 
   views = {}
   local content = loadlayout(res.layout.ai_chat_panel, views)
+  -- The input type can reset the line limit when it changes the multiline mode.
+  if views.msgInput then views.msgInput.setMaxLines(4) end
   -- The editor may still own the IME while its symbol bar is visible. Hide it
   -- before measuring the full-height sheet so the first expansion uses the
   -- activity height rather than the keyboard-reduced editor area.

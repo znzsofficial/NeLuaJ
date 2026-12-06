@@ -1,6 +1,6 @@
 local Screen = require "app.screen"
 local Preferences = require "app.preferences"
-local views = Screen.show(require "res.layout.main", res.string.app_title)
+local views = Screen.show("res.layout.main")
 local settings = Preferences.load()
 if not settings then
   views.status.setText(res.string.load_failed)
@@ -18,14 +18,13 @@ local function updatePreview()
   views.preview.setTextSize(views.large.isChecked() and 24 or 16)
 end
 
-views.friendly.setOnCheckedChangeListener(function() updatePreview() end)
-views.sizes.setOnCheckedChangeListener(function() updatePreview() end)
+views.friendly.setOnCheckedChangeListener(updatePreview)
+views.sizes.setOnCheckedChangeListener(updatePreview)
 views.save.setOnClickListener(function()
-  local nextSettings = {
+  local saved = Preferences.save({
     friendly = views.friendly.isChecked(),
     large = views.large.isChecked(),
-  }
-  local saved = Preferences.save(nextSettings)
+  })
   views.status.setText(saved and res.string.saved or res.string.save_failed)
 end)
 updatePreview()

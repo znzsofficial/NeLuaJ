@@ -261,9 +261,7 @@ return {
           padding = "12dp",
           paddingLeft = "16dp",
           paddingRight = "16dp",
-          singleLine = false,
-          maxLines = 4,
-          inputType = 0x00002001,
+          inputType = "textCapWords|textMultiLine",
         },
       },
       {

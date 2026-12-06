@@ -107,6 +107,10 @@ env.loadlayout = function(layout, ids)
     view.text = node.text or ""
     view.checked = node.checked == true
     if node.id then ids[node.id] = view end
+    if node.id == "msgInput" then
+      view.setMaxLines = function(value) view.maxLines = value end
+      view.setOnEditorActionListener = function(listener) view.editorAction = listener.onEditorAction end
+    end
     for i = 2, #node do build(node[i]) end
     return view
   end
@@ -660,6 +664,22 @@ do
   agent.saveConversation = function() return true end
   assert(loadHistory(true) == #history and turnConfig.saveHistory())
   print("PASS reopening keeps a live workset only for the selected session and closes unmatched historical cards")
+
+  _G.bindClass = bindClass
+  env.res.layout = { ai_chat_panel = assert(loadfile(assets .. "res/layout/ai_chat_panel.lua"))() }
+  agent.getCurrentModelName = function() return "Test model" end
+  selected = { id = nextConv.id, name = nextConv.name, messages = history }
+  agent.buildContext = function() return "" end
+  agent.hasApiKey = function() return true end
+  turn.hasPendingFileResult = function() return false end
+  turn.rerenderStream = function() end
+  local panelIndex = #layouts + 1
+  chat.show()
+  local input = assert(layouts[panelIndex].msgInput)
+  assert(input.layoutNode.inputType:find("textMultiLine", 1, true))
+  assert(input.layoutNode.singleLine ~= true and input.maxLines == 4)
+  assert(input.editorAction(input, 0) == false, "the Enter key must still insert a newline")
+  print("PASS chat panel applies the four-line cap after inflating a multiline input")
 end
 
 -- 验证 ConvUi 会话管理器的置顶常驻新建按钮、独立滚动列表与空状态

@@ -70,6 +70,27 @@ function _M.new(name, path)
   return _M.open(name)
 end
 
+function _M.initSourcePayload(path, line)
+  if type(line) == "number" and line > 0 then return tostring(line) .. "\n" .. path end
+  return path
+end
+
+function _M.initSourceTarget(payload)
+  local line, path = payload:match("^(%d+)\n(.+)$")
+  return path or payload, tonumber(line)
+end
+
+-- The new editor consumes the same pending route as an existing editor's settings result.
+function _M.openInitInEditor(projectDir, line)
+  local payload = _M.initSourcePayload(projectDir .. "/init.lua", line)
+  if not _M.setPending("open_init", payload) then return false end
+  local pending = _M.peekPending()
+  local called, opened = pcall(_M.open, "editor", projectDir)
+  if called and opened then return true end
+  if pending then _M.ackPending(pending) end
+  return false
+end
+
 --- 结束当前页并回传结果给父 Activity（走 onResult）
 --- ActivityUtil.finishWith("open_file", path)
 function _M.finishWith(...)

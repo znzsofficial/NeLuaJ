@@ -390,12 +390,16 @@ local function committedVersion(result, path)
     return version
 end
 
-local function noteSave(path, text, editor)
-    if #text == 0 then noteEmptySave() end
+local function rememberPosition(path, editor)
     local selectionEnd = editor.getSelectionEnd()
     Session.setCursor(path, selectionEnd)
     this.setSharedData("lastFile", path)
     this.setSharedData("lastSelect", selectionEnd)
+end
+
+local function noteSave(path, text, editor)
+    if #text == 0 then noteEmptySave() end
+    rememberPosition(path, editor)
 end
 
 --- 返回 nil（无法保存）、"same"（不用写）或写入是否成功。
@@ -410,6 +414,10 @@ function _M.save(path, str, editor, token)
         return
     end
     if str == nil then
+        if token == nil and editor == mLuaEditor and _M.refreshCleanInit() then
+            rememberPosition(path, editor)
+            return "same"
+        end
         str = editorText(editor)
     else
         str = tostring(str)
@@ -456,14 +464,9 @@ local function layoutEditor(snapshot, version)
     if text == snapshot.text and revision == snapshot.bufferRevision then return editor end
 end
 
---- Jump to a one-based line in the launch source, using the editor's UTF-16 offset.
-function _M.openLayoutSource(snapshot, version, line)
-    local editor = layoutEditor(snapshot, version)
-    if not editor or type(line) ~= "number" or line < 1 or line % 1 ~= 0 then return false end
-    local actual = observe(snapshot.path)
-    if not actual or actual.version ~= version or actual.text ~= snapshot.text then return false end
-    if layoutEditor(snapshot, version) ~= editor then return false end
-    local start, source = 1, snapshot.text
+local function selectSourceLine(editor, source, line)
+    if type(line) ~= "number" or line < 1 or line % 1 ~= 0 then return false end
+    local start = 1
     for _ = 2, line do
         local at = source:find("[\r\n]", start)
         if not at then return false end
@@ -475,6 +478,36 @@ function _M.openLayoutSource(snapshot, version, line)
     local _, supplementaryCharacters = prefix:gsub("[\240-\244]", "")
     _M.setSelection(#prefix - continuationBytes + supplementaryCharacters, editor)
     return true
+end
+
+function _M.goToSourceLine(line)
+    if not mLuaEditor then return false end
+    return selectSourceLine(mLuaEditor, editorText(mLuaEditor), line)
+end
+
+local function currentLayoutEditor(snapshot, version)
+    local editor = layoutEditor(snapshot, version)
+    if not editor then return nil end
+    local actual = observe(snapshot.path)
+    if actual and actual.version == version and actual.text == snapshot.text
+        and layoutEditor(snapshot, version) == editor then return editor end
+end
+
+--- Jump to a one-based line in the launch source, using the editor's UTF-16 offset.
+function _M.openLayoutSource(snapshot, version, line)
+    local editor = currentLayoutEditor(snapshot, version)
+    return editor ~= nil and selectSourceLine(editor, snapshot.text, line)
+end
+
+function _M.openLayoutString(snapshot, version, projectDir, language, key, displayed)
+    local editor = currentLayoutEditor(snapshot, version)
+    if not editor then return false, "stale" end
+    local target = luajava.bindClass("com.androlua.layout.LayoutStringSource").locate(projectDir, language, key, displayed)
+    if not target then return false, "missing" end
+    if layoutEditor(snapshot, version) ~= editor then return false, "stale" end
+    _M.load(target.path, target.version)
+    if loadedPath ~= target.path or diskVersion ~= target.version then return false, "stale" end
+    return _M.goToSourceLine(target.line)
 end
 
 --- Apply the reviewed source to the same saved binding. Never select another tab.
@@ -514,7 +547,11 @@ function _M.applyLayoutEdit(snapshot, version, text)
     -- replaceText is one undo batch in LuaEditor. Keep the caret and the tab.
     local ok, refreshed = pcall(function()
         if layoutEditor(snapshot, version) ~= editor then return false end
-        pcall(function() editor.replaceText(0, editor.getText().length(), text) end)
+        pcall(function()
+            -- The editor's range replacement first deletes any active selection.
+            editor.selectText(false)
+            editor.replaceText(0, editor.getText().length(), text)
+        end)
         local shown = editorText(editor)
         if shown == before then
             editor.setText(text)
@@ -536,6 +573,21 @@ end
 
 local function canonical(path)
     return tostring(File(path).getCanonicalPath())
+end
+
+--- A settings/Builder save can change the open init.lua while this Activity is paused.
+--- Only update a clean buffer in its existing tab. A dirty buffer retains its old write version.
+function _M.refreshCleanInit()
+    local path = Session.current()
+    if not path or not path:match("/init%.lua$") or loadedPath ~= path or not mLuaEditor then return false end
+    if editorText(mLuaEditor) ~= loadedText then return false end
+    local text, version = readFileForEdit(path)
+    if text == nil then return false end
+    if version == diskVersion then return true end
+    local cursor = mLuaEditor.getSelectionEnd()
+    if not bindFile(path, text, version) then return false end
+    mLuaEditor.setSelection(math.min(cursor, mLuaEditor.getText().length()))
+    return true
 end
 
 --- Called on the UI thread immediately before an AI write, after approval.
@@ -568,7 +620,7 @@ function _M.finishExternalWrite(snapshot, target, force, expectedVersion)
     local text, version = readFileForEdit(target)
     if text == nil then return false, "AI 已写入，但编辑器无法重新读取文件: " .. target end
     if expectedVersion and version ~= expectedVersion then
-        return false, "刷新前磁盘版本已变化，已保留编辑器内容: " .. target
+        return false, "刷新前磁盘版本已变化，已保留编辑器内容: " .. target, "version_changed"
     end
     local preserved, warning = preserveDraft(target, text)
     if not preserved then return false, warning end
@@ -589,13 +641,15 @@ function _M.finishExternalWrite(snapshot, target, force, expectedVersion)
     return true
 end
 
-function _M.reloadLayoutEdit(snapshot, publishedVersion)
+function _M.reloadLayoutEdit(snapshot, publishedVersion, acceptNewer)
     if not Session.isBinding(snapshot) or type(publishedVersion) ~= "string" then
         return false, res.string.layout_helper_source_changed
     end
     -- A later editor change must be preserved as a draft, and a newer disk version
-    -- must not be treated as the source that was approved in the layout helper.
-    return _M.finishExternalWrite(snapshot, nil, true, publishedVersion)
+    -- may only be loaded by the user's separate confirmation.
+    local expectedVersion = publishedVersion
+    if acceptNewer then expectedVersion = nil end
+    return _M.finishExternalWrite(snapshot, nil, true, expectedVersion)
 end
 
 local function within(path, root)
@@ -841,10 +895,11 @@ local function stayOn(path)
     end
 end
 
-function _M.load(path)
+function _M.load(path, expectedVersion)
     if not path or path == "" then return end
-    -- 已经在编辑这个文件：不要从磁盘重读，否则未保存的修改会被盖掉。
+    -- Keep same-file buffers, except for a clean init.lua with a newer saved version.
     if Session.isCurrent(path) then
+        _M.refreshCleanInit()
         if _M.fromRecy and TabUtil.Table[path] then
             quietSelect(TabUtil.Table[path].obj)
         end
@@ -860,7 +915,7 @@ function _M.load(path)
         end
     end
     local text, version = readFileForEdit(path)
-    if text == nil then
+    if text == nil or (expectedVersion and version ~= expectedVersion) then
         stayOn(previous)
         return
     end

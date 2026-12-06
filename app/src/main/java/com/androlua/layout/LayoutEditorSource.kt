@@ -13,6 +13,7 @@ object LayoutEditorSource {
     private const val DECIMAL_LONG_LIMIT = Long.MAX_VALUE - 1
     private const val STRUCTURAL_ERROR = "Structural changes need consecutive literal child tables without explicit array keys or ambiguous comments"
     private val identifier = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    private val stringReference = Regex("""res\.string(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[(['"])([A-Za-z_][A-Za-z0-9_]*)\2])""")
     private val binaryClassName = Regex("[A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)+")
     private val keywords = ("and break case catch continue default do else elseif end false finally for function " +
         "goto if in lambda local nil not or repeat return switch then true try until when while").split(' ').toSet()
@@ -34,6 +35,11 @@ object LayoutEditorSource {
                         set("editable", LuaValue.valueOf(property.literal != null))
                         set("kind", property.kind)
                         property.literal?.let { set("value", it) }
+                        if (property.kind == "expression") {
+                            stringReference.matchEntire(property.value?.expression.orEmpty())?.let { match ->
+                                set("stringResource", match.groupValues[1].ifEmpty { match.groupValues[3] })
+                            }
+                        }
                     })
                 })
             })

@@ -10,9 +10,9 @@ end
 local background, reads, permission, denied = false, 0, true, 0
 local rootType, scanFails = "directory", false
 local entries = { { name = "Older", isDir = true, mtime = 9000 }, { name = "Newer", isDir = true, mtime = 1 } }
-local sources = {
-  ["/Projects/Older/init.lua"] = 'app_name="Reader"\npackage_name="com.example.reader"',
-  ["/Projects/Newer/init.lua"] = 'appname="Writer"\npackage_name="com.example.writer"',
+local metadata = {
+  ["/Projects/Older"] = { app_name = "Reader", package_name = "com.example.reader" },
+  ["/Projects/Newer"] = { app_name = "Writer", package_name = "com.example.writer" },
 }
 local util = {
   replaceText = function(path, content) memory[path] = content return true end,
@@ -58,7 +58,14 @@ local function makeDialog()
   return d
 end
 luajava = {
-  kotlinObject = function() return util end,
+  kotlinObject = function(name)
+    if name ~= "com.nekolaska.data.ProjectInitEditor" then return util end
+    return { summary = function(path)
+      assert(background, "init.lua metadata reads must stay off UI")
+      reads = reads + 1
+      return { ok = metadata[path] ~= nil, values = metadata[path] }
+    end }
+  end,
   bindClass = function(name)
     if name == "com.google.android.material.R" then return { style = { Widget_Material3_TextInputLayout_OutlinedBox = 123 } } end
     if name == "java.io.File" then return function(path)
@@ -97,7 +104,6 @@ luajava = {
     return classCache[name]
   end,
 }
-file = { readall = function(path) assert(background) reads = reads + 1 return sources[path] end }
 Bean = { Path = { app_root_pro_dir = "/Projects", agent_root_dir = "/agents" } }
 this = { checkStoragePermission = function() return permission end, requestStoragePermission = function() error("use shell permission action") end,
   dpToPx = function(n) return n end,
@@ -160,10 +166,26 @@ assert(first.recent[1].name == "Newer", "history must ignore directory mtime")
 assert(#Data.filter(first.projects, "reader") == 1)
 assert(#Data.filter(first.projects, "com.example.writer") == 1)
 assert(#Data.filter(first.projects, "newer") == 1)
-assert(Data.filter(first.projects, "writer")[1].appName == "Writer", "support legacy appname")
+assert(Data.filter(first.projects, "writer")[1].appName == "Writer", "use the app name from the static reader")
 local oldReads = reads
 Data.scan("/Projects")
 assert(reads == oldReads, "unchanged init files use cache")
+do
+  local recentFile = "/kv/home/recent-projects.json"
+  local originalEntries, originalRecent = entries, memory[recentFile]
+  local stage = ".neluaj-stage-01234567-89ab-4cde-8fab-0123456789ab"
+  local ordinary = stage .. "-demo"
+  entries = { entries[1], entries[2], { name = stage, isDir = true },
+    { name = ordinary, isDir = true }, { name = ".neluaj-stage-demo", isDir = true } }
+  assert(Recent.record("/Projects/" .. stage, 300))
+  assert(Recent.record("/Other/" .. stage, 400))
+  local scan = Data.scan("/Projects")
+  assert(#scan.projects == 4 and reads == oldReads + 2, "staging entries must stay out of metadata reads")
+  assert(#Data.filter(scan.projects, ordinary) == 1 and #Data.filter(scan.projects, ".neluaj-stage-demo") == 1)
+  assert(#scan.recent == 3 and scan.recent[1].path == "/Other/" .. stage and scan.recent[2].name == "Newer",
+    "only staging entries under the scanned Projects root are excluded from recent cards")
+  entries, memory[recentFile] = originalEntries, originalRecent
+end
 rootType = "file"
 assert(Data.scan("/Projects").status == "root_not_directory")
 rootType = "unreadable"
@@ -328,7 +350,7 @@ assert(inflations == beforeInflate and allViews.recentRow.children[1] == keptCar
 assert(drawables == beforeDrawable, "unchanged data creates zero replacement placeholder drawables")
 assert(allViews.statusBlock.visibility == 8, "cached refresh does not flash a loading header")
 print("PERF project: 20 unchanged refreshes -> 0 adapter notifications, 0 View inflations, 0 placeholder drawables")
-sources["/Projects/Newer/init.lua"] = 'app_name="Writer revised"\npackage_name="com.example.writer"'
+metadata["/Projects/Newer"].app_name = "Writer revised"
 util.lastModified = function() return 101 end
 Recreated.refresh(); finish(#jobs)
 local changed = currentAdapter.events[#currentAdapter.events]

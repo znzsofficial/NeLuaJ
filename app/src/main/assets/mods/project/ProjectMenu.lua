@@ -80,22 +80,8 @@ local function showBottomSheet(dialog, content)
 end
 
 local function formatPermissions(init)
-  if not init then return nil end
-  local ok, perms = pcall(function() return init.user_permission end)
-  if not ok or type(perms) ~= "table" then return nil end
-  local list = {}
-  for k, v in pairs(perms) do
-    if type(k) == "number" then
-      list[#list + 1] = tostring(v)
-    elseif type(v) == "string" then
-      list[#list + 1] = v
-    elseif type(k) == "string" then
-      list[#list + 1] = k
-    end
-  end
-  table.sort(list)
-  if #list == 0 then return nil end
-  return table.concat(list, " · ")
+  local perms = init and init.user_permission
+  if perms and #perms > 0 then return table.concat(perms, " · ") end
 end
 
 local function isProjectRoot(path)
@@ -206,30 +192,22 @@ function _M.show(path, name, host)
   local projectContent = loadlayout(res.layout.project_menu, layout)
   showBottomSheet(dialog, projectContent)
 
-  local init = InitReader.load(path)
-  local appName = InitReader.field(init, "app_name", InitReader.field(init, "appname", name))
+  local init, issue = InitReader.load(path)
+  local appName = InitReader.field(init, "app_name", name)
   local packageName = InitReader.field(init, "package_name", "—")
-  local verName = InitReader.field(init, "ver_name", InitReader.field(init, "version_name", "—"))
-  local verCode = InitReader.field(init, "ver_code", InitReader.field(init, "version_code", "—"))
+  local verName = InitReader.field(init, "ver_name", "—")
+  local verCode = InitReader.field(init, "ver_code", "—")
   local minSdk = InitReader.field(init, "min_sdk", "—")
   local targetSdk = InitReader.field(init, "target_sdk", "—")
-  local theme = InitReader.field(init, "NeLuaJ_Theme", nil)
-  if not theme or theme == "" then
-    local t = InitReader.field(init, "theme", "—")
-    if type(t) == "string" and t:find("^Theme_NeLuaJ_") then
-      theme = t
-    else
-      theme = t or "—"
-    end
-  end
-  local debugMode = InitReader.field(init, "debug_mode", InitReader.field(init, "debugmode", "—"))
+  local theme = InitReader.field(init, "NeLuaJ_Theme", "—")
+  local debugMode = InitReader.field(init, "debug_mode", "—")
   local perms = formatPermissions(init)
 
   layout.nameText.setText(appName)
   layout.packageText.setText(packageName)
   layout.versionText.setText(string.format("%s  v%s (%s)", res.string.project_version, verName, verCode))
   layout.pathText.setText(path)
-  layout.metaText.setText(string.format(
+  layout.metaText.setText(issue and issue.detail or string.format(
     "minSdk %s  ·  targetSdk %s\n%s  ·  debug %s",
     minSdk, targetSdk, theme, debugMode
   ))
@@ -282,11 +260,9 @@ function _M.show(path, name, host)
       return
     end
     if host.openInit then
-      host.openInit(initPath)
-    else
-      local ActivityUtil = require "mods.utils.ActivityUtil"
-      ActivityUtil.setPending("open_init", initPath)
-      ActivityUtil.open("editor", path)
+      host.openInit(initPath, issue and issue.line)
+    elseif not require("mods.utils.ActivityUtil").openInitInEditor(path, issue and issue.line) then
+      snack(res.string.home_open_failed)
     end
   end
 
@@ -306,7 +282,7 @@ function _M.show(path, name, host)
 
   layout.button_backup.onClick = function()
     dialog.dismiss()
-    local zipName = (InitReader.field(init, "app_name", name)) .. "-" .. os.date("%Y-%m-%d-%H-%M-%S") .. ".zip"
+    local zipName = appName:gsub("[/\\]", "_") .. "-" .. os.date("%Y-%m-%d-%H-%M-%S") .. ".zip"
     pcall(function()
       LuaFileUtil.compress(path, Bean.Path.app_root_dir .. "/Backup", zipName)
       snack(res.string.backup .. ": " .. zipName)

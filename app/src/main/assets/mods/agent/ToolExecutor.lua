@@ -133,30 +133,47 @@ local function mcpErrorText(err)
   return "MCP 工具调用失败: " .. tostring(err or "未知错误")
 end
 
+local function executePlatformTool(cfg, name, args)
+  if not cfg.platformExecute then return "工具平台执行器未配置: " .. tostring(name), false end
+  if args and args.__agent_scope and cfg.getProjectScope and args.__agent_scope ~= cfg.getProjectScope() then
+    return "项目已切换，文件操作未执行", false
+  end
+  -- 平台执行器约定：第二个返回值 ok ∈ {true, false, nil}，nil 表示旧式工具未提供结构化状态，
+  -- 此时调用方回退到文本嗅探。
+  local called, result, ok, effects, readFact = pcall(cfg.platformExecute, name, args or {})
+  if not called then result, ok = "工具执行异常: " .. tostring(result), false end
+  return result, ok, effects, name == "read_file" and ok == true and readFact or nil
+end
+
+local function finishBuild(cfg, build, text, ok, handoffPath)
+  if ok ~= true then return text, ok end
+  -- The third preflight value is the validated handoff path, not a file effect.
+  local called, opened, reason = pcall(cfg.openBuildProject, handoffPath, build.context)
+  if not called then return "调起打包器失败: " .. tostring(opened), false end
+  if not opened then return reason, false end
+  return text, true
+end
+
 function _M.executeTool(name, args, options)
   name = _M.normalizeToolName(name, args)
   local definition = ToolRegistry.get(name)
   if definition and definition.fileMutation then return FileMutationService.execute(name, args) end
+  local cfg = requireConfig()
   if name:match("^mcp::") or name:match("^mcp__") then
-    local cfg = requireConfig()
     local route, invocation = mcpInvocation(cfg, name, options)
     if not route then return MCP_UNAVAILABLE, false end
     local text, err = cfg.callMcpTool(route.server, route.tool, args, invocation)
     if text then return text, true end
     return mcpErrorText(err), false
   end
-  local platformExecute = requireConfig().platformExecute
-  if not platformExecute then return "工具平台执行器未配置: " .. tostring(name), false end
-  if args and args.__agent_scope and requireConfig().getProjectScope
-      and args.__agent_scope ~= requireConfig().getProjectScope() then
-    return "项目已切换，文件操作未执行", false
+  if name == "build_project" and cfg.prepareBuildEditor then
+    if cfg.isOwnerThread and not cfg.isOwnerThread() then return "打包必须在主线程发起", false end
+    local called, build, reason = pcall(cfg.prepareBuildEditor, args)
+    if not called then return "工具执行异常: " .. tostring(build), false end
+    if not build then return reason, false end
+    return finishBuild(cfg, build, executePlatformTool(cfg, name, { path = build.path }))
   end
-  local executeArgs = args or {}
-  -- 平台执行器约定：第二个返回值 ok ∈ {true, false, nil}，nil 表示旧式工具未提供结构化状态，
-  -- 此时调用方回退到文本嗅探。
-  local called, result, ok, effects, readFact = pcall(platformExecute, name, executeArgs)
-  if not called then result, ok = "工具执行异常: " .. tostring(result), false end
-  return result, ok, effects, name == "read_file" and ok == true and readFact or nil
+  return executePlatformTool(cfg, name, args)
 end
 
 -- All lifecycle callbacks, cancellation and timer callbacks run on the owner
@@ -263,7 +280,16 @@ function _M.executeToolAsync(name, args, onResult, options)
         onOwner(function() finish(ok and text or mcpErrorText(text),ok) end)
       end,invocation)
     else
-      local frozen=freezeFileArgs(name,args)
+      local frozen, build
+      if name == 'build_project' and cfg.prepareBuildEditor then
+        local reason
+        build, reason = cfg.prepareBuildEditor(args)
+        if stopped then return end
+        if not build then finish(reason, false); return end
+        frozen = { path = build.path, __agent_scope = build.context.scopePath }
+      else
+        frozen = freezeFileArgs(name, args)
+      end
       if name=='run_subtask' then
         frozen.__task_context={taskId=id,scope=parentSnapshot().scope,
           onLateFileResult=function(text,ok,fileResult,childTaskInfo)
@@ -276,11 +302,13 @@ function _M.executeToolAsync(name, args, onResult, options)
       end
       job=xTask(function()
         -- No registry/entry reads or writes from the worker.
-        local ok,result,flag,effects,readFact=pcall(_M.executeTool,name,frozen)
+        local ok,result,flag,effects,readFact=pcall(executePlatformTool,cfg,name,frozen)
         return {ok=ok,result=result,toolOk=flag,effects=effects,readFact=readFact}
       end,function(result)
         onOwner(function()
+          if build and (stopped or completed) then return end
           if type(result)~='table' then finish('后台任务异常: '..tostring(result),false)
+          elseif build and result.ok then finish(finishBuild(cfg,build,result.result,result.toolOk,result.effects))
           elseif result.ok then finish(result.result,result.toolOk,result.effects,result.readFact)
           else finish('工具执行异常: '..tostring(result.result),false) end
         end)

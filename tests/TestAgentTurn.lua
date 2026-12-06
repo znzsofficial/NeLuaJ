@@ -462,10 +462,27 @@ assert(#Session.messages() == 2)
 turn.requestStop()
 parent = Session.messages()[3]
 assert(#parent.child_file_results == 1 and parent.content:find("committed early", 1, true))
+local originalParentContent = parent.content
+local reopenedParent = { role = "tool", tool_call_id = "stopped-parent", content = parent.content,
+  tool_ok = false, continuation_state = "stopped", task_info = { taskId = "parent" },
+  child_file_results = { parent.child_file_results[1] } }
+local workset = Session.messages()
+local reopened = { workset[1], workset[2], reopenedParent }
+Session.activate({ id = "conv", messages = reopened }, "/proj")
+local stoppedRequest = callbacks
 executionOptions.onLateFileResult("committed late", true, parentFact, { taskId = "child" }, { taskId = "parent" })
-assert(#Session.messages() == 3 and parent.file_result == nil and parent.tool_ok ~= true)
-assert(parent.continuation_state == "stopped" and not turn.isActive())
-print("PASS stopped parent retains early and late child facts without duplicate messages or continuation")
+assert(#reopened == 3 and reopenedParent.file_result == nil and reopenedParent.tool_ok == false)
+assert(reopenedParent.content:find("committed late", 1, true) and #reopenedParent.child_file_results == 1)
+assert(reopenedParent.child_file_results[1].tool_ok and parent.content == originalParentContent
+  and parent.child_file_results[1].content == "committed early")
+assert(reopenedParent.continuation_state == "stopped" and not turn.isActive() and callbacks == stoppedRequest)
+local reopenedContent = reopenedParent.content
+executionOptions.onLateFileResult("wrong parent", true, parentFact, { taskId = "child" }, { taskId = "other" })
+assert(reopenedParent.content == reopenedContent)
+turn.bumpGeneration()
+executionOptions.onLateFileResult("wrong generation", true, parentFact, { taskId = "child" }, { taskId = "parent" })
+assert(reopenedParent.content == reopenedContent)
+print("PASS stopped parent keeps early and late child facts across reopen without updating detached cards or resuming")
 
 local requestCancellations = 0
 agent.cancelPendingRequest = function() error("global cancellation could stop another model request") end

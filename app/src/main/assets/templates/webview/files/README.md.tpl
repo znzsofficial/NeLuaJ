@@ -6,9 +6,9 @@
 Run `main.lua` in NeLuaJ+, then package/install the APK including the `web/` directory.
 
 ## 文件 / Files
-- `main.lua`: reads bundled HTML/CSS/JS with Lua, replaces the local stylesheet/script tags with inline content, then uses `loadDataWithBaseURL`. JavaScript runs only inside WebView; there is **no `addJavascriptInterface` native bridge**. If you rename the two files, update the replacement patterns too.
+- `main.lua`: opens the native layout with `Screen.show("res.layout.main")`, then inlines bundled CSS and JavaScript into the HTML and loads it with `loadDataWithBaseURL`. JavaScript runs only inside WebView; there is **no `addJavascriptInterface` native bridge**. If you rename the CSS or JavaScript file, update the replacement patterns too.
 - `web/index.html`: page structure and content (English teaching sample); `web/style.css`: light/dark colors and responsive layout; `web/app.js`: bounded counter and reset. You can also serve `web/` with a local development server to preview it in a desktop browser.
-- `res/layout/main.lua`: native status text and WebView. `app/screen.lua` is the included page shell. Native title/status translations are in `res/string/{init,zh,en}.lua`; localize the HTML copy directly.
+- `res/layout/main.lua`: native status text and WebView. The included `app/screen.lua` uses `res.string.app_title` by default. Native translations are in `res/string/{init,zh,en}.lua`; localize the HTML copy directly.
 - `init.lua`: name, package, version, theme and permissions. Rename both `app_name` and `app_title` for a consistent label. Native colors follow the theme; web colors are CSS tokens and follow system light/dark preference, not Android dynamic accent colors.
 
 ## 权限与数据 / Permissions & data

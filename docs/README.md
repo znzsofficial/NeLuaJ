@@ -39,6 +39,7 @@
 
 ## 开发接续
 
+- [发版前收口](./AGENT_REFACTORING_MASTER.md#发版前收口)：创建工程页、布局助手与配套候选包的顺序；[本批候选包联验](./HOME_VALIDATION.md#本批候选包联验)记录设备检查路径。
 - [Agent／MCP 开发接续](./AGENT_REFACTORING_MASTER.md#下一轮接续)：四协议、工具目录、检查点、入站授权及代码阅读工具的当前基线；[下一轮优先项](./AGENT_REFACTORING_MASTER.md#下一轮优先项)记录真机验收范围。
 - MCP 显示失败后仍等待时，按[入站回包](./MCP_SERVER.md#工具失败后助手仍在等待)或[内置 Agent 回合](./TOOL_TASKS.md#内置-agent-的工具与回合状态)的对应入口排查；[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)列出各验收包的构建时间。
 

@@ -2,12 +2,16 @@ local assets = ASSETS or "app/src/main/assets/"
 local path, project, ticket = "/workspace/layout.lua", "/workspace", "layout-ticket"
 local function noop() end
 
-local function launch(memory, version, dynamic, standalone, options)
+local function launch(memory, version, options)
   options = options or {}
-  local launchTicket = not standalone and ticket or nil
+  local launchTicket = not options.standalone and (options.ticket or ticket) or nil
+  local storeTicket = launchTicket or "standalone-ticket"
+  memory.records = memory.records or {}
+  local records = memory.records
   local preview, messages = {}, {}
   local appRes = { string = setmetatable({}, { __index = function(_, key) return key end }) }
-  local initial = { editing = false, dirty = false, nodes = {}, properties = {}, selected = { path = "root" } }
+  local initial = { editing = false, dirty = false, canEdit = not options.previewOnly,
+    nodes = { { path = "root" }, { path = "root/2" } }, properties = {}, selected = { path = "root" } }
   local env = setmetatable({ res = appRes, package = { path = "assets/?.lua", loaded = { res = appRes } },
     android = { R = { id = { content = 1 }, string = { cancel = "cancel" } } } }, { __index = _G })
   env._G = env
@@ -22,12 +26,14 @@ local function launch(memory, version, dynamic, standalone, options)
     getWindow = function() return {} end,
     getSupportActionBar = function() return bar end,
     setTitle = function() return env.activity end,
-    isFinishing = function() return false end,
+    isFinishing = function() return preview.finished == true end,
+    finish = function() preview.finished = true end,
     findViewById = function() return {} end,
     getSystemService = function() return { setPrimaryClip = function(value) preview.copied = value end } end,
   }
   env.this = { dynamicColor = noop, themeUtil = colors,
-    delay = function(_, fn) pending = fn end, addOnBackPressedCallback = noop,
+    delay = function(_, fn) pending = fn end,
+    addOnBackPressedCallback = function(callback) preview.back = callback end,
     result = function(args)
       preview.saves = (preview.saves or 0) + 1
       preview.result = args
@@ -46,23 +52,37 @@ local function launch(memory, version, dynamic, standalone, options)
     elseif name == "org.luaj.android.res" then
       return { forProject = function(_, root)
         assert(root == project and env.res == appRes)
-        preview.resource = { project = root }
+        preview.resource = { project = root, language = "zh-rTW" }
         return preview.resource
+      end }
+    elseif name == "com.androlua.layout.LayoutStringSource" then
+      return { locate = function(root, language, key, displayed)
+        assert(root == project and language == "zh-rTW" and key == "submit" and displayed == "送出")
+        return not options.stringMissing and {} or nil
       end }
     end
     assert(name == "com.google.android.material.dialog.MaterialAlertDialogBuilder")
     return function()
       local d = {}
-      d.setTitle = function(title) preview.prompt = title; return d end
-      d.setItems = function(items, select) preview.items, preview.choose = items, select; return d end
-      d.setNegativeButton = function() return d end
-      d.show = noop
+      d.setTitle = function(title) d.title = title; return d end
+      d.setMessage = function(text) d.message = text; return d end
+      d.setItems = function(items, select) d.items, d.choose = items, select; return d end
+      d.setPositiveButton = function(label, action) d.positive, d.submit = label, action; return d end
+      d.setNegativeButton = function(label) d.negative = label; return d end
+      d.show = function()
+        preview.dialog, preview.prompt, preview.items, preview.choose = d, d.title, d.items, d.choose
+      end
       return d
     end
   end }
   local ui = {}
   local modules = {
-    ["mods.utils.SystemBars"] = { apply = noop }, ["mods.utils.ActivityUtil"] = {},
+    ["mods.utils.SystemBars"] = { apply = noop },
+    ["mods.utils.ActivityUtil"] = { open = function(name, file, root)
+      assert(name == "layouthelper_legacy" and file == path and root == project)
+      preview.legacyOpens = (preview.legacyOpens or 0) + 1
+      return true
+    end },
     ["activities.layouthelper.LayoutHelperActivity$screen"] = { new = function(handlers)
       preview.handlers = handlers
       return {
@@ -70,43 +90,88 @@ local function launch(memory, version, dynamic, standalone, options)
         update = function(state) preview.state = state end,
         ensureMounted = noop,
         showDynamicPreview = function(detail, confirm) preview.detail, preview.confirm = detail, confirm end,
-        error = function(detail) error("Unexpected preview error: " .. tostring(detail)) end,
-        getDraft = function() return ui end,
+        error = function(detail)
+          if not options.captureErrors then error("Unexpected preview error: " .. tostring(detail)) end
+          preview.error = detail
+        end,
+        getDraft = function() return { field = ui.field, treeOpen = ui.treeOpen } end,
         hasUnappliedChanges = function() return initial.dirty or ui.field ~= nil end,
         review = function(changes, confirm) preview.review = { changes = changes, confirm = confirm } end,
         restoreDraft = function(record)
-          assert(preview.state.editing and preview.state.selected.path == "root/2")
-          preview.restoredField = record.field
-          return not options.fieldRejected
+          if record.field then
+            assert(preview.state.editing and preview.state.selected.path == record.field.path)
+            preview.restoredField = record.field
+            if options.pauseDuringRestore then env.onPause() end
+            if options.fieldRejected then return false end
+          end
+          ui.field, ui.treeOpen = record.field, record.treeOpen
+          return true
         end,
       }
     end },
     ["activities.layouthelper.LayoutDraftStore"] = { open = function(_, file, launchId)
       assert(file == path and launchId == launchTicket)
-      return { read = function() return memory.record end,
+      return { read = function()
+          if records[storeTicket] then return records[storeTicket] end
+          local _, previous = next(records)
+          return previous
+        end,
         write = function(session, state)
           memory.writes = (memory.writes or 0) + 1
-          memory.record = { session = session, ui = state }
+          if memory.failWrite then return false end
+          records[storeTicket] = { ticket = storeTicket, session = session, ui = state }
           return true
         end,
-        clear = function() memory.record = nil; return true end }
+        clear = function(record)
+          if record then
+            memory.comparedRecord, memory.closedWhenCompared = record, preview.finished
+            memory.replacementWhenCompared = records[storeTicket]
+            local current = records[record.ticket]
+            if not current then return true end
+            if current ~= record then return false, "draft_changed" end
+            if memory.failRecordClear then return false, "read_failed" end
+            records[record.ticket] = nil
+          else
+            if memory.failCurrentClear then return false end
+            records[storeTicket] = nil
+          end
+          return true
+        end }
     end },
     ["activities.layouthelper.LayoutEditSession"] = {
       prepare = function(file)
         assert(file == path and not preview.resource)
-        return { requiresConfirmation = dynamic, version = version, notice = dynamic and "unrecognized layout" or nil }
+        preview.prepares = (preview.prepares or 0) + 1
+        return { version = version, notice = options.notice }
       end,
       open = function(_, confirmed, scope)
         assert(confirmed)
+        preview.opens = (preview.opens or 0) + 1
         return scope(function()
           assert(env.res == preview.resource and env.package.loaded.res == preview.resource)
           assert(env.package.path:find(project, 1, true))
           env.onPause = function() error("Project callback replaced the host") end
+          if options.failFirstPreview and preview.opens == 1 then return nil, "preview failed" end
+          local canvas = {}
           return {
-            state = function() return initial end, getView = function() return {} end,
+            state = function() return initial end, getView = function() return canvas end,
             setOnSelectionChanged = noop,
+            stringResource = function(name)
+              if name == "text" then return "submit", "送出", version end
+            end,
+            startEditing = function()
+              preview.autoEdits = (preview.autoEdits or 0) + 1
+              if not initial.canEdit then return false end
+              initial.editing = true
+              return true
+            end,
             setEditing = function(value) initial.editing = value; return true end,
-            select = function(value) initial.selected = { path = value }; return true end,
+            select = function(value)
+              if options.missingFieldNode and value == "root/2" then return false, "missing node" end
+              initial.selected = { path = value }
+              return true
+            end,
+            change = function() error("Locked workspaces must not reach the session's mutation method") end,
             getReview = function()
               return { version = version, text = "approved candidate", changes = initial.dirty and {
                 { label = "TextView", name = "text", before = "before", after = "after" },
@@ -114,11 +179,20 @@ local function launch(memory, version, dynamic, standalone, options)
             end,
             getDraft = function()
               return { version = version, cursor = 1, history = { {} }, editing = initial.editing,
-                text = "approved candidate", dirty = initial.dirty }
+                selected = initial.selected.path, text = "approved candidate", dirty = initial.dirty }
             end,
-            restoreDraft = function(saved)
+            restoreDraft = function(saved, restoreUi)
               if saved.version ~= version then return false, "source_changed" end
-              initial.editing, initial.dirty, initial.selected = true, true, { path = "root/2" }
+              if options.historyRejected then return false, "invalid draft history" end
+              local editing, dirty, selected = initial.editing, initial.dirty, initial.selected
+              initial.editing, initial.dirty = saved.editing == true, saved.dirty == true
+              initial.selected = { path = saved.selected or "root" }
+              local ok, restored = pcall(restoreUi)
+              if not ok or not restored then
+                if options.rollbackFailed then return false, "draft_ui_unavailable", true end
+                initial.editing, initial.dirty, initial.selected = editing, dirty, selected
+                return false, "draft_ui_unavailable"
+              end
               return true
             end,
           }
@@ -133,22 +207,62 @@ local function launch(memory, version, dynamic, standalone, options)
   assert(not preview.canvas and not preview.resource, "the layout waits before loading resources")
   if not options.missing then
     assert(preview.confirm)
-    if not dynamic then preview.confirm() end
+    if not options.waitForConsent then preview.confirm() end
   end
   return env, preview, initial, ui, messages
 end
 
+local waitingMemory = {}
+local waitingEnv, waiting = launch(waitingMemory, "before", { waitForConsent = true })
+assert(waiting.prepares == 1 and not waiting.opens and not waiting.state)
+assert(not waiting.handlers.mode(true), "edit cannot start a preview implicitly")
+waitingEnv.onPause()
+assert(not waiting.resource and not waiting.canvas and not waiting.opens and not waitingMemory.writes)
+local function askForCompatibility(screen)
+  screen.handlers.legacy()
+  local confirmation = screen.dialog
+  assert(confirmation.title == "layout_helper_legacy" and confirmation.message == "layout_helper_dynamic_warning")
+  assert(confirmation.positive == "layout_helper_run_dynamic" and confirmation.negative == "cancel")
+  return confirmation
+end
+askForCompatibility(waiting)
+assert(not waiting.legacyOpens and not waiting.opens)
+waiting.confirm()
+assert(waiting.opens == 1 and waiting.autoEdits == 1 and waiting.canvas and waiting.state.editing)
+local compatibility = askForCompatibility(waiting)
+assert(not waiting.legacyOpens, "modern preview consent must not authorize running the current file in compatibility mode")
+compatibility.submit()
+assert(waiting.legacyOpens == 1 and waiting.opens == 1)
+local firstCanvas = waiting.canvas
+waiting.confirm()
+assert(waiting.handlers.mode(false) and not waiting.state.editing)
+assert(waiting.handlers.mode(true) and waiting.state.editing and waiting.canvas == firstCanvas)
+assert(waiting.opens == 1 and waiting.autoEdits == 1)
+local _, previewOnly = launch({}, "before", { previewOnly = true })
+assert(previewOnly.canvas and not previewOnly.state.editing and #previewOnly.state.nodes == 2)
+assert(previewOnly.handlers.mode(true) and previewOnly.handlers.select("root/2"))
+assert(previewOnly.state.editing and previewOnly.state.selected.path == "root/2" and previewOnly.opens == 1)
+print("PASS the host waits for consent and keeps read-only layouts in preview until the user opens the inspector")
+
 local memory = {}
 local env, preview, state, ui = launch(memory, "before")
-assert(preview.canvas and preview.resource)
-state.editing, state.dirty = true, true
+assert(preview.canvas and preview.resource and state.editing)
+assert(preview.handlers.select("root/3"))
+state.dirty = true
 ui.field = { path = "root/2", name = "text", text = "Typing…", original = "Old" }
 env.onPause()
-assert(memory.writes == 1 and memory.record.session.version == "before" and memory.record.ui.field == ui.field)
+assert(memory.writes == 1 and memory.records[ticket].session.version == "before" and memory.records[ticket].ui.field == ui.field)
 local _, recreated, _, _, messages = launch(memory, "before")
 assert(recreated.restoredField.text == "Typing…" and messages[#messages] == "layout_helper_draft_restored")
+assert(recreated.state.editing and recreated.state.selected.path == "root/2" and not recreated.autoEdits)
 
-local newerEnv, newer = launch(memory, "newer", true)
+local previewDraft = { records = { [ticket] = { ticket = ticket, session = { version = "before", text = "kept candidate",
+  dirty = true, editing = false, selected = "root/3" }, ui = { treeOpen = true } } } }
+local _, resumedPreview, _, restoredUi = launch(previewDraft, "before")
+assert(resumedPreview.state.dirty and not resumedPreview.state.editing and not resumedPreview.autoEdits)
+assert(resumedPreview.state.selected.path == "root/3" and restoredUi.treeOpen)
+
+local newerEnv, newer = launch(memory, "newer", { waitForConsent = true, notice = "unrecognized layout" })
 assert(not newer.canvas and not newer.resource and newer.confirm and newer.detail == "unrecognized layout")
 assert(newer.prompt == "layout_helper_draft_source_changed" and newer.items[1] == "layout_helper_copy_candidate")
 newer.choose(nil, 1)
@@ -156,7 +270,10 @@ assert(newer.copied == "Typing…")
 newerEnv.onPause()
 assert(memory.writes == 1)
 newer.confirm()
-assert(newer.canvas and newer.resource and not newer.restoredField)
+assert(newer.canvas and newer.resource and not newer.restoredField and not newer.state.editing and not newer.autoEdits)
+assert(not newer.handlers.change("text", "replacement"))
+newerEnv.onPause()
+assert(memory.writes == 1 and memory.records[ticket].session.version == "before")
 assert(newerEnv.res ~= newer.resource and newerEnv.package.loaded.res ~= newer.resource)
 print("PASS actual workspace host preserves pending input, offers a copy for stale drafts and gates the project resource scope")
 
@@ -167,9 +284,9 @@ direct.handlers.save()
 assert(not direct.result, "clean layouts must not dispatch a write")
 directState.dirty = true
 directEnv.onPause()
-assert(directMemory.record)
+assert(directMemory.records[ticket])
 direct.handlers.save()
-assert(not direct.review and direct.saves == 1 and directMemory.record, "Save must retain the candidate pending publication")
+assert(not direct.review and direct.saves == 1 and directMemory.records[ticket], "Save must retain the candidate pending publication")
 assert(direct.result[1] == "apply_layout_edit" and direct.result[2] == path and direct.result[3] == ticket)
 assert(direct.result[4] == "disk-version" and direct.result[5] == "approved candidate")
 direct.handlers.save()
@@ -182,7 +299,7 @@ assert(not reviewed.result and reviewed.review.changes[1].name == "text")
 reviewed.review.confirm()
 assert(reviewed.saves == 1 and reviewed.result[4] == "before")
 
-local _, standalone, standaloneState = launch({}, "before", false, true)
+local _, standalone, standaloneState = launch({}, "before", { standalone = true })
 standaloneState.dirty = true
 assert(standalone.handlers.saveText == "layout_helper_copy_candidate")
 standalone.handlers.save()
@@ -191,21 +308,324 @@ local clearedMemory = {}
 local clearedEnv, _, clearedState = launch(clearedMemory, "before")
 clearedState.dirty = true
 clearedEnv.onPause()
-assert(clearedMemory.record)
+assert(clearedMemory.records[ticket])
 clearedState.dirty = false
 clearedEnv.onPause()
-assert(not clearedMemory.record, "reverting everything must clear the preexisting dirty draft")
-local locked = { record = { ticket = ticket, session = { version = "before", text = "kept candidate", dirty = true },
-  ui = { field = { path = "root/2", name = "text", text = "kept field" } } } }
-local record = locked.record
-local lockedEnv, lockedScreen = launch(locked, "before", false, false, { fieldRejected = true })
-assert(lockedScreen.prompt == "layout_helper_draft_unavailable")
-lockedScreen.handlers.save()
-lockedEnv.onPause()
-assert(not lockedScreen.result and locked.record == record, "unresolved input must not be replaced by a later handoff")
-local _, missing = launch(locked, "before", false, false, { missing = true })
+assert(not clearedMemory.records[ticket], "reverting everything must clear the preexisting dirty draft")
+local record = { ticket = ticket, session = { version = "before", text = "kept candidate",
+  dirty = true, editing = true, selected = "root/3" }, ui = { field = { path = "root/2", name = "text", text = "kept field" } } }
+for _, options in ipairs({
+  { fieldRejected = true, pauseDuringRestore = true },
+  { fieldRejected = true, pauseDuringRestore = true, ticket = "new-ticket" },
+  { missingFieldNode = true },
+  { historyRejected = true },
+  { fieldRejected = true, rollbackFailed = true },
+  { fieldRejected = true, rollbackFailed = true, ticket = "new-ticket" },
+}) do
+  local locked = { records = { [ticket] = record } }
+  local lockedEnv, lockedScreen = launch(locked, "before", options)
+  assert(lockedScreen.prompt == "layout_helper_draft_unavailable" and not lockedScreen.autoEdits)
+  assert(not lockedScreen.state.editing and not lockedScreen.state.dirty and lockedScreen.opens == 1)
+  if options.rollbackFailed then
+    assert(not lockedScreen.canvas and not lockedScreen.confirm and not lockedScreen.handlers.mode(true))
+  else
+    assert(lockedScreen.canvas and lockedScreen.state.selected.path == "root")
+  end
+  assert(lockedScreen.items[1] == "layout_helper_copy_candidate" and lockedScreen.items[2] == "layout_helper_copy_draft")
+  lockedScreen.choose(nil, 0)
+  assert(lockedScreen.copied == "kept candidate")
+  lockedScreen.choose(nil, 1)
+  assert(lockedScreen.copied == "kept field")
+  lockedScreen.handlers.save()
+  lockedEnv.onPause()
+  assert(not lockedScreen.result and not locked.writes and locked.records[ticket] == record)
+  assert(lockedScreen.items[3] == "layout_helper_draft_discard")
+  lockedScreen.choose(nil, 2)
+  lockedScreen.handlers.save()
+  lockedScreen.handlers.review()
+  lockedEnv.onPause()
+  assert(not locked.records[ticket] and not locked.writes and not lockedScreen.result and not lockedScreen.review,
+    "discarding the original record must not expose the rejected candidate to publication or re-create it on pause")
+end
+print("PASS failed restoration never writes the candidate, with either ticket or after explicit discard")
+local _, missing = launch({ records = { [ticket] = record } }, "before", { missing = true })
 assert(missing.prompt == "layout_helper_draft_unavailable" and missing.items[1] == "layout_helper_copy_candidate")
 missing.choose(nil, 0)
 assert(missing.copied == "kept candidate", "a deleted layout may still have a retained draft")
+
+do
+  for _, discard in ipairs({ false, true }) do
+    local memory = { records = { [ticket] = record } }
+    local env, failed = launch(memory, "before", { failFirstPreview = true, captureErrors = true })
+    assert(failed.opens == 1 and not failed.canvas and not failed.error and failed.confirm and failed.detail == "preview failed")
+    assert(failed.prompt == "layout_helper_draft_unavailable" and failed.items[1] == "layout_helper_copy_candidate"
+      and failed.items[2] == "layout_helper_copy_draft" and failed.items[3] == "layout_helper_draft_discard")
+    failed.choose(nil, 0)
+    assert(failed.copied == "kept candidate")
+    failed.choose(nil, 1)
+    assert(failed.copied == "kept field")
+    env.onPause()
+    assert(not memory.writes and memory.records[ticket] == record)
+    if discard then
+      failed.choose(nil, 2)
+      assert(not memory.records[ticket])
+    end
+    failed.confirm()
+    assert(failed.opens == 2 and failed.canvas)
+    if discard then
+      assert(not failed.state.dirty and not failed.restoredField and failed.autoEdits == 1)
+    else
+      assert(failed.state.dirty and failed.restoredField.text == "kept field")
+    end
+  end
+end
+print("PASS a failed initial preview offers same-version draft recovery and keeps the run button available")
+
+do
+  local replacement = "new-ticket"
+  local memory = { records = { [ticket] = record }, failWrite = true }
+  local adoptedEnv, adopted = launch(memory, "before", { ticket = replacement, captureErrors = true })
+  assert(adopted.state.dirty and adopted.restoredField.text == "kept field")
+  assert(memory.records[ticket] == record and not memory.writes and not memory.comparedRecord)
+  adopted.handlers.save()
+  assert(adopted.error == "layout_helper_draft_write_failed" and not adopted.result)
+  assert(memory.records[ticket] == record and not memory.records[replacement] and not memory.comparedRecord)
+  memory.failWrite, memory.failRecordClear = false, true
+  adopted.handlers.save()
+  assert(memory.comparedRecord == record and memory.records[replacement] == memory.replacementWhenCompared)
+  assert(memory.records[ticket] == record and memory.records[replacement].ui.field.text == "kept field")
+  assert(adopted.result[3] == replacement and adopted.result[4] == "before"
+    and adopted.result[5] == memory.records[replacement].session.text)
+  adoptedEnv.onPause()
+  assert(memory.writes == 2, "leaving must not replace the record the parent will use")
+
+  local concurrent = { ticket = ticket, session = { version = "before", text = "updated by another editor" } }
+  local collision = { records = { [ticket] = record } }
+  local collisionEnv = launch(collision, "before", { ticket = replacement })
+  collision.records[ticket] = concurrent
+  collisionEnv.onPause()
+  assert(collision.comparedRecord == record and collision.records[ticket] == concurrent and collision.records[replacement])
+  collisionEnv.onPause()
+  assert(collision.records[ticket] == concurrent and collision.records[replacement])
+
+  local kept = { records = { [ticket] = record }, failRecordClear = true }
+  local keptEnv = launch(kept, "before", { ticket = replacement })
+  keptEnv.onPause()
+  assert(kept.comparedRecord == record and kept.records[ticket] == record and kept.records[replacement])
+  kept.failRecordClear = false
+  keptEnv.onPause()
+  assert(not kept.records[ticket] and kept.records[replacement])
+end
+print("PASS adopted drafts are cleaned only after replacement, using the adopted record so concurrent edits survive")
+
+do
+  local replacement = "new-ticket"
+  local memory, options = { records = { [ticket] = record } }, { ticket = replacement, captureErrors = true }
+  local _, adopted = launch(memory, "before", options)
+  adopted.back()
+  assert(adopted.dialog.message == "layout_helper_discard_message" and not adopted.finished and not memory.comparedRecord)
+  memory.failCurrentClear = true
+  adopted.dialog.submit()
+  assert(not adopted.finished and adopted.error == "layout_helper_draft_write_failed" and memory.records[ticket] == record)
+  assert(not memory.comparedRecord and not memory.writes)
+  memory.failCurrentClear = false
+  adopted.back()
+  adopted.dialog.submit()
+  assert(adopted.finished and memory.closedWhenCompared and memory.comparedRecord == record and not memory.records[ticket])
+
+  local clean = { records = { [ticket] = record } }
+  local cleanEnv, cleanScreen, cleanState, cleanUi = launch(clean, "before", options)
+  cleanState.dirty, cleanUi.field = false, nil
+  cleanEnv.onPause()
+  cleanScreen.back()
+  assert(cleanScreen.finished and clean.records[ticket] == record and not clean.comparedRecord and not clean.writes)
+
+  local failed = { records = { [ticket] = record }, failRecordClear = true }
+  local _, failedScreen = launch(failed, "before", options)
+  failedScreen.back()
+  failedScreen.dialog.submit()
+  assert(failedScreen.finished and failed.closedWhenCompared and failed.records[ticket] == record)
+end
+print("PASS explicit discard only cleans the adopted draft after closing; a cleanup error keeps its bytes")
 print("PASS direct save hands off the exact versioned source once; review is optional and standalone launches only copy")
+
+do
+  local memory = {}
+  local _, opened, state = launch(memory, "version")
+  state.dirty = true
+  assert(opened.handlers.openString("text"))
+  assert(memory.records[ticket].session.text == "approved candidate", "Jumping away preserves the layout draft")
+  assert(table.concat(opened.result, "|") == "layout_string_location|/workspace/layout.lua|layout-ticket|version|submit|zh-rTW|送出")
+
+  local _, missing = launch({}, "version", { stringMissing = true, captureErrors = true })
+  assert(not missing.handlers.openString("text") and not missing.result and missing.error == "layout_helper_string_missing")
+end
+
+-- Exercise the actual screen's visible controls and their wiring with a lightweight View host.
+do
+  local function identity(value) return value end
+  local function widget()
+    return setmetatable({}, { __index = function() return noop end })
+  end
+  local strings = setmetatable({}, { __index = function(_, key) return key end })
+  local colors = setmetatable({}, { __index = function() return function() return 1 end end })
+  local width, height, workspaceHeight, keyboardVisible = 400, 720, 600, false
+  local ratioWrites, storedRatio = 0, "0.55"
+  local motion = { ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3, ACTION_POINTER_DOWN = 5 }
+  local classes = {
+    ["android.widget.LinearLayout"] = { VERTICAL = 1, HORIZONTAL = 0, LayoutParams = function(w, h, weight)
+      return { width = w, height = h, weight = weight }
+    end },
+    ["android.text.TextWatcher"] = identity,
+    ["android.graphics.drawable.GradientDrawable"] = widget,
+    ["android.content.res.ColorStateList"] = { valueOf = identity },
+    ["android.view.MotionEvent"] = motion,
+    ["android.view.ViewConfiguration"] = { get = function() return { getScaledTouchSlop = function() return 5 end } end },
+    ["android.view.WindowManager$LayoutParams"] = { SOFT_INPUT_ADJUST_RESIZE = 16 },
+    ["androidx.core.view.WindowInsetsCompat$Type"] = { ime = function() return 8 end },
+    ["androidx.core.view.ViewCompat"] = { setAccessibilityHeading = noop,
+      getRootWindowInsets = function() return { isVisible = function() return keyboardVisible end } end },
+    ["androidx.recyclerview.widget.LinearLayoutManager"] = widget,
+    ["com.androlua.adapter.LuaRecyclerAdapter"] = widget,
+    ["com.google.android.material.textfield.TextInputLayout"] = { END_ICON_CLEAR_TEXT = 2 },
+    ["com.google.android.material.R"] = { style = {} },
+  }
+  local env = setmetatable({
+    res = { string = strings, layout = {}, drawable = identity }, this = { themeUtil = colors, dpToPx = identity,
+      getSharedData = function() return storedRatio end,
+      setSharedData = function(key, value)
+        assert(key == "layout_helper_canvas_ratio")
+        ratioWrites, storedRatio = ratioWrites + 1, value
+      end },
+    activity = { getResources = function() return { getDisplayMetrics = function() return { density = 1 } end } end,
+      getSystemService = noop, getWindow = widget, setContentView = noop },
+    luajava = { bindClass = function(name) return classes[name] or name end,
+      createProxy = function(_, callback) return callback end },
+  }, { __index = _G })
+  local function loadModule(path) return assert(loadfile(assets .. path, "t", env))() end
+  local modules = { ["activities.layouthelper.LayoutDocument"] = { widgetClasses = {} } }
+  env.require = function(name)
+    if not modules[name] then modules[name] = loadModule(name:gsub("%.", "/") .. ".lua") end
+    return modules[name]
+  end
+  env.res.layout.layouthelper_layout = loadModule("res/layout/layouthelper_layout.lua")
+  local views, inputField
+  env.loadlayout = function(layout, binding)
+    local function build(node)
+      local view = widget()
+      view.id, view.text, view.children, view.visibility = node.id, node.text, {}, node.visibility or 0
+      view.getWidth = function() return width end
+      view.getHeight = function() return node.id == "workspace" and workspaceHeight or height end
+      view.getEditText, view.hasFocus = function() return view end, function() return false end
+      view.getParent, view.post = noop, function(fn) fn() end
+      view.setVisibility = function(value) view.visibility = value end
+      view.setText = function(value) view.text = value end
+      if node.id == "input" then
+        inputField = view
+        view.inputType = node.inputType
+        view.setMinLines = function(value) view.minLines = value end
+        view.setMaxLines = function(value) view.maxLines = value end
+      end
+      view.setLayoutParams = function(value) view.params = value end
+      view.setOrientation = function(value) view.orientation = value end
+      view.setOnTouchListener = function(callback) view.touch = callback end
+      view.addOnLayoutChangeListener = function(callback) view.layoutChanged = callback.onLayoutChange end
+      view.removeAllViews = function() view.children = {} end
+      view.addView = function(child) view.children[#view.children + 1] = child end
+      if node.id then binding[node.id] = view end
+      for _, child in ipairs(node) do if type(child) == "table" then view.addView(build(child)) end end
+      return view
+    end
+    if layout == env.res.layout.layouthelper_layout then views = binding end
+    return build(layout)
+  end
+  local host = loadModule("activities/layouthelper/LayoutHelperActivity$screen.lua")
+  local opened, reviewed, reset, resource = 0, 0, nil, nil
+  local screen = host.new({
+    saveText = strings.layout_helper_save_source, legacy = noop,
+    review = function() reviewed = reviewed + 1 end, reset = function(name) reset = name end,
+    openString = function(name) resource = name end,
+  })
+  local items = {}
+  screen.addMenu({ add = function(label)
+    local item = {}
+    item.setVisible = function(value) item.visible = value end
+    items[label] = item
+    return item
+  end })
+  local reviewItem = items.layout_helper_review
+  screen.showDynamicPreview(nil, function() opened = opened + 1 end)
+  assert(views.dynamicPreview.visibility == 0 and views.modeBar.visibility == 8 and views.actions.visibility == 8)
+  assert(not reviewItem.visible and items.layout_helper_legacy)
+  views.runDynamic.onClick()
+  assert(opened == 1)
+
+  local canvas = widget()
+  screen.setCanvas(canvas)
+  local node = { path = "root", label = "TextView", editable = true, canEdit = true }
+  screen.update({ editing = true, dirty = true, nodes = { node }, selected = node, properties = {
+    { name = "layout_width", kind = "size", value = "match", enabled = true },
+    { name = "text", kind = "text", value = "送出", enabled = false, stringResource = "submit" },
+    { name = "maxLines", kind = "integer", enabled = true },
+    { name = "hint", kind = "text", value = "Editable hint", enabled = true },
+  } })
+  assert(views.modeBar.visibility == 0 and views.dynamicPreview.visibility == 8 and views.inspector.visibility == 0)
+  assert(views.actions.visibility == 0 and views.save.text == "layout_helper_save_source" and reviewItem.visible)
+  assert(views.splitter.visibility == 0 and views.canvas.params.height == 304)
+
+  local function touch(action, y)
+    assert(views.splitter.touch(views.splitter, { getActionMasked = function() return action end, getRawY = function() return y end }))
+  end
+  touch(motion.ACTION_DOWN, 200)
+  touch(motion.ACTION_MOVE, 20)
+  assert(views.canvas.params.height == 124 and ratioWrites == 0)
+  touch(motion.ACTION_CANCEL, 20)
+  assert(views.canvas.params.height == 304 and ratioWrites == 0)
+  touch(motion.ACTION_DOWN, 200)
+  touch(motion.ACTION_UP, 400)
+  assert(views.canvas.params.height == 404 and ratioWrites == 1)
+  assert(math.abs(tonumber(storedRatio) - 404 / 552) < 0.00001)
+  keyboardVisible, workspaceHeight = true, 440
+  views.workspace.layoutChanged()
+  assert(views.splitter.visibility == 8 and views.canvas.params.height == 154)
+  keyboardVisible, workspaceHeight = false, 220
+  views.workspace.layoutChanged()
+  assert(views.canvas.visibility == 8 and views.inspector.visibility == 0)
+  width, workspaceHeight = 760, 600
+  views.workspace.layoutChanged()
+  assert(views.workspace.orientation == 0 and views.splitter.visibility == 8 and views.inspector.params.width == 342)
+  width = 400
+  views.workspace.layoutChanged()
+  assert(views.splitter.visibility == 0 and views.canvas.params.height == 404 and ratioWrites == 1)
+  assert(views.canvas.children[2] == canvas and opened == 1, "Resizing reuses the live preview")
+  local function find(view, key)
+    if view.text == key then return view end
+    for _, child in ipairs(view.children) do
+      local found = find(child, key)
+      if found then return found end
+    end
+  end
+  local inspector = views.properties
+  assert(find(inspector, "layout_helper_prop_width") and find(inspector, "layout_helper_size_fill"))
+  assert(not find(inspector, "maxLines"))
+  find(inspector, "layout_helper_more_properties").onClick()
+  assert(find(inspector, "maxLines") and screen.getDraft().extraProperties)
+  find(inspector, "layout_helper_reset").onClick()
+  assert(reset == "layout_width", "localized labels never change the source property key")
+  local function propertyAction(view, label)
+    if view.id == "editValue" and find(view, label) then return view end
+    for _, child in ipairs(view.children) do
+      local match = propertyAction(child, label)
+      if match then return match end
+    end
+  end
+  assert(propertyAction(inspector, "layout_helper_open_string")).onClick()
+  assert(resource == "text")
+  assert(propertyAction(inspector, "Editable hint")).onClick()
+  assert(inputField.inputType == 0x20001 and inputField.minLines == 2 and inputField.maxLines == 5)
+  find(inspector, "layout_helper_cancel_value").onClick()
+  reviewItem.onMenuItemClick()
+  assert(reviewed == 1)
+end
+print("PASS the screen starts with Run, shows common properties and one Save, and exposes optional review in the menu")
 print("ALL-PASS")

@@ -56,8 +56,9 @@ local leaveGuard = LeaveGuard.new({
   end,
 })
 
--- 作为编辑器路由页直接启动时的工程目录参数（首页打开工程时传入）
-local launchProject = tostring(select(1, ...) or "")
+-- 首页打开工程时传入目录，「创建后打开」额外传入入口文件。
+local launchProject, launchEntry = ...
+launchProject = tostring(launchProject or "")
 
 local SHOW_AS_ACTION_NEVER = 0
 local SHOW_AS_ACTION_IF_ROOM = 1
@@ -198,6 +199,19 @@ function onCreate()
     end
   end)
 
+  -- A newly created workspace opens its entry file. A restored active file
+  -- still takes precedence when this Activity is recreated with the same arguments.
+  if launchEntry == launchProject .. "/main.lua" and tostring(Bean.Path.this_dir) == launchProject
+      and EditorUtil.currentFile() == "" then
+    if File(launchEntry).isFile() then
+      EditorUtil.fromRecy = true
+      EditorUtil.load(launchEntry)
+      if EditorUtil.currentFile() ~= launchEntry then Actions.snack(res.string.navigation_file_failed) end
+    else
+      Actions.snack(res.string.navigation_file_missing)
+    end
+  end
+
   -- 权限门禁已迁至首页；编辑器直达时仅做轻提示（文件操作会失败但不阻塞界面）
   if not this.checkStoragePermission() then
     Actions.snack(res.string.need_manage_permission)
@@ -227,11 +241,16 @@ local function handleNavAction(action, path)
     return false, "file_failed"
   end
   if (action == "open_file" or action == "open_init") and type(path) == "string" and path ~= "" then
+    local line
+    if action == "open_init" then path, line = ActivityUtil.initSourceTarget(path) end
     if not File(path).isFile() then return false, "file_missing" end
     EditorUtil.fromRecy = true
     EditorUtil.load(path)
     -- load is an old void API; verify the actual binding, not its return value.
-    if EditorUtil.currentFile() == path then return true end
+    if EditorUtil.currentFile() == path then
+      if line then EditorUtil.goToSourceLine(line) end
+      return true
+    end
     return false, "file_failed"
   end
   -- 会话中心回传：打开指定会话（必要时先切换工程）
@@ -344,9 +363,12 @@ function onResume()
   Init.initFunctionTab()
   Init.applyTabletMode()
   EditorUtil.applyEditorPrefs()
+  EditorUtil.refreshCleanInit()
   local mutations = package.loaded["mods.agent.AgentChat"] and package.loaded["mods.files.FileMutationService"]
   local ok, err = pcall(McpEditorBridge.register, mutations)
   if not ok then Actions.snack(tostring(err)) end
+  local mcpPanel = package.loaded["mods.mcp.ServerUi"]
+  if mcpPanel then mcpPanel.refresh() end
   pcall(function() activity.invalidateOptionsMenu() end)
   if pauseSaveFailed then
     Actions.snack(res.string.save_fail)
@@ -356,13 +378,16 @@ function onResume()
 end
 
 -- 子页 this.result / ActivityUtil.finishWith 回传
-function onResult(name, action, path, requestId, version, value)
+function onResult(name, action, path, requestId, version, value, language, displayed)
   -- Layout workspace results are tied to its launch, independent of pending navigation.
   if action == "apply_layout_edit" then
     return Actions.applyLayoutEdit(name, path, requestId, version, value)
   end
   if action == "layout_source_location" then
     return Actions.openLayoutSource(name, path, requestId, version, value)
+  end
+  if action == "layout_string_location" then
+    return Actions.openLayoutString(name, path, requestId, version, value, language, displayed)
   end
   if requestId and completedRequests[requestId] then return true end
   local pending = ActivityUtil.peekPending()
@@ -395,6 +420,8 @@ function onConfigurationChanged(config)
 end
 
 function onDestroy()
+  local mcpPanel = package.loaded["mods.mcp.ServerUi"]
+  if mcpPanel then mcpPanel.dismiss() end
   McpEditorBridge.unregister()
   pcall(function()
     require("mods.agent.ChatUI").saveCurrentConversation()
@@ -479,6 +506,7 @@ function onCreateOptionsMenu(menu)
 
   local projectMenu = menu.addSubMenu(res.string.project .. "…")
   addItem(projectMenu, res.string.build, Actions.openBuild, nil, icon("build"))
+  addItem(projectMenu, res.string.mcp_title, Actions.openMcpConnection, nil, icon("ic_command"))
   addItem(projectMenu, res.string.create_project, Actions.createProject, nil, icon("add_box"))
   addItem(projectMenu, res.string.project_settings, Actions.openProjectSettings, nil, icon("settings"))
   addItem(projectMenu, res.string.backup, Actions.backupCurrentProject, nil, icon("backup"))

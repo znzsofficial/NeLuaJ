@@ -3,12 +3,17 @@ package com.androlua.layout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.luaj.LuaTable
 import org.luaj.LuaValue
 import org.luaj.lib.jse.JsePlatform
+import java.io.File
 
 class LayoutEditorSourceTest {
+    @get:Rule val temporary = TemporaryFolder()
+
     private fun checked(report: LuaTable): LuaTable {
         assertTrue(report["error"].tojstring(), report["ok"].toboolean())
         return report
@@ -27,6 +32,43 @@ class LayoutEditorSourceTest {
 
     private fun edit(source: String, path: String, key: String, value: LuaValue?): String =
         text(checked(LayoutEditorSource.edit(source, path, key, value))["text"])
+
+    @Test fun reportsDirectResourceReferencesButKeepsThemReadOnly() {
+        val source = """return {TextView, text = res.string.title, hint = res.string['entry_hint'],
+            contentDescription = res.string.title .. '!', customStyle = themeRule(), lineSpacingExtra = '4dp'}"""
+        val fields = nodes(source)["root"]["fields"]
+        assertEquals("title", fields["text"]["stringResource"].tojstring())
+        assertEquals("entry_hint", fields["hint"]["stringResource"].tojstring())
+        assertFalse(fields["text"]["editable"].toboolean())
+        assertTrue(fields["contentDescription"]["stringResource"].isnil())
+        assertEquals(source.replace("'4dp'", "'8dp'"), edit(source, "root", "lineSpacingExtra", utf8("8dp")))
+    }
+
+    @Test fun locatesTheDisplayedStringInItsLocaleOrBaseFileWithoutRunningLua() {
+        val project = temporary.newFolder("project").canonicalFile
+        val strings = project.resolve("res/string").apply { mkdirs() }
+        val base = strings.resolve("init.lua").apply { writeText("title = 'Default'\nhint = 'Type here'\n") }
+        val locale = strings.resolve("zh-rTW.lua").apply {
+            writeText("--[[\r\ntitle = 'comment'\r\n]]\r\nfunction unused() title = 'not global' end\r\ntitle = '送出'\r\n")
+        }
+        fun locate(key: String, value: String, language: String = "zh-rTW") =
+            LayoutStringSource.locate(project.path, language, key, value)
+
+        val translated = locate("title", "送出")
+        assertEquals(locale.path, translated["path"].tojstring())
+        assertEquals(5, translated["line"].toint())
+        assertTrue(translated["version"].isstring())
+        val inherited = locate("hint", "Type here")
+        assertEquals(base.path, inherited["path"].tojstring())
+        assertEquals(2, inherited["line"].toint())
+        assertTrue(locate("title", "Default").isnil())
+        assertTrue(locate("title", "Default", "../private").isnil())
+
+        locale.writeText("title = should_not_run()\n")
+        assertTrue(locate("title", "送出").isnil())
+        locale.writeText("title = 'Previous'\ntitle = '送出'\n")
+        assertTrue(locate("title", "送出").isnil())
+    }
 
     @Test fun editsOnlyTheChildValueAlongsideImportsStylesFunctionsAndRequiredLayouts() {
         val source = """
@@ -197,6 +239,19 @@ class LayoutEditorSourceTest {
         for (flag in listOf("", ", true", ", false")) {
             val concise = "local Screen = require('app.screen'); return Screen.wrap({TextView}$flag)"
             assertTrue(checked(LayoutEditorSource.inspect(concise))["wrapped"].toboolean())
+        }
+    }
+
+    @Test fun blankAndFormTemplateLayoutsSupportPlainSourceEdits() {
+        val assets = sequenceOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
+        for (id in listOf("blank", "form")) {
+            val source = File(assets, "templates/$id/files/res/layout/main.lua.tpl").readText()
+            val inspected = checked(LayoutEditorSource.inspect(source))
+            val content = "root/2"
+            assertTrue(id, inspected["wrapped"].isnil())
+            assertTrue(id, inspected["nodes"][content]["canEditChildren"].toboolean())
+            val updated = edit(source, content, "padding", LuaValue.valueOf("24dp"))
+            assertEquals(id, "24dp", nodes(updated)[content]["fields"]["padding"]["value"].tojstring())
         }
     }
 

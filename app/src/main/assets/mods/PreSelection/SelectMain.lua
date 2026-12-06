@@ -227,10 +227,10 @@ function _M.addView(text, view, list, id)
         clickable = true,
         focusable = true,
         textStyle = "bold",
-        TextSize = "5sp",
+        textSize = "5sp",
         paddingLeft = '10dp',
         paddingRight = '10dp',
-        BackgroundResource = rippleRes,
+        backgroundResource = rippleRes,
         text = text,
         onClick = function(v)
           local popupMenu = PopupMenu(activity, v)

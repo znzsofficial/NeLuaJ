@@ -186,20 +186,15 @@ public class LuaService extends Service
     }
 
     private void initENV() {
-        if (!new File(luaDir + "/init.lua").exists()) return;
+        File file = new File(luaDir, "init.lua");
+        if (!file.exists()) return;
 
         try {
-            LuaTable env = new LuaTable();
-            globals.loadfile("init.lua", env).call();
-
-            LuaValue debug = env.get("debugmode");
-            if (debug.isboolean()) setDebug(debug.toboolean());
-            debug = env.get("debug_mode");
-            if (debug.isboolean()) setDebug(debug.toboolean());
-            LuaValue theme = env.get("theme");
-            if (theme.isint()) setTheme(theme.toint());
-            else if (theme.isstring())
-                setTheme(android.R.style.class.getField(theme.tojstring()).getInt(null));
+            ProjectInitRuntime config = ProjectInitRuntime.load(globals, file.getAbsolutePath());
+            Boolean debuggable = config.getDebuggable();
+            if (debuggable != null) setDebug(debuggable);
+            Integer theme = config.themeResource();
+            if (theme != null) setTheme(theme);
         } catch (Exception e) {
             sendMsg(e.getMessage());
         }

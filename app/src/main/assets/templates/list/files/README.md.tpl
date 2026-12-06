@@ -6,10 +6,10 @@
 Open the project root, run `main.lua`, then package/install an APK to verify standalone operation.
 
 ## 结构 / Structure
-- `main.lua`: add, complete and delete handlers; empty state; storage failure messages. UI updates only after a successful save; failed adds keep the typed text.
+- `main.lua`: opens the checklist with `Screen.show("res.layout.main")`, then handles add, complete and delete actions. The list reflects successful saves; failed adds keep the typed text.
 - `app/tasks.lua`: JSON array in private Android SharedPreferences, named with this project's package plus `.checklist`. JSON is parsed as data, never executed as Lua.
 - `res/layout/main.lua`: scrollable input and task list. This teaching example is limited to 100 tasks of 120 Unicode characters each; move to RecyclerView/database for a larger list.
-- `app/screen.lua`: included theme-aware page shell, no IDE modules required.
+- `app/screen.lua`: included theme-aware page shell; the default title is `res.string.app_title`.
 - `res/string/{init,zh,en}.lua`: title and localized messages. `init.lua` holds the package, permissions, app name and theme; update both app name and string title when renaming. Change layout colors with theme attributes.
 
 ## 数据 / Data

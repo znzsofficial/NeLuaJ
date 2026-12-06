@@ -77,5 +77,26 @@ local before = #calls
 text, ok = captured.platformExecute("layout_check", {})
 assert(ok == false and #calls == before)
 print("PASS real AgentChat dispatch returns structured status without running layout source")
+
+-- Builder handoff validates the saved root config without running it.
+Bean = { Path = { this_dir = "/Projects/Demo/src", app_root_pro_dir = "/Projects" },
+  Project = { this_project = "Demo" } }
+file = { exists = function(path) return path == "/Projects/Demo" or path == "/Projects/Demo/init.lua" end }
+LuaFileUtil = { loadLua = function() error("build handoff must not evaluate init.lua") end }
+local saved, reads = false, 0
+EditorUtil = { currentFile = function() return "/Projects/Demo/init.lua" end,
+  save = function() return saved end }
+package.loaded["mods.project.InitLuaUtil"] = { open = function(path)
+  assert(saved and path == "/Projects/Demo")
+  reads = reads + 1
+  return { ok = false, issue = { detail = "init.lua:3:12: ver_name: Use a literal value" } }
+end }
+local ready, reason = captured.prepareBuildEditor()
+assert(not ready and reads == 0 and reason:find("保存冲突", 1, true))
+saved = true
+local build = assert(captured.prepareBuildEditor())
+text, ok = captured.platformExecute("build_project", { path = build.path })
+assert(not ok and reads == 1 and text:find("init.lua:3:12: ver_name", 1, true))
+
 -- File write error propagation is covered through ToolExecutor and FileMutationService.
 print("ALL-PASS")

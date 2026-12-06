@@ -46,6 +46,9 @@ class LayoutToolsTest {
         assertTrue(codes(known).toString(), known["complete"].toboolean())
         assertTrue("WRONG_PARENT" in codes(check("return {LinearLayout,{TextView,layout_x=0}}")))
         assertFalse(check("return {CoordinatorLayout,{View,layout_anchorGravity='bottom|end'}}")["hasErrors"].toboolean())
+        val drawer = check("return {DrawerLayout,{LinearLayout,layout_gravity='start'}}")
+        assertFalse(codes(drawer).toString(), drawer["hasErrors"].toboolean())
+        assertTrue(codes(drawer).toString(), drawer["complete"].toboolean())
     }
 
     @Test fun valuesAndUnitsAreValidatedPerProperty() {

@@ -21,13 +21,24 @@ local function contains(list, value)
   return false
 end
 
+function M.themeFamily(manifest, themeName)
+  if not Theme.find(themeName) then return nil, "unknown theme" end
+  local family = Theme.isCompat(themeName) and "compat"
+    or Theme.isMaterialComponent(themeName) and "mc"
+    or Theme.isDynamic(themeName) and "dynamic" or "m3"
+  if not contains(manifest.themeFamilies, family) then
+    return nil, "template does not support theme family: " .. family
+  end
+  return family
+end
+
 local keywords = {}
 for word in ("abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for goto if implements import instanceof int interface long native new package private protected public return short static strictfp super switch synchronized this throw throws transient try void volatile while true false null _"):gmatch("%S+") do keywords[word] = true end
 
 function M.packageName(value)
   if type(value) ~= "string" or not value:find(".", 1, true) or value:find("..", 1, true) or value:match("^%.") or value:match("%.$") then return false end
   for segment in value:gmatch("[^.]+") do
-    if not segment:match("^[A-Za-z_][A-Za-z_0-9]*$") or keywords[segment] then return false end
+    if not segment:match("^[A-Za-z][A-Za-z0-9_]*$") or keywords[segment] then return false end
   end
   return true
 end
@@ -47,9 +58,8 @@ function M.validate(options, manifest)
   assert(root:sub(1, 1) == "/" or root:match("^[A-Za-z]:/"), "rootPath must be absolute")
   for part in root:gmatch("[^/]+") do assert(part ~= "." and part ~= "..", "rootPath must not contain traversal") end
   local theme = options.themeName or Theme.DEFAULT
-  assert(Theme.find(theme), "unknown theme")
-  local family = Theme.isCompat(theme) and "compat" or (Theme.isMaterialComponent(theme) and "mc" or (Theme.isDynamic(theme) and "dynamic" or "m3"))
-  assert(contains(manifest.themeFamilies, family), "template does not support theme family: " .. family)
+  local family, themeError = M.themeFamily(manifest, theme)
+  assert(family, themeError)
   local defaults = manifest.defaults or {}
   local function boolean(key, fallback)
     local value = options[key]

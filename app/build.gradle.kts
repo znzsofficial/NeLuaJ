@@ -73,6 +73,7 @@ android {
     androidResources {
         localeFilters.addAll(listOf(
             "en", "en-rAU", "en-rCA", "en-rGB", "en-rIN", "en-rXC",
+            "ja",
             "zh", "zh-rCN", "zh-rHK", "zh-rTW",
         ))
     }

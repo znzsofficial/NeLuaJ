@@ -10,7 +10,6 @@ import "vinx.material.textfield.MaterialTextField"
 import "com.google.android.material.chip.Chip"
 import "com.google.android.material.card.MaterialCardView"
 import "com.google.android.material.materialswitch.MaterialSwitch"
-import "com.google.android.material.divider.MaterialDivider"
 
 local ColorUtil = this.themeUtil
 local primary = ColorUtil.getColorPrimary()
@@ -112,6 +111,7 @@ local function outlineBtn(id, text)
     text = text,
     layout_width = "match",
     layout_height = "wrap",
+    layout_marginBottom = "8dp",
     minHeight = "48dp",
     paddingTop = "12dp",
     paddingBottom = "12dp",
@@ -258,6 +258,18 @@ return {
         textColor = onVar,
         layout_marginBottom = "4dp",
       },
+      {
+        MaterialTextView,
+        id = "ps_init_status",
+        layout_width = "match",
+        layout_height = "wrap",
+        layout_marginBottom = "6dp",
+        textSize = "14sp",
+        textColor = "?attr/colorError",
+        accessibilityLiveRegion = 1,
+        visibility = 8,
+      },
+      outlineBtn("ps_open_init", res.string.project_open_init),
       field("ps_app_name", res.string.project_app_name_hint, "0dp"),
       field("ps_package", res.string.project_package_hint),
       {
@@ -472,16 +484,10 @@ return {
           layout_width = "match",
           paddingTop = "2dp",
           paddingBottom = "2dp",
-          optionRow(res.string.project_debug_mode, res.string.project_debug_mode_desc, "ps_debug", true),
+          optionRow(res.string.project_debug_mode, res.string.project_debug_mode_desc, "ps_debug", false),
         },
       },
 
-      {
-        MaterialDivider,
-        layout_marginTop = "16dp",
-        layout_marginBottom = "8dp",
-      },
-      outlineBtn("ps_open_init", res.string.project_open_init),
     },
   },
   {

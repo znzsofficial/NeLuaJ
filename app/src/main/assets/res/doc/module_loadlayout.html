@@ -39,8 +39,9 @@ loadlayout(layout, env, FrameLayout.LayoutParams)  -- 可选：根 LayoutParams 
 }
 </code></pre>
 <h2>在布局助手里预览和修改</h2>
-<p>在编辑器打开布局文件，点「布局助手」，然后选择「运行工程预览」。这个按钮会执行项目布局和资源代码。切到编辑后可按名称或 ID 搜索控件，从画布或控件树选中控件、改属性并撤销或重做。可定位的子表支持增删、上下移动和复制源码；绝对布局子项支持拖动及缩放。</p>
-<p>改完点「保存到源文件」直接回到编辑器，也可以先点「查看差异」。助手只改能明确定位的范围。源文件已经变化时可以复制草稿后合并；写入失败后草稿仍可恢复。旧构造或不可定位的布局可尝试「兼容编辑」，其中的剪贴板导出不覆盖源文件。</p>
+<p>在编辑器打开布局文件，点「布局助手」→「运行工程预览」执行项目布局和资源代码。有可编辑控件时会直接进入编辑。点画布上的控件，或从「控件树」选中它；先改文字、宽高等常用项，需要时展开「更多属性」。改属性后可以撤销或重做。「控件操作」支持可定位子表的增删、重排与复制；绝对布局子项可拖动或缩放。</p>
+<p>上下分栏时，可拖动中间的分隔柄调整空间。文字来自 <code>res.string</code> 时，点「打开文案资源」可在编辑器定位当前语言的定义；属性中原来的引用会保留。</p>
+<p>改完点「保存到源文件」回到编辑器；右上角菜单提供「查看差异」和「兼容编辑」。助手只改能明确定位的范围，源文件已经变化时可复制草稿后合并。兼容编辑可把布局导出到剪贴板。</p>
 <h2>参数说明</h2>
 <div class="table-wrapper"><table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>layout</code></td><td><code>LuaTable</code></td><td>布局表，或可被 <code>require</code> 得到的布局表</td></tr><tr><td><code>env</code></td><td><code>LuaTable</code></td><td>可选。绑定 <code>id</code> 对应 View 的表，常用 <code>_G</code> 或局部 <code>binding</code></td></tr><tr><td><code>params</code></td><td><code>ViewGroup.LayoutParams</code> 类</td><td>可选。指定根视图 LayoutParams 类型</td></tr></tbody></table></div>
 <pre><code class="language-lua">local binding = {}
@@ -50,6 +51,7 @@ print(binding.title) -- id = "title" 的 View
 <h2>常用属性</h2>
 <div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>id</code></td><td>设置 View ID，并写入绑定表</td><td><code>id = "button"</code></td></tr><tr><td><code>layout_width</code> / <code>layout_height</code></td><td>宽高</td><td><code>"match"</code>, <code>"wrap"</code>, <code>"120dp"</code>, <code>"50%"</code></td></tr><tr><td><code>padding</code> / <code>paddingLeft</code> / <code>paddingStart</code> 等</td><td>内边距（含 RTL Start/End）</td><td><code>paddingStart = "16dp"</code></td></tr><tr><td><code>layout_margin</code> / <code>layout_marginStart</code> 等</td><td>外边距（含 RTL Start/End）</td><td><code>layout_marginEnd = "8dp"</code></td></tr><tr><td><code>text</code> / <code>hint</code> / <code>textSize</code></td><td>文本属性</td><td><code>text = "OK"</code>, <code>textSize = "14sp"</code></td></tr><tr><td><code>textStyle</code></td><td>文字样式</td><td><code>"bold"</code>, <code>"italic"</code>, <code>"bold|italic"</code></td></tr><tr><td><code>background</code></td><td>背景颜色、Drawable 或图片路径</td><td><code>"#FF0000"</code>, <code>drawable</code>, <code>"bg.png"</code></td></tr><tr><td><code>src</code></td><td>图片源（见下方「src / @drawable」专节）</td><td><code>"@drawable/ic_home"</code>, <code>res.drawable("save", color)</code>, URL</td></tr><tr><td><code>items</code></td><td>ListView/Spinner 简单字符串列表</td><td><code>{ "A", "B" }</code></td></tr><tr><td><code>pages</code> / <code>pagesWithTitle</code></td><td>ViewPager 页面</td><td><code>{ page1, page2 }</code></td></tr>
 <tr><td><code>visibility</code></td><td><code>visible</code> / <code>invisible</code> / <code>gone</code> 或 int</td><td><code>"gone"</code></td></tr>
+<tr><td><code>contentDescription</code> / <code>tooltipText</code></td><td>无障碍描述与长按提示，文本按原样使用</td><td><code>"Debug | Release"</code>、<code>"Progress 100%"</code></td></tr>
 <tr><td><code>singleLine</code> / <code>maxLines</code> / <code>maxLength</code></td><td>TextView 文本约束</td><td><code>singleLine = true</code>, <code>maxLines = 3</code></td></tr>
 <tr><td><code>inputType</code> / <code>imeOptions</code></td><td>枚举表解析，支持 <code>|</code></td><td><code>"textMultiLine"</code>, <code>"actionSearch"</code></td></tr>
 <tr><td><code>elevation</code></td><td>View 高度（支持 <code>dp</code>）</td><td><code>"4dp"</code></td></tr>
@@ -65,6 +67,7 @@ print(binding.title) -- id = "title" 的 View
 <tr><td><code>strokeWidth</code> / <code>strokeColor</code></td><td>Card / Button / Chip 描边</td><td><code>"1dp"</code>, <code>"?attr/colorOutlineVariant"</code></td></tr>
 </tbody></table></div>
 <p>尺寸字符串支持 <code>dp</code>、<code>sp</code>、<code>px</code>、<code>pt</code>、<code>in</code>、<code>mm</code>，以及 <code>%</code>、<code>%w</code>、<code>%h</code>。</p>
+<p>编辑框需要多行时，在 <code>inputType</code> 中包含 <code>textMultiLine</code>。若同时要限制可见行数，在 <code>loadlayout</code> 返回后对编辑框调用 <code>setMaxLines</code>，避免切换输入模式重置上限。</p>
 
 <h2>src 图片</h2>
 <p>给 <code>ImageView</code> / <code>AppCompatImageView</code> 设图。工具栏、列表图标<strong>推荐</strong>用 <code>res.drawable</code> 一次完成「找图 + 上色」。</p>

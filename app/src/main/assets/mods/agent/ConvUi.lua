@@ -17,7 +17,6 @@ local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local ScrollView = luajava.bindClass("android.widget.ScrollView")
 local EditText = luajava.bindClass("android.widget.EditText")
 local GradientDrawable = luajava.bindClass("android.graphics.drawable.GradientDrawable")
-local Typeface = luajava.bindClass("android.graphics.Typeface")
 
 local ColorUtil = this.themeUtil
 local ColorPrimary = ColorUtil.primary.main
@@ -81,25 +80,23 @@ local function convColor(name)
   return CONV_COLORS[(h % #CONV_COLORS) + 1]
 end
 
-local function makeAvatar(name, sizeDp)
-  local size = dp(sizeDp)
-  local tv = MaterialTextView(activity)
+local function roundedBackground(color, radiusDp)
+  local shape = GradientDrawable()
+  if radiusDp then shape.setCornerRadius(dp(radiusDp))
+  else shape.setShape(GradientDrawable.OVAL) end
+  shape.setColor(color)
+  return shape
+end
+
+local function avatarLayout(name, sizeDp)
   local s = tostring(name or "?")
   local ok, first = pcall(function() return utf8.sub(s, 1, 1) end)
   if not ok or first == nil or first == "" then
-    first = s:sub(1, 1) or "?"
+    first = s:match("[\0-\127\192-\255][\128-\191]*") or "?"
   end
-  tv.setText(first)
-  tv.setTextSize(16)
-  tv.setTextColor(0xffffffff)
-  tv.setGravity(17)
-  tv.setTypeface(Typeface.DEFAULT, 1)
-  local gd = GradientDrawable()
-  gd.setShape(GradientDrawable.OVAL)
-  gd.setColor(convColor(name))
-  tv.setBackground(gd)
-  tv.setLayoutParams(LinearLayout.LayoutParams(size, size))
-  return tv
+  local side = sizeDp .. "dp"
+  return { MaterialTextView, text = first, textSize = "16sp", textColor = 0xffffffff, textStyle = "bold",
+    gravity = "center", layout_width = side, layout_height = side, background = roundedBackground(convColor(name)) }
 end
 
 local function convMetaText(conv)
@@ -148,7 +145,14 @@ end
 
 local function buildConvRow(conv, isCurrent, onClick)
   local name = convName(conv)
-  local rowViews = {}
+  local badgeText, badgeColor, badgeBackground
+  if isCurrent then
+    badgeText, badgeColor = S.ai_current, ColorOnPrimary
+    badgeBackground = roundedBackground(ColorPrimary, 12)
+  elseif conv.running then
+    badgeText, badgeColor = S.ai_conv_running, ColorOnErrorContainer
+    badgeBackground = roundedBackground(ColorErrorContainer, 8)
+  end
   local row = loadlayout({
     LinearLayout,
     layout_width = "match",
@@ -158,16 +162,12 @@ local function buildConvRow(conv, isCurrent, onClick)
     clickable = true,
     focusable = true,
     layout_marginBottom = "8dp",
+    background = roundedBackground(isCurrent and ColorPrimaryContainer or ColorSurfaceContainerLow, 16),
     paddingLeft = "14dp",
     paddingRight = "14dp",
     paddingTop = "10dp",
     paddingBottom = "10dp",
-    {
-      LinearLayout,
-      id = "avatarSlot",
-      layout_width = "wrap",
-      layout_height = "wrap",
-    },
+    avatarLayout(name, 40),
     {
       LinearLayout,
       orientation = "vertical",
@@ -197,46 +197,22 @@ local function buildConvRow(conv, isCurrent, onClick)
     },
     {
       MaterialTextView,
-      id = "badge",
+      text = badgeText,
+      textColor = badgeColor,
+      background = badgeBackground,
       textSize = "11sp",
       gravity = "center",
       singleLine = true,
       visibility = (isCurrent or conv.running) and VISIBLE or GONE,
       layout_width = "wrap",
       layout_height = "wrap",
-      minWidth = dp(38),
+      minWidth = "38dp",
       paddingLeft = "8dp",
       paddingRight = "8dp",
       paddingTop = "3dp",
       paddingBottom = "3dp",
     },
-  }, rowViews, LinearLayout.LayoutParams)
-
-  local bg = GradientDrawable()
-  bg.setCornerRadius(dp(16))
-  bg.setColor(isCurrent and ColorPrimaryContainer or ColorSurfaceContainerLow)
-  row.setBackground(bg)
-
-  rowViews.avatarSlot.addView(makeAvatar(name, 40))
-
-  local badge = rowViews.badge
-  if isCurrent then
-    badge.setText(S.ai_current)
-    badge.setTextColor(ColorOnPrimary)
-    -- 圆角矩形而非 OVAL：OVAL 会随视图宽高变形（窄视图 = 竖椭圆）
-    local bbg = GradientDrawable()
-    bbg.setCornerRadius(dp(12))
-    bbg.setColor(ColorPrimary)
-    badge.setBackground(bbg)
-  elseif conv.running then
-    -- 该会话有任务进行中（进程被杀后标记可能残留，仅作提示）
-    badge.setText(S.ai_conv_running)
-    badge.setTextColor(ColorOnErrorContainer)
-    local rbg = GradientDrawable()
-    rbg.setCornerRadius(dp(8))
-    rbg.setColor(ColorErrorContainer)
-    badge.setBackground(rbg)
-  end
+  }, {}, LinearLayout.LayoutParams)
 
   row.setOnClickListener(function() if onClick then onClick() end end)
   return row
@@ -245,8 +221,7 @@ end
 local function buildManagerRow(conv, render)
   local name = convName(conv)
   local convId = conv and conv.id
-  local rowViews = {}
-  local row = loadlayout({
+  return loadlayout({
     LinearLayout,
     layout_width = "match",
     layout_height = "wrap",
@@ -257,12 +232,7 @@ local function buildManagerRow(conv, render)
     paddingRight = "12dp",
     paddingTop = "8dp",
     paddingBottom = "8dp",
-    {
-      LinearLayout,
-      id = "avatarSlot",
-      layout_width = "wrap",
-      layout_height = "wrap",
-    },
+    avatarLayout(name, 36),
     {
       LinearLayout,
       orientation = "vertical",
@@ -343,10 +313,7 @@ local function buildManagerRow(conv, render)
         },
       },
     },
-  }, rowViews, LinearLayout.LayoutParams)
-
-  rowViews.avatarSlot.addView(makeAvatar(name, 36))
-  return row
+  }, {}, LinearLayout.LayoutParams)
 end
 
 --- 会话列表（按最近更新排序）；空列表时直接新建

@@ -85,8 +85,8 @@ local function createSymbolButton(symbol, textSize)
       gravity = "center",
       clickable = true,
       focusable = true,
-      TextSize = textSize .. "sp",
-      BackgroundResource = rippleRes,
+      textSize = textSize .. "sp",
+      backgroundResource = rippleRes,
       text = symbol,
       onClick = function()
         pasteSymbol(symbol)

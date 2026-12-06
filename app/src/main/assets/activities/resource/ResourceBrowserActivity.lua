@@ -1,5 +1,6 @@
 require "mods.bootstrap"
 import "android.content.Context"
+import "android.view.View"
 import "android.widget.LinearLayout"
 import "android.widget.ImageView"
 import "android.widget.Toast"
@@ -7,7 +8,6 @@ import "android.graphics.drawable.ColorDrawable"
 import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.card.MaterialCardView"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
-import "com.google.android.material.chip.Chip"
 import "android.text.SpannableString"
 import "android.text.style.ForegroundColorSpan"
 import "android.widget.ArrayAdapter"
@@ -21,9 +21,13 @@ local utf8 = utf8
 
 local ColorUtil = this.themeUtil
 local primaryColor = ColorUtil.ColorPrimary
-local secondaryColor = ColorUtil.ColorSecondary
+local UI = require "mods.ui.Components"
+local views = {}
+local content = loadlayout(res.layout.resource_browser, views)
+local sourceChipGroup, subClassChipGroup = views.sourceChipGroup, views.subClassChipGroup
+local searchEdit, resourceList = views.searchEdit, views.resourceList
 
-this.setContentView(loadlayout(res.layout.resource_browser))
+this.setContentView(content)
 .setTitle(res.string.resource_browser)
 .getSupportActionBar()
 .setElevation(0)
@@ -79,6 +83,7 @@ local currentSource = nil
 local currentSubClassName = nil
 local currentFields = {}
 local initialized = false
+local onSubClassChipChanged
 
 local function copyText(content)
   activity.getSystemService(Context.CLIPBOARD_SERVICE).setText(tostring(content))
@@ -141,12 +146,15 @@ end
 
 -- 刷新字段列表
 local function refreshFieldList()
-  if not currentSubClassName then
-    return
-  end
-  currentFields = getFieldList(currentSource.rClass, currentSubClassName)
+  currentFields = currentSubClassName and getFieldList(currentSource.rClass, currentSubClassName) or {}
   renderFieldList(currentFields)
   searchEdit.Hint = #currentFields .. " " .. res.string.resource_items
+end
+
+local function addFilterChip(group, label)
+  local chip = loadlayout(UI.choiceChip { text = label, props = { textSize = "12sp", checkedIconVisible = false } }, {})
+  group.addView(chip)
+  return chip
 end
 
 -- 刷新子类 ChipGroup
@@ -157,12 +165,7 @@ local function refreshSubClassChips()
   currentSubClassName = nil
   local names = getSubClassNames(currentSource.rClass)
   for i, name in ipairs(names) do
-    local chip = Chip(activity)
-    chip.setText(name)
-    chip.setCheckable(true)
-    chip.setCheckedIconVisible(false)
-    chip.setTextSize(0, this.spToPx(12))
-    subClassChipGroup.addView(chip)
+    local chip = addFilterChip(subClassChipGroup, name)
     if i == 1 then
       chip.setChecked(true)
       currentSubClassName = name
@@ -170,23 +173,24 @@ local function refreshSubClassChips()
   end
   -- 恢复监听
   subClassChipGroup.setOnCheckedStateChangeListener(onSubClassChipChanged)
-  if currentSubClassName then
-    refreshFieldList()
-  end
+  refreshFieldList()
 end
 
 -- 详情弹窗
 local function showFieldDetail(fieldInfo)
+  local detail = {}
   local detailLayout = {
     LinearLayout,
-    orientation = "1",
+    orientation = "vertical",
+    layout_width = "match",
+    layout_height = "wrap",
     padding = "20dp",
     {
       MaterialCardView,
       id = "colorPreview",
       layout_height = "28dp",
-      layout_width = "-1",
-      Visibility = 8,
+      layout_width = "match",
+      visibility = "gone",
     },
     {
       ImageView,
@@ -194,7 +198,7 @@ local function showFieldDetail(fieldInfo)
       layout_height = "88dp",
       layout_width = "88dp",
       layout_gravity = "center",
-      Visibility = 8,
+      visibility = "gone",
     },
     {
       MaterialTextView,
@@ -207,7 +211,7 @@ local function showFieldDetail(fieldInfo)
 
   local dialog = MaterialAlertDialogBuilder(this)
   dialog.setTitle(fieldInfo.name)
-  dialog.setView(loadlayout(detailLayout))
+  dialog.setView(loadlayout(detailLayout, detail))
 
   local valueLabel = "ID"
   local displayValue = fieldInfo.value
@@ -215,19 +219,22 @@ local function showFieldDetail(fieldInfo)
   -- 根据子类类型做特殊展示
   if currentSubClassName == "color" then
     try
-      local colorValue = activity.getResources().getColor(tonumber(fieldInfo.value))
+      local colorValue = activity.getColor(tonumber(fieldInfo.value))
       displayValue = tostring(colorValue)
-      colorPreview.setVisibility(1)
-      colorPreview.BackgroundColor = colorValue
+      detail.colorPreview.setCardBackgroundColor(colorValue)
+      detail.colorPreview.setVisibility(View.VISIBLE)
       valueLabel = res.string.resource_color
      catch
     end
   elseif currentSubClassName == "drawable" then
     try
-      drawablePreview.setVisibility(1)
-      drawablePreview.setBackground(activity.getResources().getDrawable(tonumber(fieldInfo.value)))
-      displayValue = fieldInfo.fullRef
-      valueLabel = res.string.resource_drawable
+      local drawable = activity.getDrawable(tonumber(fieldInfo.value))
+      if drawable then
+        detail.drawablePreview.setImageDrawable(drawable)
+        detail.drawablePreview.setVisibility(View.VISIBLE)
+        displayValue = fieldInfo.fullRef
+        valueLabel = res.string.resource_drawable
+      end
      catch
     end
   elseif currentSubClassName == "string" then
@@ -244,7 +251,7 @@ local function showFieldDetail(fieldInfo)
     end
   end
 
-  detailText.setText(fieldInfo.fullRef .. "\n\n" .. valueLabel .. ": " .. displayValue)
+  detail.detailText.setText(fieldInfo.fullRef .. "\n\n" .. valueLabel .. ": " .. displayValue)
 
   dialog.setPositiveButton(res.string.copy_field, function()
     copyText(fieldInfo.fullRef)
@@ -295,12 +302,7 @@ local function initSourceChips(scannedSources)
   initialized = true
 
   for i, source in ipairs(sources) do
-    local chip = Chip(activity)
-    chip.setText(source.name)
-    chip.setCheckable(true)
-    chip.setCheckedIconVisible(false)
-    chip.setTextSize(0, this.spToPx(12))
-    sourceChipGroup.addView(chip)
+    local chip = addFilterChip(sourceChipGroup, source.name)
     if i == 1 then
       chip.setChecked(true)
     end

@@ -1,5 +1,6 @@
 require "mods.bootstrap"
 import "android.content.Context"
+import "android.view.View"
 import "android.widget.ImageView"
 import "android.widget.LinearLayout"
 import "android.widget.RelativeLayout"
@@ -8,7 +9,6 @@ import "android.graphics.drawable.ColorDrawable"
 import "android.animation.ObjectAnimator"
 import "android.animation.AnimatorSet"
 import "com.androlua.adapter.LuaAdapter"
-import "androidx.cardview.widget.CardView"
 import "com.google.android.material.card.MaterialCardView"
 import "android.text.SpannableString"
 import "android.text.style.ForegroundColorSpan"
@@ -134,27 +134,20 @@ local categoryViews = { aa = aa, bb = bb, cc = cc, dd = dd, ee = ee, ff = ff, gg
 
 local currentCategory   -- 当前选中的分类标签
 local currentList       -- 当前分类的数据列表
+local currentQuery
 local filteredMethods   -- cc 分类的过滤子集
 local modifierList = {} -- 每行对应的修饰符文本
+local renderList
 
 -- 分类按钮点击
 local function onCategoryClick(cardView)
   currentCategory = cardView.Tag
   currentList = classInfo[currentCategory]
 
+  spc.setVisibility(currentCategory == "cc" and View.VISIBLE or View.GONE)
+  sph.setVisibility(currentCategory == "hh" and View.VISIBLE or View.GONE)
   if currentCategory == "cc" then
-    spc.setVisibility(1)
-    sph.setVisibility(8)
-    ed.setWidth(activity.getWidth() / 1.8)
     currentList = filteredMethods or classInfo[currentCategory]
-   elseif currentCategory == "hh" then
-    sph.setVisibility(1)
-    spc.setVisibility(8)
-    ed.setWidth(activity.getWidth() / 1.5)
-   else
-    spc.setVisibility(8)
-    sph.setVisibility(8)
-    ed.setWidth(activity.getWidth())
   end
 
   local anim = AnimatorSet()
@@ -179,7 +172,9 @@ local function onCategoryClick(cardView)
   cardView.setCardBackgroundColor(ColorUtil.getColorSecondaryContainer())
   cardView.setStrokeColor(ColorUtil.getColorSecondary())
 
+  currentQuery = nil
   ed.Text = ""
+  renderList(currentList)
 end
 
 -- 设置分类按钮点击函数和标签
@@ -197,7 +192,7 @@ for k, v in pairs(classInfo) do
     local idx = table.find(categoryNames, k)
     if idx and categoryNames[idx] ~= "hh" then
       local view = categoryViews[categoryNames[idx]]
-      if view then view.setVisibility(8) end
+      if view then view.setVisibility(View.GONE) end
       table.remove(categoryNames, idx)
     end
   end
@@ -219,7 +214,7 @@ local function switchMethodFilter(position, filterName)
    else
     filteredMethods = filtered
   end
-  cc.performClick()
+  if currentCategory == "cc" then cc.performClick() end
 end
 
 -- 切换 R 类资源子类
@@ -230,7 +225,7 @@ local function switchRClass(position, className)
   for _, field in (fields) do
     insert(classInfo.hh, "android.R." .. className .. "." .. field.Name)
   end
-  hh.performClick()
+  if currentCategory == "hh" then hh.performClick() end
 end
 
 -- Spinner 监听
@@ -253,7 +248,7 @@ sph.setOnItemSelectedListener {
 }
 
 -- 渲染列表
-local function renderList(dataList, searchText)
+renderList = function(dataList, searchText)
   -- 提取方法体用于排序
   local function extractBody(raw)
     local lastSpace = 0
@@ -335,14 +330,13 @@ end
 
 -- 搜索框监听
 ed.addTextChangedListener {
-  onTextChanged = function(text, start, before, count)
-    local input = tostring(text)
-    if input:len() <= 2 and ((start == 0 and before == 1 and count == 0) or (start == 0 and before == 0 and count == 1)) then
-      return
-    end
+  onTextChanged = function(text)
+    local searchLower = tostring(text):lower()
+    local query = #searchLower >= 2 and searchLower or nil
+    if not currentList or query == currentQuery then return end
+    currentQuery = query
 
-    local searchLower = input:lower()
-    if searchLower:len() < 2 then
+    if not query then
       renderList(currentList)
      else
       -- cc 分类的快捷搜索别名
@@ -382,7 +376,7 @@ local detailDialogLayout = {
     layout_width = "match",
     layout_marginBottom = "12dp",
     radius = "12dp",
-    Visibility = 8,
+    visibility = "gone",
   },
   {
     ImageView,
@@ -391,19 +385,13 @@ local detailDialogLayout = {
     layout_width = "96dp",
     layout_gravity = "center",
     layout_marginBottom = "12dp",
-    Visibility = 8,
+    visibility = "gone",
   },
   {
     MaterialTextView,
     id = "detailText",
     textSize = "14sp",
     padding = "4dp",
-    textIsSelectable = true,
-  },
-  {
-    MaterialTextView,
-    id = "detailModifier",
-    textSize = "0sp",
     textIsSelectable = true,
   },
 }
@@ -434,9 +422,10 @@ li.onItemClick = function(listView, itemView, position, index)
     end
   }
 
-  dialog.setView(loadlayout(detailDialogLayout))
+  local detail = {}
+  dialog.setView(loadlayout(detailDialogLayout, detail))
+  local detailText = detail.detailText
   dialog.setTitle(modifierText)
-  detailModifier.Text = modifierText
 
   if currentCategory == "aa" or currentCategory == "bb" or currentCategory == "cc"
       or currentCategory == "gg" or currentCategory == "ff" then
@@ -467,21 +456,17 @@ li.onItemClick = function(listView, itemView, position, index)
     end
 
     dialog.setPositiveButton(btnQuerySelected, { onClick = function()
-      local selStart = detailText.getSelectionStart()
-      local selEnd = detailText.getSelectionEnd()
-      local modSelStart = detailModifier.getSelectionStart()
-      local modSelEnd = detailModifier.getSelectionEnd()
-      local selectedField = utf8.sub(fieldText, selStart + 1, selEnd)
-      local selectedModifier = utf8.sub(modifierText, modSelStart + 1, modSelEnd)
-      local combined = selectedField .. selectedModifier
-      if #combined == 0 then
+      local start, stop = detailText.getSelectionStart(), detailText.getSelectionEnd()
+      if start > stop then start, stop = stop, start end
+      if start < 0 or start == stop then
         print("未选择内容")
-       else
-        if pcall(function() luajava.bindClass(combined) end) then
-          activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { combined })
-          return
-        end
-        activity.result({ combined })
+        return
+      end
+      local selected = tostring(detailText.getText().subSequence(start, stop))
+      if pcall(function() luajava.bindClass(selected) end) then
+        activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { selected })
+      else
+        activity.result({ selected })
       end
     end })
   end
@@ -507,22 +492,31 @@ li.onItemClick = function(listView, itemView, position, index)
 
     local valueLabel = res.string.parameter_value
     if currentCategory == "hh" then
-      valueLabel = "资源ID"
-      local rType = sph.getSelectedView().Tag.text.Text
-      if rType == "color" then
-        value = tostring(activity.getResources().getColor(tonumber(value)))
-        colorPreview.setVisibility(1)
-        colorPreview.BackgroundColor = tonumber(value)
-        valueLabel = "色码"
-      elseif rType == "drawable" then
-        drawablePreview.setVisibility(1)
-        detailText.setVisibility(8)
-        drawablePreview.setBackground(activity.getResources().getDrawable(tonumber(value)))
-        value = "ImageView.setBackground(activity.getResources().getDrawable(" .. tonumber(value) .. "))"
-        valueLabel = res.string.method
-      elseif rType == "string" then
-        value = tostring(activity.getResources().getString(tonumber(value)))
-        valueLabel = "字符"
+      valueLabel = "ID"
+      local resourceId = tonumber(value)
+      local rType = tostring(fieldText):match("^android%.R%.([^.]+)%.")
+      if resourceId then
+        try
+          if rType == "color" then
+            local color = activity.getColor(resourceId)
+            detail.colorPreview.setCardBackgroundColor(color)
+            detail.colorPreview.setVisibility(View.VISIBLE)
+            value, valueLabel = tostring(color), res.string.resource_color
+          elseif rType == "drawable" then
+            local drawable = activity.getDrawable(resourceId)
+            if drawable then
+              detail.drawablePreview.setImageDrawable(drawable)
+              detail.drawablePreview.setVisibility(View.VISIBLE)
+              detailText.setVisibility(View.GONE)
+              value = "ImageView.setImageDrawable(activity.getDrawable(" .. resourceId .. "))"
+              valueLabel = res.string.method
+            end
+          elseif rType == "string" then
+            value, valueLabel = tostring(activity.getString(resourceId)), res.string.resource_string
+          end
+        catch
+          -- Keep the raw ID visible and copyable if the preview is unavailable.
+        end
       end
     end
     detailText.setText(fieldText .. "\n\n" .. valueLabel .. ": " .. value)

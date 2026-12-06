@@ -6,9 +6,9 @@
 Run `main.lua` from the project root in NeLuaJ+, then package/install the APK.
 
 ## 路由 / Routing
-- `main.lua` collects an optional message (up to 500 characters).
+- `main.lua` uses `Screen.show("res.layout.main")` with the default title, `res.string.app_title`, and collects an optional message (up to 500 characters).
 - `app/routes.lua` calls the existing `activity.newActivity(absolutePath, { message })` API.
-- `detail.lua` receives `local message = ...` and closes with `activity.finish()`. Android Back also returns to the original page; it does not create a second home page.
+- `detail.lua` uses `Screen.show("res.layout.detail", res.string.detail_title)` to set a separate title. It receives `local message = ...` and closes with `activity.finish()`. Android Back returns to the original page.
 - Both entry files are at project root so resource and `require` lookup have the same base. If moving pages into subdirectories, explicitly revisit those bases rather than importing an IDE route helper.
 - `res/layout/{main,detail}.lua` define the two scrollable layouts. `app/screen.lua` is shipped with this application and handles Toolbar/system ActionBar composition.
 

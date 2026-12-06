@@ -5,6 +5,9 @@ local Util = luajava.kotlinObject("com.nekolaska.io.LuaFileUtil")
 local InitReader = require "mods.project.InitReader"
 local Recent = require "mods.project.RecentProjects"
 local cache = {}
+-- Match the full staging name used by templates/FileWriter.lua.
+local hex4 = "%x%x%x%x"
+local stagingName = "^%.neluaj%-stage%-" .. table.concat({ hex4:rep(2), hex4, hex4, hex4, hex4:rep(3) }, "%-") .. "$"
 function M.scan(root)
   local ok, result = pcall(function()
     -- Passive inspection only. Recovery may move directories and must never race
@@ -21,18 +24,19 @@ function M.scan(root)
     local entries = Util.listMeta(root)
     if type(entries) ~= "table" then return { status = "error" } end
     local projects, nextCache = {}, {}
+    local prefix = root:gsub("/+$", "") .. "/"
     for _, entry in ipairs(entries) do
-      if entry.isDir then
-        local path = root:gsub("/+$", "") .. "/" .. tostring(entry.name)
+      local name = tostring(entry.name)
+      if entry.isDir and not name:match(stagingName) then
+        local path = prefix .. name
         local mtime = tonumber(Util.lastModified(path .. "/init.lua")) or 0
         local info = cache[path]
         if not info or info.mtime ~= mtime or mtime == 0 then
-          local fields = InitReader.readFields(path, { "app_name", "appname", "package_name" }) or {}
-          info = { appName = fields.app_name or fields.appname, pkg = fields.package_name, mtime = mtime }
+          local fields = InitReader.readFields(path, { "app_name", "package_name" }) or {}
+          info = { appName = fields.app_name, pkg = fields.package_name, mtime = mtime }
         end
         nextCache[path] = info
         local appName = info.appName ~= "" and info.appName or nil
-        local name = tostring(entry.name)
         projects[#projects + 1] = { path = path, name = name,
           appName = appName, pkg = info.pkg, mtime = tonumber(entry.mtime) or 0,
           sortName = (appName or name):lower(),
@@ -55,8 +59,11 @@ function M.scan(root)
       if row then
         opened[#opened + 1] = { path = row.path, name = row.name, appName = row.appName,
           pkg = row.pkg, openedAt = record.openedAt }
-      elseif #opened < 5 and File(record.path).isDirectory() then
-        opened[#opened + 1] = { path = record.path, name = record.path:match("[^/]+$"), openedAt = record.openedAt }
+      else
+        local stage = record.path:sub(1, #prefix) == prefix and record.path:sub(#prefix + 1):match(stagingName)
+        if not stage and File(record.path).isDirectory() then
+          opened[#opened + 1] = { path = record.path, name = record.path:match("[^/]+$"), openedAt = record.openedAt }
+        end
       end
       if #opened == 5 then break end
     end

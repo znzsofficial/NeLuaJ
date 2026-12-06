@@ -4,7 +4,7 @@ local CheckBox = bindClass "com.google.android.material.checkbox.MaterialCheckBo
 local Button = bindClass "com.google.android.material.button.MaterialButton"
 local Screen = require "app.screen"
 local Tasks = require "app.tasks"
-local views = Screen.show(require "res.layout.main", res.string.app_title)
+local views = Screen.show("res.layout.main")
 local tasks = Tasks.load()
 
 -- A corrupt store is never silently replaced with an empty checklist.
@@ -48,19 +48,17 @@ render = function()
         layout_width = "match", layout_height = "wrap", minHeight = "48dp" },
       { Button, id = "delete", text = res.string.delete_action,
         styleAttr = "?attr/borderlessButtonStyle", textSize = "14sp", minHeight = "48dp",
-        contentDescription = res.string.delete_task .. task.title,
         layout_width = "wrap", layout_height = "wrap", layout_gravity = "end" },
     }, rowViews)
+    rowViews.delete.setContentDescription(res.string.delete_task .. task.title)
     views.rows.addView(row)
-    local changing = false
     rowViews.check.setOnCheckedChangeListener(function(_, checked)
-      if changing then return end
+      -- Restoring the saved value after a failed write can fire this listener again.
+      if checked == task.done then return end
       local nextTasks = copyTasks()
       nextTasks[index].done = checked
       if not save(nextTasks) then
-        changing = true
         rowViews.check.setChecked(task.done)
-        changing = false
       end
     end)
     rowViews.delete.setOnClickListener(function()
@@ -72,8 +70,7 @@ render = function()
 end
 
 views.add.setOnClickListener(function()
-  local editable = views.task.getText()
-  local title = tostring(editable):match("^%s*(.-)%s*$")
+  local title = tostring(views.task.getText()):match("^%s*(.-)%s*$")
   if title == "" then
     views.taskBox.setError(res.string.task_required)
     return

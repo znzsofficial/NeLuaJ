@@ -18,10 +18,11 @@ activity = {}
 res = {string={ai_unnamed_conv="Unnamed",ai_new_conv="New",ai_center_msg_count="%d messages",
   ai_row_usage="%s tokens",ai_conv_running="Running",ai_center_empty="Center empty"}}
 package.loaded["mods.utils.TextUtil"] = {fmtTokens=tostring}
-loadlayout = function(node, ids)
+loadlayout = function(node)
   layouts[#layouts + 1] = node
-  ids.avatar, ids.badge = widget(), widget()
-  return widget()
+  local view = widget()
+  view.text = node.text
+  return view
 end
 local list = assert(loadfile(assets .. "mods/agent/ConvList.lua"))()
 local conv = {name="Example",messageCount=2,running=true,usage={tokens=3},updatedAt="2026-11-02"}

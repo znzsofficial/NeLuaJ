@@ -2,17 +2,19 @@
 
 空白页面 / Blank page · `{{packageNameText}}`
 
+## 从这里开始 / Start here
+- 改页面提示 / Page hint：在 `res/string/zh.lua`（中文）或 `res/string/init.lua`（默认）里改 `blank_message`。Edit the same key in the Chinese or default strings file.
+- 加按钮事件 / Click handlers：在 `main.lua` 的 `Screen.show(layout)` 后写点击逻辑。Add handlers after that call.
+- 改应用名 / App name：在 `init.lua` 里改 `app_name`。This also updates the screen title.
+
 ## 运行与打包 / Run & package
 在 NeLuaJ+ 打开工程根目录，运行 `main.lua`；使用 IDE 的打包功能生成 APK 后安装。
 Open the project root in NeLuaJ+, run `main.lua`, then use the IDE's APK packaging action to install a standalone app. Minimum Android version: 8.0 (API 26).
 
-## 修改入口 / Customize
-- `main.lua`: activity entry; explicit content/toolbar/title setup lives in the included `app/screen.lua`.
-- `res/layout/main.lua`: scrollable page layout. Set `showToolbar = false` with a **NoActionBar** theme for a toolbar-free page. System ActionBar themes never add a second toolbar.
-- `res/string/init.lua`: title and English defaults; `zh.lua`: Chinese translations; `en.lua`: English overrides.
-- `init.lua`: package, version, permissions and `NeLuaJ_Theme` (current: `{{themeNameText}}`). For renamed app titles, update both `app_name` and `res/string/init.lua`'s `app_title`.
-- Theme colors come from the Android theme. Material 3/dynamic, Material Components and Compat are supported; the Compat layout uses standard Android widgets without Material attributes.
-- `app/screen.lua` reads the active Android theme's boolean attributes at runtime. Changes to `init.lua` through project settings take effect on the next launch; no regeneration or second evaluation of `init.lua` is needed.
+## 布局与主题 / Layout & theme
+- `res/layout/main.lua`：在滚动布局中添加或调整控件 / Add or arrange widgets in the scrollable layout.
+- `init.lua` → `NeLuaJ_Theme`：当前主题 / Current theme: `{{themeNameText}}`. Supports Material 3, dynamic color, Material Components and Compat.
+- NoActionBar 主题下，在 `main.lua` 用 `Screen.show(layout, nil, false)` 隐藏工具栏。 / With a NoActionBar theme, use `Screen.show(layout, nil, false)` in `main.lua` to hide the toolbar.
 
 默认无需权限，不保存数据。No permissions or persistent data are needed by this template. Optional modules, if selected, are copied into this project; its runtime never imports the IDE's internal helpers.
 

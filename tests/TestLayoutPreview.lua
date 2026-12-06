@@ -143,11 +143,15 @@ local loaderClass = setmetatable({}, { __call = function()
             end
             -- Deliberately emulate only lifecycle, not property interpretation.
             for key, child in pairs(t) do
-                if type(key) == "number" and key > 1 and type(child) == "table" then
-                    if instanceOf(v, AdapterView) then
-                        v.adapter = { template = child }
-                    else
-                        v.addView(inflate(child, t[1].LayoutParams))
+                if type(key) == "number" and key > 1 then
+                    if type(child) == "userdata" then
+                        v.addView(child)
+                    elseif type(child) == "table" then
+                        if instanceOf(v, AdapterView) then
+                            v.adapter = { template = child }
+                        else
+                            v.addView(inflate(child, t[1].LayoutParams))
+                        end
                     end
                 end
             end
@@ -155,6 +159,12 @@ local loaderClass = setmetatable({}, { __call = function()
             if t.pagesWithTitle then for _, page in ipairs(t.pagesWithTitle[1]) do inflate(page) end end
             if hooks.onDiagnostic and t.fixtureDiagnostic then hooks.onDiagnostic(t, "gravity", "existing gravity diagnostic") end
             if hooks.onDiagnostic and t.text == "reject by diagnostic" then hooks.onDiagnostic(t, "text", "new text diagnostic") end
+            if hooks.onDiagnostic and t.paddingLeft == "bad padding" then
+                hooks.onDiagnostic(t, "paddingLeft", "invalid padding", "error")
+            end
+            if hooks.onDiagnostic and t.layout_marginLeft == "bad margin" then
+                hooks.onDiagnostic(t, "layout_marginLeft", "invalid margin", "error")
+            end
             if hooks.onLoaded then hooks.onLoaded(v, t) end
             return v
         end
@@ -551,14 +561,18 @@ FrameLayout.override = function(hooks)
             return false
         end
         canvas.dispatchTouchEvent = function(event)
-            if frame.interceptor then return frame.interceptor.dispatchTouchEvent(forward, event) end
+            if frame.interceptor then return frame.interceptor.hooks.dispatchTouchEvent(forward, event) end
             return forward(event)
         end
         return canvas
     end })
 end
-classes["com.androlua.LuaEnhancer"] = { setInterceptor = function(frame, callback) frame.interceptor = callback end }
-classes["com.androlua.LuaMethodInterceptor"] = function(hooks) return hooks end
+classes["com.androlua.LuaEnhancer"] = { setInterceptor = function(frame, callback)
+    assert(callback == nil or callback.hooks, "setInterceptor requires an instance, not the generated class")
+    frame.interceptor = callback
+end }
+classes["com.androlua.LuaMethodInterceptor"] = setmetatable({ new = function(hooks) return { hooks = hooks } end },
+    { __call = function() return { generatedClass = true } end })
 classes["android.graphics.Rect"] = function()
     local rect = {}
     rect.contains = function(x, y) return x >= rect.x1 and y >= rect.y1 and x < rect.x2 and y < rect.y2 end
@@ -580,7 +594,10 @@ classes["com.androlua.layout.LayoutTools"] = {
         described[widget] = parent
         if widget == "android.widget.TextView" then
             return { knownWidget = true, knownParent = parent == "android.widget.LinearLayout",
-                attributes = { textAttribute, sizeAttribute, colorAttribute, enableAttribute, weightAttribute } }
+                attributes = { textAttribute, sizeAttribute, colorAttribute, enableAttribute, weightAttribute,
+                    { name = "paddingLeft", type = "dimension" }, { name = "paddingTop", type = "dimension" },
+                    { name = "layout_marginLeft", type = "dimension" }, { name = "layout_marginTop", type = "dimension" },
+                } }
         end
         if widget == "android.widget.WorkspaceLabel" then return { knownWidget = false } end
         return { knownWidget = true, knownParent = true, attributes = { sizeAttribute, orientationAttribute } }
@@ -594,9 +611,10 @@ return { LinearLayout, orientation = "vertical", tag = "root's tag",
     { LinearLayout,
         [3] = { TextView, text = 'original', style = { text = "inherited" }, tag = "child's tag",
             foreground = "project foreground", enabled = false, layout_width = "wrap", TextColor = "#123456",
+            paddingLeft = "bad padding", paddingTop = "4dp", layout_marginLeft = "bad margin", layout_marginTop = "4dp",
             fixtureRect = { 10, 10, 80, 40 }, onClick = values.click, onTouch = values.click, onLongClick = values.click },
         [5] = "workspace_import",
-        [7] = { TextView, text = values.title, fixtureRect = { 10, 50, 80, 40 } },
+        [7] = { TextView, text = res.string.workspace_title, fixtureRect = { 10, 50, 80, 40 } },
     },
     { TextView, id = "duplicate", fixtureRect = { 120, 50, 80, 40 } },
     { TextView, id = "duplicate", fixtureRect = { 120, 90, 80, 40 } },
@@ -606,7 +624,7 @@ return { LinearLayout, orientation = "vertical", tag = "root's tag",
 workspaceExecutions = 0
 res = { string = setmetatable({ workspace_title = "project resources" }, { __index = function(_, key) return key end }) }
 package.preload.workspace_values = function()
-    return { title = res.string.workspace_title, click = click }
+    return { click = click }
 end
 local workspaceImport = { Title, id = "importedWorkspace", tag = "import tag", fixtureRect = { 120, 10, 80, 40 },
     onLongClick = click }
@@ -617,8 +635,9 @@ local inspected = {
     root = staticNode("LinearLayout", { orientation = literal("vertical") }),
     ["root/2"] = staticNode("LinearLayout"),
     ["root/2/3"] = staticNode("TextView", { text = literal("original"), enabled = literal(false),
-        layout_width = literal("wrap"), TextColor = literal("#123456") }),
-    ["root/2/7"] = staticNode("TextView", { text = { editable = false, kind = "expression" } }),
+        layout_width = literal("wrap"), TextColor = literal("#123456"), paddingLeft = literal("bad padding"),
+        paddingTop = literal("4dp"), layout_marginLeft = literal("bad margin"), layout_marginTop = literal("4dp") }),
+    ["root/2/7"] = staticNode("TextView", { text = { editable = false, kind = "expression", stringResource = "workspace_title" } }),
     ["root/3"] = { className = "Button", fields = {}, line = 12 }, -- intentionally mismatched runtime class
     ["root/4"] = staticNode("TextView"),
     ["root/5"] = { className = "WorkspaceLabel", fields = {}, line = 14 },
@@ -670,8 +689,15 @@ end
 local Session = assert(loadfile(assets .. "activities/layouthelper/LayoutEditSession.lua"))()
 loadFailure = nil
 local legacySelection = LayoutHelperActivity.data.current_view
-local workspace, openError = Session.open(path)
-assert(workspace, openError)
+local workspace
+do
+    local before = loads
+    local prepared = assert(Session.prepare(path))
+    assert(prepared.nodes.root and workspaceExecutions == 0 and loads == before)
+    local blocked, decision = Session.open(prepared, false)
+    assert(not blocked and decision == "confirm_preview" and workspaceExecutions == 0 and loads == before)
+    workspace = assert(Session.open(prepared, true))
+end
 local canvas = workspace.getView()
 canvas.attachListener.onViewAttachedToWindow()
 local function rootView() return canvas.getChildAt(0) end
@@ -692,7 +718,7 @@ assert(not firstTitle.state.minHeight and not firstTitle.state.background and fi
 assert(firstRoot.getTag() == "root's tag" and not firstRoot.state.background and not next(firstRoot.state.outlines))
 assert(last.layout[2][3].onClick == nil and last.layout[2][3].onTouch == nil and last.layout[2][3].onLongClick == nil)
 assert(last.layout[2][5].onLongClick == nil and workspaceImport.onLongClick == click and workspaceImport.tag == "import tag")
-assert(workspace.state().selected.path == "root" and not workspace.state().editing)
+assert(workspace.state().selected.path == "root" and not workspace.state().editing and workspace.state().canEdit)
 assert(not locate("importedWorkspace").editable and not locate("duplicate").editable)
 assert(LayoutHelperActivity.data.current_view == legacySelection and workspaceExecutions == 1 and observeCalls == 1)
 assert(described["android.widget.TextView"] == "android.widget.LinearLayout")
@@ -703,7 +729,8 @@ local selectedByTouch = {}
 workspace.setOnSelectionChanged(function(node) selectedByTouch[#selectedByTouch + 1] = node end)
 tap(20, 20)
 assert(workspace.state().selected.path == "root" and #selectedByTouch == 0)
-assert(workspace.setEditing(true) and next(firstRoot.state.outlines))
+assert(workspace.startEditing() and next(firstRoot.state.outlines))
+assert(workspace.state().selected.path == "root" and rootView() == firstRoot and loads == beforeSelection)
 tap(20, 20)
 assert(workspace.state().selected.path == "root/2/3" and #selectedByTouch == 1 and selectedByTouch[1] == "root/2/3")
 assert(not next(firstRoot.state.outlines) and next(firstTitle.state.outlines) and forwarded[#forwarded] == MotionEvent.ACTION_CANCEL)
@@ -727,6 +754,11 @@ assert(#selectedByTouch == 2 and not workspace.state().selected.editable and not
 assert(workspace.state().note == "layout_helper_read_only_import" and not workspace.state().selected.line)
 assert(workspace.select("root/2/7") and property("text").value == "project resources" and not property("text").enabled)
 assert(property("text").readOnly == "layout_helper_read_only_expression")
+do
+    local key, displayed, version = workspace.stringResource("text")
+    assert(property("text").stringResource == "workspace_title" and key == "workspace_title")
+    assert(displayed == "project resources" and version == "observed version")
+end
 local resetExpression, expressionReason = workspace.reset("text")
 assert(not resetExpression and expressionReason == property("text").readOnly)
 assert(workspace.select("root/3") and workspace.state().note == "layout_helper_read_only_node" and not workspace.state().selected.line)
@@ -765,31 +797,44 @@ assert(not failed and reason:find("workspace loader failure", 1, true))
 assert(not workspace.undo() and workspace.state().canUndo and not workspace.state().canRedo)
 assert(workspace.getReview().text == reviewBefore and workspace.state().selected.path == "root/2/3" and rootView() == published)
 loadFailure = nil
-assert(workspace.setEditing(false) and not workspace.change("text", "preview only"))
+do
+    local before, selections = loads, #selectedByTouch
+    local picked = last.env.importedWorkspace.getParent().getChildAt(0)
+    assert(next(picked.state.outlines))
+    assert(workspace.setEditing(false) and not next(picked.state.outlines))
+    tap(140, 20)
+    assert(#selectedByTouch == selections and forwarded[#forwarded] == MotionEvent.ACTION_UP)
+    assert(not workspace.change("text", "preview only"))
+    assert(workspace.setEditing(true) and next(picked.state.outlines) and workspace.state().selected.path == "root/2/3")
+    assert(workspace.setEditing(false) and rootView() == published and loads == before)
+end
 assert(workspaceExecutions == 1 and observeCalls == 1 and LayoutHelperActivity.data.current_view == legacySelection)
 local originalText = storedText
 storedText = "workspaceExecutions = workspaceExecutions + 1; return 'workspace_import'"
 local dynamic = assert(Session.prepare(path))
-assert(dynamic.requiresConfirmation and dynamic.notice == "layout_helper_read_only_node" and workspaceExecutions == 1)
+assert(dynamic.notice == "layout_helper_read_only_node" and workspaceExecutions == 1)
 local blocked, decision = Session.open(dynamic)
-assert(not blocked and decision == "confirm_dynamic" and workspaceExecutions == 1)
+assert(not blocked and decision == "confirm_preview" and workspaceExecutions == 1)
 local importedSession = assert(Session.open(dynamic, true))
-assert(importedSession.state().note == "layout_helper_read_only_import" and not importedSession.state().selected.editable)
+assert(importedSession.state().note == "layout_helper_read_only_import" and not importedSession.state().canEdit)
+assert(not importedSession.startEditing() and not importedSession.state().editing)
+assert(importedSession.setEditing(true) and importedSession.state().editing)
+assert(not importedSession.change("text", "must stay read-only"))
 assert(importedSession.getView().getChildAt(0).getTag() == "import tag")
 assert(workspace.getReview().text == reviewBefore and workspaceExecutions == 2 and observeCalls == 2)
 print("PASS failed candidates preserve the prior source, selection and canvas; sessions never publish legacy globals")
 
 storedText = "workspaceExecutions = workspaceExecutions + 1; return nil"
 local nonLayout = assert(Session.prepare(path))
-assert(nonLayout.requiresConfirmation and not Session.open(nonLayout) and workspaceExecutions == 2)
-print("PASS examining a regular script does not execute it; dynamic layouts need explicit confirmation")
+assert(not nonLayout.nodes and not Session.open(nonLayout) and workspaceExecutions == 2)
+print("PASS both known layouts and dynamic scripts need explicit confirmation to execute the observed chunk")
 
 storedText = originalText
 assert(workspace.setEditing(true) and workspace.select("root/2/3"))
 assert(workspace.change("text", "draft title") and workspace.change("enabled", true) and workspace.undo())
 local draft = workspace.getDraft()
 assert(draft.dirty and draft.version == "observed version" and draft.cursor < #draft.history)
-local recovered = assert(Session.open(path))
+local recovered = assert(Session.open(path, true))
 local original = recovered.getReview().text
 draft.version = "newer source"
 local restored, conflict = recovered.restoreDraft(draft)
@@ -802,7 +847,58 @@ assert(recovered.state().editing and recovered.state().selected.path == "root/2/
 assert(recovered.state().canUndo and recovered.state().canRedo)
 assert(recovered.redo() and recovered.getReview().changes[2].after == "true")
 assert(recovered.undo() and recovered.getReview().text == exact)
+do
+    assert(recovered.select("root/2/7") and recovered.setEditing(false))
+    local savedPreview = recovered.getDraft()
+    local reopened = assert(Session.open(path, true))
+    assert(reopened.restoreDraft(savedPreview) and not reopened.state().editing)
+    assert(reopened.state().selected.path == "root/2/7" and reopened.getReview().text == exact)
+end
 print("PASS a recreated workspace restores typed edit values and nearby history only against the same source version")
+
+do
+    local fresh = assert(Session.open(path, true))
+    local initialCanvas = fresh.getView()
+    local initialRoot = initialCanvas.getChildAt(0)
+    local beforeLoads, beforeRuns = loads, workspaceExecutions
+    local function rejectInput()
+        assert(initialCanvas.getChildAt(0) ~= initialRoot and fresh.state().selected.path == "root/2/3")
+        assert(fresh.getReview().text == originalText and #fresh.getReview().changes == 0)
+        assert(fresh.select("root/2/7"))
+        return false
+    end
+    local accepted, detail, rollbackFailed = fresh.restoreDraft(draft, rejectInput)
+    assert(not accepted and detail == "draft_ui_unavailable" and not rollbackFailed)
+    local state = fresh.state()
+    assert(not state.editing and not state.dirty and not state.canUndo and not state.canRedo and state.selected.path == "root")
+    assert(initialCanvas.getChildAt(0) == initialRoot and initialCanvas.getChildCount() == 1)
+    assert(loads == beforeLoads + 1 and workspaceExecutions == beforeRuns, "rollback must reuse the first canvas generation")
+
+    local addView = initialCanvas.addView
+    initialCanvas.addView = function(child)
+        assert(child ~= initialRoot, "cannot reattach initial layout")
+        addView(child)
+    end
+    accepted, detail, rollbackFailed = fresh.restoreDraft(draft, rejectInput)
+    assert(not accepted and detail == "draft_ui_unavailable" and rollbackFailed)
+    assert(fresh.getReview().text == originalText and #fresh.getReview().changes == 0 and workspaceExecutions == beforeRuns)
+end
+print("PASS a rejected field never enters source history, even when reattaching the original canvas fails")
+
+do
+    local spacing = assert(Session.open(path, true))
+    assert(spacing.setEditing(true) and spacing.select("root/2/3"))
+    assert(spacing.change("text", "spacing problems do not block text"))
+    local sourceBefore, rootBefore = spacing.getReview().text, spacing.getView().getChildAt(0)
+    local paddingChanged, paddingError = spacing.change("paddingTop", "8dp")
+    local marginChanged, marginError = spacing.change("layout_marginTop", "8dp")
+    assert(not paddingChanged and paddingError == "invalid padding" and not marginChanged and marginError == "invalid margin")
+    assert(spacing.getReview().text == sourceBefore and spacing.getView().getChildAt(0) == rootBefore)
+    assert(spacing.change("paddingLeft", "6dp") and spacing.change("paddingTop", "8dp"),
+        "an invalid margin must not block edits to a repaired padding group")
+    assert(spacing.change("layout_marginLeft", "6dp") and spacing.change("layout_marginTop", "8dp"))
+end
+print("PASS failed padding and margin groups block only edits to their own group until repaired")
 
 local document = require("activities.layouthelper.LayoutDocument").new({
     version = "baseline", text = "text='old'", editor = { edit = function(text, _, _, value)
@@ -914,6 +1010,18 @@ assert(not rejected and failure:find("new text diagnostic", 1, true) and wrapped
 assert(wrappedSession.undo() and wrappedSession.select("root"))
 assert(wrappedSession.structure("add", "android.widget.TextView") and wrappedSession.state().selected.path == "root/3")
 assert(wrappedSession.structure("up") and wrappedSession.state().selected.path == "root/2")
+assert(wrappedSession.undo() and wrappedSession.state().selected.path == "root/3", "Undo must follow the moved node")
+assert(wrappedSession.redo() and wrappedSession.state().selected.path == "root/2")
+assert(wrappedSession.select("root/3"))
+assert(wrappedSession.undo() and wrappedSession.state().selected.path == "root/2", "Undo must also follow the swapped sibling")
+assert(wrappedSession.redo() and wrappedSession.state().selected.path == "root/3")
+assert(wrappedSession.select("root/2"))
+do
+    local draft = wrappedSession.getDraft()
+    local reopened = assert(Session.open(path, true))
+    assert(reopened.restoreDraft(draft) and reopened.state().selected.path == "root/2")
+    assert(reopened.undo() and reopened.state().selected.path == "root/3")
+end
 assert(wrappedSession.structure("remove") and wrappedSession.state().selected.path == "root")
 assert(wrappedSession.undo() and wrappedSession.getReview().text == movedSource)
 assert(wrappedSession.undo() and wrappedSession.getReview().text == addedSource)
@@ -921,7 +1029,7 @@ assert(wrappedSession.undo() and wrappedSession.getReview().text == wrappedSourc
 print("PASS an official wrapper keeps a stable source address, supports aliases, diagnostics and one-history structural changes")
 
 storedText = absoluteSource
-local absoluteSession = assert(Session.open(path))
+local absoluteSession = assert(Session.open(path, true))
 local absoluteCanvas = absoluteSession.getView()
 absoluteCanvas.attachListener.onViewAttachedToWindow()
 assert(absoluteSession.setEditing(true) and absoluteSession.select("root/2") and absoluteSession.setTransform("move"))
@@ -932,4 +1040,146 @@ local moved = absoluteSession.getReview()
 assert(#moved.changes == 2 and moved.text:find("layout_x = 15, layout_y = 23", 1, true))
 assert(absoluteSession.undo() and absoluteSession.getReview().text == absoluteSource)
 print("PASS a two-axis AbsoluteLayout drag is a single source edit with transactional undo")
+
+do
+    local rootInfo = { className = "LinearLayout", fields = {}, line = 1, canEditChildren = false, canInsert = false }
+    classes["com.androlua.layout.LayoutTools"].describe = function(widget)
+        local attributes = widget == "android.widget.TextView" and { textAttribute } or {}
+        return { knownWidget = true, knownParent = true, attributes = attributes }
+    end
+    luajava.kotlinObject = function(name)
+        if name ~= "com.androlua.layout.LayoutEditorSource" then return realEditor(name) end
+        return {
+            inspect = function(text)
+                local nodes = { root = rootInfo }
+                local label = text:match('text = "([^"]+)"')
+                if label then nodes["root/3"] = staticNode("TextView", { text = literal(label) }) end
+                return { ok = true, nodes = nodes }
+            end,
+            edit = function(text, at, key, value)
+                assert(at == "root/3" and key == "text")
+                local candidate, count = text:gsub('text = "[^"]+"', 'text = ' .. string.format("%q", value))
+                assert(count == 1)
+                return { ok = true, text = candidate }
+            end,
+            copyNode = function(text, at)
+                assert(at == "root")
+                return { ok = true, text = assert(text:match("{.*}")) }
+            end,
+        }
+    end
+
+    storedText = [[workspaceExecutions = workspaceExecutions + 1
+return { LinearLayout, "workspace_import", { TextView, id = "initialTitle", text = "choose me" } }]]
+    local beforeLoads, beforeRuns = loads, workspaceExecutions
+    local mixed = assert(Session.open(path, true))
+    local root = mixed.getView().getChildAt(0)
+    assert(mixed.state().selected.path == "root" and not mixed.state().selected.canEdit and #mixed.state().nodes == 3)
+    assert(mixed.startEditing() and mixed.state().editing and mixed.state().selected.path == "root/3")
+    assert(next(last.env.initialTitle.state.outlines))
+    assert(mixed.getView().getChildAt(0) == root and loads == beforeLoads + 1 and workspaceExecutions == beforeRuns + 1)
+    assert(mixed.state().properties[1].enabled and mixed.change("text", "changed"))
+    assert(mixed.getReview().text:find('text = "changed"', 1, true) and workspaceExecutions == beforeRuns + 1)
+    assert(mixed.setEditing(false) and mixed.select("root") and mixed.setEditing(true))
+    assert(mixed.state().selected.path == "root" and not mixed.state().selected.canEdit)
+
+    local copyable = "{ LinearLayout, 'workspace_import' }"
+    storedText = "return " .. copyable
+    local copyOnly = assert(Session.open(path, true))
+    local copyState = copyOnly.state()
+    assert(copyState.selected.canCopy and copyState.selected.line == 1 and not copyState.canEdit)
+    assert(copyState.note == "layout_helper_no_properties")
+    assert(not copyOnly.startEditing() and not copyOnly.state().editing)
+    assert(copyOnly.setEditing(true) and copyOnly.state().editing)
+    local copied, snippet = copyOnly.structure("copy")
+    assert(copied and snippet == copyable)
+    local located, line, version = copyOnly.structure("source")
+    assert(located and line == 1 and version == "observed version")
+    local importedPath = copyState.nodes[2].path
+    assert(copyOnly.select(importedPath) and copyOnly.state().note == "layout_helper_read_only_import")
+    assert(not copyOnly.structure("copy") and not copyOnly.change("text", "must stay read-only"))
+    local reopened = assert(Session.open(path, true))
+    assert(reopened.restoreDraft(copyOnly.getDraft()))
+    assert(reopened.state().editing and reopened.state().selected.path == importedPath and not reopened.state().canEdit)
+
+    rootInfo.canEditChildren, rootInfo.canInsert = true, true
+    storedText = "return { LinearLayout }"
+    local structureOnly = assert(Session.open(path, true))
+    assert(structureOnly.startEditing() and structureOnly.state().selected.canAdd and not structureOnly.state().selected.editable)
+end
+print("PASS auto-edit requires a writable node; manual inspection keeps selection, copy, source location and draft mode")
+
+do
+    local tableWithRow = "return { TableLayout, { TableRow } }"
+    local tableWithoutRow = "return { TableLayout }"
+    local existingViewSource = [[workspaceExecutions = workspaceExecutions + 1
+return { LinearLayout, layout_width = "wrap", TextView(activity) }]]
+    _G.TableLayout, _G.TableRow = class("TableLayout", Group), class("TableRow", Group)
+    local tableHasPlan = false
+    classes["com.androlua.layout.LayoutTools"].describe = function(widget)
+        if widget == "android.widget.LinearLayout" then
+            return { knownWidget = true, knownParent = true, attributes = { sizeAttribute } }
+        end
+        return { knownWidget = tableHasPlan and widget == "android.widget.TableLayout", attributes = {} }
+    end
+    luajava.kotlinObject = function(name)
+        if name ~= "com.androlua.layout.LayoutEditorSource" then return realEditor(name) end
+        return {
+            inspect = function(text)
+                if text == tableWithRow or text == tableWithoutRow then
+                    local nodes = { root = staticNode("TableLayout") }
+                    if text == tableWithRow then nodes["root/2"] = staticNode("TableRow") end
+                    return { ok = true, nodes = nodes }
+                end
+                local width = assert(text:match('layout_width = "([^"]+)"'))
+                local root = staticNode("LinearLayout", { layout_width = literal(width) })
+                root.canEditChildren, root.canInsert = false, false
+                return { ok = true, nodes = { root = root } }
+            end,
+            removeChild = function(text, at)
+                assert(text == tableWithRow and at == "root/2")
+                return { ok = true, text = tableWithoutRow, path = "root" }
+            end,
+            edit = function(text, at, key, value)
+                assert(text == existingViewSource and at == "root" and key == "layout_width")
+                local candidate = text:gsub('layout_width = "wrap"', 'layout_width = ' .. string.format("%q", value))
+                return { ok = true, text = candidate }
+            end,
+        }
+    end
+
+    storedText = tableWithRow
+    local tablePreview = assert(Session.open(path, true))
+    assert(not tablePreview.startEditing() and not tablePreview.state().canEdit)
+    assert(tablePreview.setEditing(true) and tablePreview.select("root/2") and tablePreview.state().selected.canRemove)
+    local changed, reason = tablePreview.structure("remove")
+    assert(not changed and reason:find("源码节点：root", 1, true) and tablePreview.getReview().text == tableWithRow)
+
+    tableHasPlan = true
+    local removable = assert(Session.open(path, true))
+    assert(removable.startEditing() and removable.state().selected.path == "root/2")
+    assert(removable.structure("remove") and removable.getReview().text == tableWithoutRow)
+
+    local existingView
+    _G.TextView = function(context)
+        existingView = Title(context)
+        return existingView
+    end
+    type = function(value) return existingView and value == existingView and "userdata" or luaType(value) end
+    storedText = existingViewSource
+    local beforeRuns = workspaceExecutions
+    local embedded = assert(Session.open(path, true))
+    local initialRoot = embedded.getView().getChildAt(0)
+    local state = embedded.state()
+    assert(initialRoot.getChildAt(0) == existingView and state.selected.editable and not state.canEdit)
+    assert(not embedded.startEditing() and not embedded.state().editing)
+    assert(embedded.setEditing(true) and embedded.state().editing)
+    changed, reason = embedded.change("layout_width", "match")
+    assert(state.note == "layout_helper_read_only_reused_view")
+    assert(not changed and reason:find("无法安全重建", 1, true))
+    assert(embedded.getView().getChildAt(0) == initialRoot and embedded.getReview().text == existingViewSource)
+    assert(workspaceExecutions == beforeRuns + 1)
+    _G.TextView, type = Title, luaType
+end
+print("PASS auto-edit follows the rebuilt structural focus and keeps layouts with supplied View instances in preview")
 print("ALL-PASS")

@@ -12,17 +12,17 @@ function M.new(deps)
   local function emit() if alive() then deps.changed(state) end end
   local function invalidate()
     state.token = state.token + 1
-    state.preview, state.options, state.error = nil, nil, nil
+    state.preview, state.options, state.openAfter, state.error = nil, nil, nil, nil
   end
-  local function run(work, done)
+  local function run(phase, work, done)
     state.token = state.token + 1
     local token = state.token
-    state.busy = true
+    state.busy, state.phase = true, phase
     emit()
     local function finish(reply)
       if not alive() or token ~= state.token then return end
       state.token = state.token + 1 -- duplicate deliveries are ignored
-      state.busy = false
+      state.busy, state.phase = false, nil
       done(reply)
       emit()
     end
@@ -33,58 +33,60 @@ function M.new(deps)
     if not ok then finish({ ok = false, result = err }) end
   end
   function state.select(template)
-    if state.busy or not alive() then return false end
+    if state.busy or state.page ~= "templates" or not alive() then return false end
     invalidate()
     state.template, state.page = template, "configuration"
     emit()
     return true
   end
   function state.edit()
-    if state.busy or not alive() then return false end
+    if state.busy or state.page ~= "configuration" or not alive() then return false end
     invalidate()
     emit()
     return true
   end
   function state.back()
     -- Leaving a running writer closes the page; it never cancels the transaction.
-    if state.busy and state.phase == "generate" then return false end
-    if state.page == "configuration" then
-      invalidate()
-      state.busy = false
-      state.page = "templates"
-      emit()
-      return true
-    end
-    return false
+    if not alive() or state.page == "templates" or state.phase == "generate" then return false end
+    invalidate()
+    state.busy, state.phase = false, nil
+    state.page = state.page == "review" and "configuration" or "templates"
+    emit()
+    return true
   end
   function state.review(options, openAfter)
     if state.busy or state.page ~= "configuration" or not alive() then return end
     invalidate()
     local snapshot = copy(options)
-    state.phase = "preview"
-    run(function() return deps.generator.preview(snapshot) end, function(reply)
+    run("preview", function() return deps.generator.preview(snapshot) end, function(reply)
       local result = reply and reply.result
       if reply and reply.ok and type(result) == "table" and result.ok == true then
+        state.page = "review"
         state.preview, state.options, state.openAfter = result, snapshot, openAfter
       else state.error = result or "preview failed" end
     end)
   end
+  function state.suppressOpenAfterWrite()
+    if state.phase == "generate" and alive() then state.openAfter = false end
+  end
   function state.create()
-    if state.busy or not state.preview or not alive() then return end
-    local options, openAfter = copy(state.options), state.openAfter
-    state.phase = "generate"
-    run(function() return deps.generator.generate(options) end, function(reply)
+    if state.busy or state.page ~= "review" or not alive() then return end
+    local options = copy(state.options)
+    run("generate", function() return deps.generator.generate(options) end, function(reply)
       local result = reply and reply.result
-      state.preview, state.options = nil, nil
+      local openAfter = state.openAfter
+      state.preview, state.options, state.openAfter = nil, nil, nil
       if reply and reply.ok and type(result) == "table" and result.ok == true then
         state.disposed = true
         deps.complete(result, openAfter)
-      else state.error = result or "generation failed" end
+      else
+        state.page, state.error = "configuration", result or "generation failed"
+      end
     end)
   end
   function state.initialize(work, apply)
-    state.phase = "initialize"
-    run(work, function(reply) if reply.ok then apply(reply.result) end end)
+    if state.busy or state.page ~= "templates" or not alive() then return end
+    run("initialize", work, function(reply) if reply and reply.ok then apply(reply.result) end end)
   end
   function state.dispose()
     state.disposed = true

@@ -65,6 +65,53 @@
 
 ## 下一轮接续
 
+### 发版前收口
+
+本轮实施对应 Project knowledge《发版前收口：创建工程页与布局助手》。
+
+1. **创建工程**：补齐繁中台湾／香港文案。三步分别呈现模板卡片、主要配置和创建前确认；所选主题和已输入内容保留，模板冲突沿用生成器的兼容规则。见[创建流程](./PROJECT_TEMPLATES.md#创建流程)。
+2. **布局助手**：点「运行工程预览」后，有可安全修改的节点就直接进入编辑。成功恢复的草稿优先，纯预览仍可手动检查；一次保存、冲突草稿和兼容入口继续可用。见[首次编辑与草稿恢复](./LuaLayout.md#702-首次编辑与草稿恢复)。
+3. **配套联验**：按[设备清单](./HOME_VALIDATION.md#本批候选包联验)用同一对包检查创建、编辑、打包和覆盖安装。保持本体先发、Builder 配套的顺序；用户确认打包后才提交，推送另行授权。
+
+本轮范围止于这三项。其余四套模板的结构迁移、打包预设／排除规则与旧 Layout Helper 退役分别排期。
+
+### 双仓发版复审
+
+- 创建后的编辑器入口、特殊字符脚本路径和 Android 包名一起复核；繁中台湾／香港的创建和 MCP 连接均有各自的实际文案。
+- 布局助手补齐兼容入口的执行确认、首次预览失败时的草稿出口、跨票据草稿清理及重排选区。已保存但编辑器刷新异常时，原标签可保留未保存的输入并选择磁盘最新版。
+- Agent 打包只使用确认时固定的工程目录；停止后的子事务结果仍归原回合。IDE 与 Builder 的设置页并发保存使用同一把文件锁；旧数值字段、权限短名和 LuaJ++ 四位 Unicode 转义在两仓用同一规则读取。
+- Builder 在返回前台后继续最新工程请求，换签发布阶段保留提交结果；预检拦截旧底包无法运行的 Lua，解包缓存缺文件时重新解包，未拆 DEX 的产物核对全部 DEX。导出先核对目的地成品，再写历史记录。自选底包的 SDK 下界、图标变体、受版本限制的同名权限、直读资产及历史身份／缓存回收边界留在后续待办。
+
+### 统一 init.lua 管理
+
+工程设置、源码编辑和 Builder 预检以同一份 `init.lua` 为准。工程列表、配置页、Agent 打包交接和 Builder 都静态读取；运行旧工程时保留原脚本执行路径，Activity／LuaService 也读取 `return { ... }` 的配置。自定义字段不参与表单写回。计算型受管字段进入源码编辑，诊断有实际位置时可跳行。
+
+- 本体由 `ProjectInitEditor` 提供静态配置读写，保存用 `FileMutationEngine` 的整文件版本。Builder 的 `InitConfigFile` 使用完整原文作为表单基线并同目录原子发布。两边都复核落盘内容；曾打开的源码只有缓冲区干净才刷新，旧表单不会静默覆盖外部更改。
+- 两个仓库独立构建，共同维护完全相同的 `LuaConfig.kt`、`LuaConfigParser.kt`、`InitConfigLock.kt`（`com/nekolaska/ktx/io`）与 `InitConfigContract.kt`、`InitConfigWriter.kt`（`com/nekolaska/data`）。改其中一个时同步另一仓库同路径。`InitConfigDocument.edit()` 返回已核对的文档，IDE 和 Builder 不再各自重复解析；Builder 设置与预检共用 `ProjectInitValues`。旧工程缺省 SDK 保持 Builder 的 `21/29`，版本码 `100`，调试关闭；新模板仍写入自己的值。权限短名和完整 Android 名称合并，完整自定义权限保留。详见[使用说明](../app/src/main/assets/res/doc/init_lua_zh.html)和[打包交接](./BuilderHandoff.md)。
+- 桌面闭环：本体 Lua 桥把返回表中的旧别名 `version_name` 从 `1.0` 改为 `2.0-beta`；候选源码保留注释、引号、BOM、CRLF、权限和自定义字段，再由实际运行时加载。Builder 取同一个文件做冻结预检并重建 `app-72-2026-12-05_23_15_22.APK`，核对 APK 的应用名、包名、版本、SDK、权限和逐字节一致的 `assets/init.lua`。备注修改也会使旧表单的保存被拒绝。9 套定向 Lua 回归、本体 5 项和 Builder 31 项 JVM 测试通过；配套 Debug 包为 `Builder-2026-12-05_23_15_49-1.3.0.APK`。
+- 代码整理后复验：App `app-72-2026-12-05_23_26_59.APK`、Builder `Builder-2026-12-05_23_30_03-1.3.0.APK`。本体 5 套定向 Lua 回归、两仓共 42 项定向 JVM 测试通过；设置桥导出文件与整理前逐字节相同，Builder 再次用真实底包完成重建核对。
+- 独立复核后补齐两处：未改动的 `init.lua` 离开标签时仍保存光标；无关的单变量标量 `local` 保留原文，项目列表仍可读取应用名和包名。受管别名和 `_ENV` 的局部声明仍须在源码处理。定向光标、解析／写回和真实底包重建复验通过；该轮 Debug 包为 `app-72-2026-12-05_23_39_19.APK` 和 `Builder-2026-12-05_23_39_30-1.3.0.APK`。
+- [项目设置与 Builder 的设备检查](./HOME_VALIDATION.md#项目配置与-builder)仍待验，继续使用现有 App/Builder 待办。文件排除规则和打包预设仍是候选。
+
+### 同批收口：工程 MCP、帮助与 Builder
+
+接续基线为本体 `05af6e0`、Builder `1702490`，两笔本地提交尚未推送；下列 MCP、帮助、日语和 Builder 改动仍在两边工作区。保留本体 `gradle/libs.versions.toml`、Builder 的 `gradle/libs.versions.toml` 和 `gradle/wrapper/gradle-wrapper.properties` 中原有的用户改动。版本保留本体 `72`、Builder `1.3.0`；待用户确认打包后再提交，推送另需授权。
+
+本批计划存放在 Project knowledge《同一批完成：工程 MCP、帮助与 Builder 打包》。本体的[当前工程 MCP 入口](./MCP_SERVER.md#从编辑器打开连接面板)、[帮助目录与阅读](./HOME.md#帮助目录与阅读页)，和独立 Builder 的签名、打包／产物两组一起收口（见 Builder 仓库 `docs/BuilderMaintenance.md`）。签名、回包与写入事务的旧行为只能按本轮明确变更调整；无需重新设计协议、APKEditor 或运行时。
+
+本体定向验证通过：改动 Lua 的语法检查、5 套 Lua 行为回归、18 项入站 MCP JVM 回归、资源合并和文档清单检查。覆盖当前工程预选、旧面板操作隔离、同文件写入保护、帮助入口和返回。Android 界面与安装链仍需设备对照；现有待办已补齐场景。
+
+Builder Debug 构建与 24 项定向 JVM 回归通过：签名身份稳定、工程副本及旧底包 ABI、同证书连续签名与导出、已选签名方案和 `.idsig` 核验、取消及失败清理。验签使用桌面测试 APK；尚未在手机上完成工程打包和更新安装。
+
+后续补齐的改动及证据：
+
+- 本体日文 Lua 与原生资源已打入 `app-72-2026-12-05_22_09_51.APK`。日文帮助目录可搜索，正文有英文版时用英文版；修复了日文分类词影响中英文搜索的问题。语法、3 套定向 Lua 回归及文档清单通过，日语实机界面待验。
+- Builder 手写改写层已拆为 `BuildPipeline`、`BuildManifest` 和 `DecodedApkResources`。`Builder-2026-12-05_21_21_00-1.3.0.APK` Debug 构建及 22 项定向 JVM 测试通过。真实底包 `app-72-2026-12-05_19_12_37.APK`（此前 61 项运行时定向 JVM 测试通过）用来实际解包、重建和读回；关闭 Lua 前台服务只移除目标服务，通知监听、沙盒和 Agent 保活仍在。
+- Builder 自选底包兼容、JKS 别名和构建历史已实现；构建结果与历史共用 APK 核验交接。42 项定向 JVM 测试通过；最终对自选底包清单和资源再做 14 项定向复验，并用 `app-72-2026-12-05_23_39_19.APK` 实际重建并读回清单。配套 Builder 为 `Builder-2026-12-06_11_51_24-1.3.0.APK`。真机安装、系统授权返回与 Layout Helper 新旧对照仍用现有待办。
+- Blank 和 Form 的入口显式加载布局再调用 `Screen.show(layout)`，标题沿用 `init.lua` 的应用名，正文直接返回可编辑的布局表；其余四套仍用 `Screen.show("res.layout.main")` 与布局中的 `Screen.wrap`。从有工具栏的页面切换到无工具栏时，`Screen.show` 会清理自己注册的 ActionBar。用法见 [项目模板](./PROJECT_TEMPLATES.md#生成工程里的页面入口)；真机检查并入原模板验收。
+
+每仓集中做一次定向检查，Gradle 串行；失败只补验影响范围。未经授权不升号、不提交、不推送。
+
 ### 可靠性基线：2026-11-29
 
 - 该阶段 `VERSION_CODE=71`，58 套 Lua 行为测试、236 项 JVM 测试、文档清单与 Debug 构建通过。该阶段的 Debug 包已由[当前验收包](#本地-apk)替换。
@@ -138,12 +185,37 @@
 
 ### 本地 APK
 
-本轮源码的 `VERSION_CODE` 已升至 `72`。下列 APK 是升号前的版本 `71` 验收产物；验收记录以实际包的构建时间为准。
+配套 Release 分发包（本地）：
 
-版本 `72` 的提交前验证：59 套 Lua、273 项 JVM、文档清单、构建维护检查与 `verifyRuntimeTakeover` 均通过。
+- **NeLuaJ+**：`app/build/outputs/apk/release-signed/app-73-2026-12-06_18_39_55.APK`，版本码 `73`，版本名 `73_20261206_1839`，SHA-256 `3c7c722ea59fe5833e7f37b8b03b9ee5bf9e4a2e700e438834667d6633411dae`。
+- **Builder**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-06_18_41_00-1.3.1.APK`，版本码 `12`，版本名 `1.3.1`，SHA-256 `6169ebf08973293194e9d96eb39b3f1e3cda8cfcc2e58e93801544866b673547`。
 
-- **当前 Release**：`app/build/outputs/apk/release/app-71-2026-11-29_19_45_13.APK`（`71_20261129_1945`，8,852,772 字节）。含语言过滤及 UTF-8 定长回包，已核对 APK 内容。
-- **桌面回归对应的 Debug**：`app/build/outputs/apk/debug/app-71-2026-11-29_19_09_53.APK`，亦含上述两项改动。
+两份 Release 均通过 V2 验签，并与上一版分发证书的 SHA-256 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8` 一致；包名和版本从签名后的 APK 读回核对。设备上的安装和覆盖更新尚未执行。
+
+配套 Debug 联验包：
+
+- **NeLuaJ+**：`app/build/outputs/apk/debug/app-73-2026-12-06_18_32_41.APK`，版本码 `73`，版本名 `73_20261206_1832`，SHA-256 `f00a36e3d9aa530e81651aa2343dab55c63053a995a9455586789b1080ad8b5f`。
+- **Builder**：`../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-06_18_32_47-1.3.1.APK`，版本码 `12`，版本名 `1.3.1`，SHA-256 `957ac05972214650476587a70e8ee2f61b1b664262c8fed85f02112bcf4cb341`。
+
+布局表收尾通过 10 套定向 Lua 测试、61 项布局 JVM 测试、桌面导入分析和 API 查询冒烟及文档清单；24 个变更资源与本体 APK 逐字节一致。两包按实际清单核对版本并通过 V2 验签，证书 SHA-256 均为 `7cb152cda58b2a29922ab2e7762e134065189f0b183b65eb28cc0fbdcee704f7`。Builder 的 `BuildPipelineTest` 用这份 73 底包和 IDE 写出的 `init.lua` 完成冷解包、热命中和逐出 `classes2.dex` 后的恢复，核对二进制清单、全部 DEX 和原样配置文件；已核对 APK 中四种语言的标题及菜单资源。
+
+ADB 无设备，安装、覆盖更新、交互及大字体仍按[同一轮设备清单](./HOME_VALIDATION.md#本批候选包联验)检查。历史正式版覆盖安装需要同一个分发证书。
+
+升号前的配套 Debug 对照：
+
+- **NeLuaJ+**：`app/build/outputs/apk/debug/app-72-2026-12-06_16_47_57.APK`（版本码 `72`，版本名 `72_20261206_1647`，SHA-256 `18c523199f85af0debda4700086ab3f66d3601bc3a541bc0a3d27a7831171489`）。66 个变更及新增资源与当前源码逐字节一致。
+- **Builder**：`../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-06_16_48_09-1.3.0.APK`（版本码 `11`，版本名 `1.3.0`，SHA-256 `9922fb99db53146218d53533b4d88a231463e0c0ab85ff6ac706cf203592e4e2`）。用这次的本体作为真实底包完成冷解包、热命中及缺失 `classes2.dex` 后恢复；核对全部 DEX、清单及由本体设置桥写出的 `assets/init.lua` 原始字节。
+
+此前同批完整桌面验证通过 61 套 Lua、本体 324 项和 Builder 85 项 JVM 测试。复审后通过 20 套受影响的 Lua、本体 101 项定向 JVM、Builder 全部 100 项 JVM、文档清单和 `verifyRuntimeTakeover`；Windows 独立进程占用配置锁时，IDE 保存不能进入发布。两包通过 V2 验签，证书 SHA-256 均为 `7cb152cda58b2a29922ab2e7762e134065189f0b183b65eb28cc0fbdcee704f7`，与本机上一轮 Debug 一致。本机历史 Release `app-72-2026-11-29_20_04_02.APK` 的证书不同，不能被本批 App Debug 包覆盖。ADB 无设备；安装、覆盖更新及实际触摸仍按[同一轮设备清单](./HOME_VALIDATION.md#本批候选包联验)检查。
+
+本体后续修正版：`app/build/outputs/apk/debug/app-72-2026-12-06_17_18_18.APK`（版本码 `72`，版本名 `72_20261206_1718`，SHA-256 `269a7e663a87b34602a5ebc63fbf69fd04c6be61a1d3031c2d11d7f8ae325170`）。修正表单预览挂载时的 LuaJava 拦截器构造，创建页去掉卡片内的直角色块，布局助手把常用属性和保存放到主路径。4 套定向 Lua、60 项 JVM 通过，含真实 LuaJava 调用 `setInterceptor` 的回归；已核对资源入包与 V2 签名。本项只重建本体，设备继续配用上列 Builder，本次没有重跑 Builder 桌面联验。
+
+布局助手分栏、文案跳转、属性补充与 Builder 标题本地化的 Debug 包：本体 `app-72-2026-12-06_17_40_10.APK`（SHA-256 `f6347f03b4672d6fb148d53850ed6afca9f0f7d80efc24b229f1f8baf363ec09`），Builder `Builder-2026-12-06_17_40_29-1.3.0.APK`（SHA-256 `8ad6e6503ad37acc405a88455d8d636d2d30b644d10d60fe24c130008aa47b48`）。5 套定向 Lua、58 项布局 JVM 以及四套 Builder 标题与菜单资源核对通过，两包已验签。Android 设备上的分隔栏拖动、输入法与标题显示纳入同一轮设备验收。
+
+已发布的版本 `72` 基线（`c0daf92`）提交前通过 59 套 Lua、273 项 JVM、文档清单、构建维护检查与 `verifyRuntimeTakeover`。下列为升号前的历史对照：
+
+- **历史 Release**：`app/build/outputs/apk/release/app-71-2026-11-29_19_45_13.APK`（`71_20261129_1945`，8,852,772 字节）。含语言过滤及 UTF-8 定长回包，已核对 APK 内容。
+- **历史 Debug**：`app/build/outputs/apk/debug/app-71-2026-11-29_19_09_53.APK`，亦含上述两项改动。
 - **历史对照**：18:47:59 的 Release 只有语言过滤，与上述两包版本码同为 `71`。11 月 6 日的测试 APK `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk` 对应早期设备记录；新版设备测试需要重新生成匹配的应用包和测试 APK。
 
 这些是本地 Git 忽略的产物；旧包确认无需对照后再清理。

@@ -3,6 +3,7 @@
 local M = {}
 local MaterialButton = luajava.bindClass("com.google.android.material.button.MaterialButton")
 local MaterialTextField = luajava.bindClass("vinx.material.textfield.MaterialTextField")
+local Chip = luajava.bindClass("com.google.android.material.chip.Chip")
 local MDC_R = luajava.bindClass("com.google.android.material.R")
 local buttonStyles = {
   primary = "materialButtonStyle", tonal = "materialButtonTonalStyle",
@@ -48,6 +49,13 @@ function M.textField(options)
     textSize = "14sp", layout_width = "match", layout_height = "wrap",
     tintColor = this.themeUtil.getColorPrimary(),
     style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox, boxBackgroundMode = 2,
+  }, options)
+end
+
+function M.choiceChip(options)
+  return finish({ Chip, id = options.id, text = options.text,
+    styleAttr = "?attr/chipStyle", checkable = true, checkedIconVisible = true,
+    minHeight = "48dp", ensureMinTouchTargetSize = true, layout_width = "wrap", layout_height = "wrap",
   }, options)
 end
 

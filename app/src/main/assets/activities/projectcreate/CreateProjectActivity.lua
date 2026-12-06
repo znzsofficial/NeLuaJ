@@ -10,137 +10,210 @@ local ActivityUtil = require "mods.utils.ActivityUtil"
 local ProjectTheme = require "mods.utils.ProjectTheme"
 local Registry = require "mods.project.templates.Registry"
 local Generator = require "mods.project.templates.Generator"
+local Validator = require "mods.project.templates.Validator"
 local Controller = require "activities.projectcreate.Controller"
 local Layout = require "activities.projectcreate.Layout"
-local modules = { "time", "array", "strings", "anim", "rxlua", "vconsole" }
-local binding, flow, updating = {}, nil, false
-local shownPreview, shownError
-local lastAutoPkg = "com.neluaj.demo1"
-local host = this
-this.setTheme(R.style.Theme_NeLuaJ_Material3_DynamicColors)
-this.dynamicColor()
-local colors = this.themeUtil
--- Keep the existing generator theme contract while presenting two independent choices.
-local themeFamilies = { "m3", "dyn", "mc", "compat" }
-local themeValues = {}
-for _, option in ipairs(ProjectTheme.CREATE_CHIPS) do themeValues[option.chip] = option.value end
 
-local function failureText(result)
-  local text = res.string.project_create_failed
-  if type(result) ~= "table" then return text .. "\n" .. tostring(result) end
-  text = text .. "\n" .. tostring(result.phase or "") .. ": " .. tostring(result.message or result.error or "")
-  for _, key in ipairs({ "file", "projectPath", "stagingPath", "cleanupError" }) do
-    if result[key] then text = text .. "\n" .. tostring(result[key]) end
-  end
-  return text
+local host, S = this, res.string
+host.setTheme(R.style.Theme_NeLuaJ_Material3_DynamicColors)
+host.dynamicColor()
+local colors = host.themeUtil
+local templates = Registry.list()
+local modules = { "time", "array", "strings", "anim", "rxlua", "vconsole" }
+local formControls = { "project_appName", "project_packageName", "project_theme_family", "project_titlebar",
+  "project_internet", "project_debug_mode", "project_open_after", "project_advanced_toggle" }
+for _, id in ipairs(modules) do formControls[#formControls + 1] = "module_" .. id end
+
+local binding, flow = {}, nil
+local shownPage, wasBusy, formPosition, armedReviewToken
+local updating, autoPackage = false, true
+local createTapGuardMs = 300
+
+-- Two controls select the same eight theme values used by generated projects.
+local themeFamilies = { "m3", "dyn", "mc", "compat" }
+local familyLabels = { S.project_theme_family_m3, S.project_theme_family_dyn,
+  S.project_theme_family_mc, S.project_theme_family_compat }
+local titlebarLabels = { S.project_titlebar_custom, S.project_titlebar_system }
+local themeValues, themeLabels = {}, {}
+for _, option in ipairs(ProjectTheme.CREATE_CHIPS) do themeValues[option.chip] = option.value end
+for i, family in ipairs(themeFamilies) do
+  themeLabels[themeValues["theme_" .. family]] = familyLabels[i] .. " · " .. titlebarLabels[1]
+  themeLabels[themeValues["theme_" .. family .. "_ab"]] = familyLabels[i] .. " · " .. titlebarLabels[2]
 end
+
 local function selectedTheme()
   local family = themeFamilies[binding.project_theme_family.getSelectedItemPosition() + 1] or "m3"
   local suffix = binding.project_titlebar.getSelectedItemPosition() == 1 and "_ab" or ""
-  return assert(themeValues["theme_" .. family .. suffix])
+  return themeValues["theme_" .. family .. suffix]
 end
-local function compatible(template)
-  local theme = selectedTheme()
-  local family = ProjectTheme.isCompat(theme) and "compat"
-    or ProjectTheme.isMaterialComponent(theme) and "mc"
-    or ProjectTheme.isDynamic(theme) and "dynamic" or "m3"
-  for _, value in ipairs(template.themeFamilies) do if value == family then return true end end
-  return false
+
+local function alive() return not host.isFinishing() and not host.isDestroyed() end
+local function trim(value) return tostring(value or ""):match("^%s*(.-)%s*$") end
+local function hideKeyboard(focus)
+  if not focus then return end
+  local keyboard = host.getSystemService("input_method")
+  if keyboard then keyboard.hideSoftInputFromWindow(focus.getWindowToken(), 0) end
 end
-local function previewText(result)
-  local lines = { res.string.project_review, "", result.projectPath, "", res.string.project_preview_files }
-  for _, entry in ipairs(result.files) do lines[#lines + 1] = entry.path end
-  lines[#lines + 1] = ""
-  lines[#lines + 1] = res.string.project_permissions
-  if #result.permissions == 0 then lines[#lines + 1] = res.string.project_no_permissions end
-  for _, permission in ipairs(result.permissions) do lines[#lines + 1] = permission end
-  return table.concat(lines, "\n")
+
+local function status(view, text)
+  view.setVisibility(text and 0 or 8)
+  view.setText(text or "")
 end
+
+-- The generator keeps technical diagnostics; name the editable fields for common validation failures.
+local validationErrors = {
+  ["application name is required"] = { "project_name_empty", "project_appName" },
+  ["invalid application name"] = { "project_name_invalid", "project_appName" },
+  ["reserved application name"] = { "project_name_invalid", "project_appName" },
+  ["invalid package name"] = { "project_package_invalid", "project_packageName" },
+}
+local function failure(result)
+  if not result then return end
+  if type(result) ~= "table" then return S.project_create_failed end
+  local reason = tostring(result.message or result.error or "")
+  local message, errorField = S.project_create_failed, nil
+  local paths = {}
+  if result.phase == "validate" then
+    for detail, field in pairs(validationErrors) do
+      if reason:find(detail, 1, true) then
+        message, errorField = S[field[1]], field[2]
+        break
+      end
+    end
+  elseif result.phase == "target" and reason:find("project root is not a writable directory:", 1, true) then
+    message = S.project_root_not_writable
+    if result.config and result.config.rootPath then
+      paths[#paths + 1] = S.project_path_label .. "\n" .. result.config.rootPath
+    end
+  elseif (result.phase == "target" and reason:find("target already exists", 1, true))
+      or (result.phase == "publish" and reason:find("target appeared during generation", 1, true)) then
+    message, errorField = S.project_exists, "project_appName"
+  end
+  if result.partialPath then paths[#paths + 1] = S.project_path_label .. "\n" .. result.partialPath end
+  if result.cleanupError and result.stagingPath then
+    paths[#paths + 1] = S.project_staging_path .. "\n" .. result.stagingPath
+  end
+  return message, errorField, #paths > 0 and table.concat(paths, "\n") or nil
+end
+
+local function showFiles(expanded)
+  binding.review_files.setVisibility(expanded and 0 or 8)
+  binding.review_files_toggle.setChecked(expanded)
+  binding.review_files_toggle.setIcon(res.drawable(expanded and "s_up" or "s_down"))
+end
+
+local function showReview(result)
+  binding.review_path.setText(result.projectPath)
+  binding.review_theme.setText(themeLabels[result.config.themeName])
+  binding.review_permissions.setText(#result.permissions == 0 and S.project_no_permissions
+    or table.concat(result.permissions, "\n"))
+  local files = {}
+  for _, entry in ipairs(result.files) do files[#files + 1] = entry.path end
+  binding.review_files.setText(table.concat(files, "\n"))
+  showFiles(false)
+  binding.review_body.requestFocus()
+  binding.review.scrollTo(0, 0)
+end
+
+local function restoreForm(state, errorField, details)
+  local position = formPosition
+  local field = errorField and binding[errorField]
+  local focus = field and field.getEditText() or position and position.focus or binding.configuration_body
+  focus.requestFocus()
+  local token = state.token
+  binding.configuration.post(function()
+    if state.disposed or state.token ~= token or not alive() then return end
+    local y = position and position.scroll or 0
+    if field then y = field.getTop() end
+    if details then y = binding.project_error_details.getTop() end
+    binding.configuration.scrollTo(0, y)
+  end)
+end
+
 local function render(state)
-  local configuring = state.page == "configuration"
-  binding.templates.setVisibility(configuring and 8 or 0)
+  local configuring, reviewing = state.page == "configuration", state.page == "review"
+  local changedPage, settled = shownPage ~= state.page, wasBusy and not state.busy
+  shownPage, wasBusy = state.page, state.busy
+  local compatible = configuring and Validator.themeFamily(state.template, selectedTheme()) ~= nil
+  binding.templates.setVisibility(state.page == "templates" and 0 or 8)
   binding.configuration.setVisibility(configuring and 0 or 8)
-  binding.footer.setVisibility((configuring or state.busy) and 0 or 8)
-  binding.primary.setVisibility(configuring and 0 or 8)
-  binding.primary.setEnabled(not state.busy)
-  binding.primary.setText(state.preview and res.string.create_project or res.string.project_review)
+  binding.review.setVisibility(reviewing and 0 or 8)
+  binding.footer.setVisibility((state.page ~= "templates" or state.busy) and 0 or 8)
+  binding.primary_review.setVisibility(configuring and 0 or 8)
+  binding.primary_review.setEnabled(compatible and not state.busy)
+  binding.primary_create.setVisibility(reviewing and 0 or 8)
+  binding.primary_create.setEnabled(reviewing and not state.busy and armedReviewToken == state.token)
   binding.progress.setVisibility(state.busy and 0 or 8)
-  binding.status.setVisibility(state.busy and 0 or 8)
-  binding.status.setText(state.phase == "generate" and res.string.project_creating or res.string.project_preparing)
-  for _, id in ipairs({ "project_appName", "project_packageName", "project_change_template",
-      "project_internet", "project_debug_mode", "project_open_after", "project_advanced_toggle" }) do
-    binding[id].setEnabled(not state.busy)
+  status(binding.status, state.busy and (state.phase == "generate" and S.project_creating or S.project_preparing))
+  local message, field, details = failure(state.error)
+  status(binding.project_error, not field and message)
+
+  if changedPage then host.setTitle(reviewing and S.project_review or S.create_project) end
+  if configuring then
+    for _, id in ipairs(formControls) do binding[id].setEnabled(not state.busy) end
+    binding.project_template_summary.setText(S[state.template.titleKey])
+    status(binding.project_theme_compatibility, not compatible and S.project_theme_incompatible)
+    binding.project_appName.setError(field == "project_appName" and message or nil)
+    binding.project_packageName.setError(field == "project_packageName" and message or nil)
+    status(binding.project_error_details, details)
+    if changedPage or settled then restoreForm(state, field, details) end
+  elseif reviewing then
+    binding.review_files_toggle.setEnabled(not state.busy)
+    if changedPage then
+      showReview(state.preview)
+      -- A second tap at the same spot must not create a project as the page changes.
+      local token = state.token
+      binding.primary_create.postDelayed(function()
+        if state.disposed or state.token ~= token or not alive() then return end
+        armedReviewToken = token
+        binding.primary_create.setEnabled(true)
+      end, createTapGuardMs)
+    end
+  else
+    for _, item in ipairs(templates) do binding["project_template_" .. item.id].setEnabled(not state.busy) end
+    if changedPage and state.template then binding["project_template_" .. state.template.id].requestFocus() end
   end
-  binding.project_theme_family.setEnabled(not state.busy)
-  binding.project_titlebar.setEnabled(not state.busy)
-  local family = themeFamilies[binding.project_theme_family.getSelectedItemPosition() + 1] or "m3"
-  binding.project_theme_description.setText(res.string["project_theme_family_" .. family .. "_desc"])
-  binding.project_titlebar_description.setText(binding.project_titlebar.getSelectedItemPosition() == 1
-    and res.string.project_titlebar_system_desc or res.string.project_titlebar_custom_desc)
-  for _, id in ipairs(modules) do binding["module_" .. id].setEnabled(not state.busy) end
-  binding.review.setVisibility(state.preview and 0 or 8)
-  if state.preview then binding.review.setText(previewText(state.preview)) end
-  local errorText = state.error and failureText(state.error)
-  if state.template then
-    binding.project_template_summary.setText(res.string[state.template.titleKey])
-    binding.project_template_description.setText(res.string[state.template.descriptionKey])
-    binding.project_theme_compatibility.setText(state.template.id == "blank"
-      and res.string.project_theme_blank_support or res.string.project_theme_m3_support)
-    if not compatible(state.template) then errorText = res.string.project_theme_incompatible end
-  end
-  binding.project_error.setText(errorText or "")
-  binding.project_error.setVisibility(errorText and 0 or 8)
-  if (state.preview and state.preview ~= shownPreview) or (errorText and errorText ~= shownError) then
-    binding.configuration.post(function()
-      if not host.isFinishing() and not host.isDestroyed() then binding.configuration.fullScroll(130) end
-    end)
-  end
-  shownPreview, shownError = state.preview, errorText
 end
+
 local function selectTemplate(template)
-  if flow.busy then return end
-  -- Retain user configuration when moving back, but use template defaults initially.
+  if flow.busy or flow.page ~= "templates" or not alive() then return end
+  -- Apply defaults once; the same form holds the draft across template changes.
   if not flow.template then
     updating = true
     binding.project_internet.setChecked(template.defaults.useInternet == true)
     binding.project_debug_mode.setChecked(template.defaults.debugMode ~= false)
     updating = false
   end
+  formPosition = nil
   flow.select(template)
 end
-local content = loadlayout(Layout.build(Registry.list(), selectTemplate), binding)
-activity.setTitle(res.string.create_project)
-activity.setContentView(content)
-local actionBar = activity.getSupportActionBar()
+
+host.setContentView(loadlayout(Layout.build(templates, selectTemplate), binding))
+local actionBar = host.getSupportActionBar()
 actionBar.setElevation(0)
 actionBar.setBackgroundDrawable(ColorDrawable(colors.getColorBackground()))
 actionBar.setDisplayShowTitleEnabled(true)
 actionBar.setDisplayHomeAsUpEnabled(true)
-activity.getWindow().setSoftInputMode(0x10)
-require("mods.utils.SystemBars").apply(activity.getWindow(), colors.getColorBackground(), colors.getColorSurface())
+host.getWindow().setSoftInputMode(0x10)
+require("mods.utils.SystemBars").apply(host.getWindow(), colors.getColorBackground(), colors.getColorSurface())
 
 flow = Controller.new {
-  alive = function() return not host.isFinishing() and not host.isDestroyed() end,
-  task = xTask, generator = Generator, changed = render,
+  alive = alive, task = xTask, generator = Generator, changed = render,
   complete = function(result, openAfter)
-    local message = res.string.create_success .. ": " .. result.config.appName .. "\n" .. res.string.project_readme_hint
-    if result.cleanupError then
-      message = message .. "\n" .. res.string.project_staging_path .. " " .. tostring(result.stagingPath or "")
-        .. "\n" .. tostring(result.cleanupError)
+    local message, length = S.create_success, Toast.LENGTH_SHORT
+    if result.cleanupError and result.stagingPath then
+      message = message .. "\n" .. S.project_staging_path .. " " .. result.stagingPath
+      length = Toast.LENGTH_LONG
     end
-    Toast.makeText(host, message, Toast.LENGTH_LONG).show()
+    Toast.makeText(host, message, length).show()
     ActivityUtil.finishWith(openAfter and "open_project" or "project_created", result.projectPath)
     host.finish()
   end,
 }
+
 local function edited() if not updating then flow.edit() end end
-local function pathPreview(name)
-  binding.project_path_preview.setText(res.string.project_path_label .. "\n" .. Bean.Path.app_root_pro_dir .. "/" .. (name ~= "" and name or "…"))
-end
-binding.project_appName.setText("demo1")
-binding.project_packageName.setText(lastAutoPkg)
 local function setupSpinner(view, labels)
-  local adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_item)
+  local adapter = ArrayAdapter(host, android.R.layout.simple_spinner_item)
   for _, text in ipairs(labels) do adapter.add(text) end
   adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
   view.setAdapter(adapter)
@@ -155,72 +228,95 @@ local function setupSpinner(view, labels)
     onNothingSelected = function() end,
   }
 end
-setupSpinner(binding.project_theme_family, {
-  res.string.project_theme_family_m3, res.string.project_theme_family_dyn,
-  res.string.project_theme_family_mc, res.string.project_theme_family_compat,
-})
-setupSpinner(binding.project_titlebar, { res.string.project_titlebar_custom, res.string.project_titlebar_system })
-pathPreview("demo1")
+setupSpinner(binding.project_theme_family, familyLabels)
+setupSpinner(binding.project_titlebar, titlebarLabels)
+local function setDefaultName(name)
+  updating = true
+  binding.project_appName.setText(name)
+  binding.project_packageName.setText("com.neluaj." .. name)
+  updating = false
+end
+setDefaultName("demo1")
 binding.project_appName.addTextChangedListener(TextWatcher {
   beforeTextChanged = function() end, onTextChanged = function() end,
   afterTextChanged = function(value)
-    local name = tostring(value or "")
-    pathPreview(name)
-    local current = tostring(binding.project_packageName.text)
-    if current == lastAutoPkg or current == "" then
-      local segment = name:lower():gsub("[^%w_]", "")
+    if updating then return end
+    if autoPackage then
+      local segment = tostring(value or ""):lower():gsub("[^a-z0-9_]", "")
       if segment == "" then segment = "app" end
-      if segment:match("^%d") then segment = "a" .. segment end
-      lastAutoPkg = "com.neluaj." .. segment
-      binding.project_packageName.setText(lastAutoPkg)
+      if not segment:match("^[a-z]") then segment = "a" .. segment end
+      local name = "com.neluaj." .. segment
+      if not Validator.packageName(name) then name = name .. "_app" end
+      updating = true
+      binding.project_packageName.setText(name)
+      updating = false
     end
-    edited()
+    flow.edit()
   end,
 })
 binding.project_packageName.addTextChangedListener(TextWatcher {
-  beforeTextChanged = function() end, onTextChanged = function() end, afterTextChanged = edited,
+  beforeTextChanged = function() end, onTextChanged = function() end,
+  afterTextChanged = function()
+    if updating then return end
+    autoPackage = false
+    flow.edit()
+  end,
 })
 for _, id in ipairs({ "project_internet", "project_debug_mode", "project_open_after" }) do
   binding[id].setOnCheckedChangeListener(edited)
 end
 for _, id in ipairs(modules) do binding["module_" .. id].setOnCheckedChangeListener(edited) end
-binding.project_change_template.onClick = function() flow.back() end
+
 local advanced = false
 binding.project_advanced_toggle.onClick = function()
+  if flow.page ~= "configuration" or flow.busy then return end
   advanced = not advanced
   binding.project_advanced.setVisibility(advanced and 0 or 8)
-  binding.project_advanced_toggle.setText(advanced and res.string.project_advanced_hide or res.string.project_advanced_show)
+  binding.project_advanced_toggle.setText(advanced and S.project_advanced_hide or S.project_advanced_show)
 end
-binding.primary.onClick = function()
-  if flow.busy then return end
-  if flow.preview then flow.create() return end
-  if not compatible(flow.template) then render(flow) return end
-  local function trim(value) return tostring(value or ""):match("^%s*(.-)%s*$") end
+binding.review_files_toggle.onClick = function()
+  if flow.page ~= "review" or flow.busy then return end
+  showFiles(binding.review_files.getVisibility() ~= 0)
+end
+binding.primary_review.onClick = function()
+  if flow.page ~= "configuration" or flow.busy or not alive() then return end
+  local theme = selectedTheme()
+  if not Validator.themeFamily(flow.template, theme) then return end
   local options = { templateId = flow.template.id, appName = trim(binding.project_appName.text),
-    packageName = trim(binding.project_packageName.text), themeName = selectedTheme(),
+    packageName = trim(binding.project_packageName.text), themeName = theme,
     rootPath = tostring(Bean.Path.app_root_pro_dir), useInternet = binding.project_internet.isChecked(),
     debugMode = binding.project_debug_mode.isChecked(), modules = {} }
   for _, id in ipairs(modules) do
     if binding["module_" .. id].isChecked() then options.modules[#options.modules + 1] = id end
   end
+  formPosition = { focus = host.getCurrentFocus(), scroll = binding.configuration.getScrollY() }
+  hideKeyboard(formPosition.focus)
   flow.review(options, binding.project_open_after.isChecked())
 end
-function onBackPressed()
+binding.primary_create.onClick = function()
+  if armedReviewToken == flow.token then flow.create() end
+end
+
+local function goBack()
+  if flow.page == "configuration" then hideKeyboard(host.getCurrentFocus()) end
   if not flow.back() then flow.dispose() host.finish() end
+end
+host.addOnBackPressedCallback(goBack)
+function onOptionsItemSelected(item)
+  if item.getItemId() ~= android.R.id.home then return false end
+  goBack()
   return true
 end
-function onOptionsItemSelected(item)
-  if item.getItemId() == android.R.id.home then return onBackPressed() end
+local orientation = host.getResources().getConfiguration().orientation
+function onConfigurationChanged(config)
+  if config.orientation == orientation then return end
+  orientation = config.orientation
+  flow.suppressOpenAfterWrite()
 end
 function onDestroy() flow.dispose() end
+
 local root = tostring(Bean.Path.app_root_pro_dir)
 flow.initialize(function()
   for i = 1, 1000 do if not File(root .. "/demo" .. i).exists() then return "demo" .. i end end
   return "demo1"
-end, function(name)
-  updating = true
-  lastAutoPkg = "com.neluaj." .. name
-  binding.project_appName.setText(name)
-  binding.project_packageName.setText(lastAutoPkg)
-  updating = false
-end)
+end, setDefaultName)

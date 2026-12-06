@@ -10,8 +10,8 @@
   <body>
     <main class="markdown-export">
 <h1><code>init.lua</code> configuration</h1>
-<p><code>init.lua</code> lives in the project root and describes app name, package, version, theme, permissions, and related environment fields. The host Activity reads these values at startup. You can also generate the file with the official builder and adjust it as needed.</p>
-<p>Each field below includes its type, meaning, and a short example.</p>
+<p><code>init.lua</code> lives beside <code>main.lua</code> in the project root. It supplies the app name, package, version, SDK levels, theme, and permissions. Edit these values in Project settings or directly in the source.</p>
+<p>Project settings saves only the values you changed, preserving the surrounding source, comments, and legacy field names. If the file changes while the form is open, you can keep your edits or reload from disk. Builder's confirmation uses the project copy captured during preflight.</p>
 <hr>
 <h2>1. <code>app_name</code></h2>
 <ul>
@@ -94,7 +94,7 @@
 <h2>9. <code>theme</code> (legacy)</h2>
 <ul>
 <li><strong>Type</strong>: integer or string</li>
-<li><strong>Meaning</strong>: Older theme field. Prefer <code>NeLuaJ_Theme</code> for app <code>R.style</code> themes (including Material 3). If you still use <code>theme</code>: a number is a style resource id; a string is looked up on <strong><code>android.R.style</code></strong> only—platform themes such as <code>Theme_DeviceDefault_DayNight</code> or <code>Theme_Material_Light</code>, not Material 3 names.</li>
+<li><strong>Meaning</strong>: Used when <code>NeLuaJ_Theme</code> is absent. Accepts an integer style resource ID, an <code>android.R.style</code> field such as <code>Theme_Material_Light</code>, or a legacy <code>Theme_NeLuaJ_*</code> name.</li>
 </ul>
 <pre><code class="language-lua">theme = "Theme_DeviceDefault_DayNight"
 -- theme = "Theme_Material_Light"
@@ -103,10 +103,10 @@
 <h2>10. <code>user_permission</code></h2>
 <ul>
 <li><strong>Type</strong>: table (array of strings)</li>
-<li><strong>Meaning</strong>: Android permission names the app may need. Packaging and runtime permission handling use this list. Names match Android’s permission constants, e.g. <code>android.permission.INTERNET</code>.</li>
+<li><strong>Meaning</strong>: Builder declares these permissions in the APK manifest. <code>INTERNET</code> and <code>android.permission.INTERNET</code> name the same permission and produce one declaration. Use the full name for custom permissions, for example <code>com.example.service.permission.SYNC</code>. Running directly in the IDE still uses the IDE's own manifest and system grants.</li>
 </ul>
 <pre><code class="language-lua">user_permission = {
-  "android.permission.INTERNET",
+  "INTERNET",
   "android.permission.CAMERA",
 }
 </code></pre>
@@ -127,10 +127,18 @@ user_permission = {
 </code></pre>
 <hr>
 <h2>Notes</h2>
+<p>A returned table is an alternative to top-level assignments:</p>
+<pre><code class="language-lua">return {
+  app_name = "Sample Application",
+  package_name = "com.example.myapp",
+  ver_name = "1.0.0", -- Release label
+  user_permission = { "INTERNET", "android.permission.CAMERA" },
+}
+</code></pre>
 <ul>
-<li><code>init.lua</code> is normally next to <code>main.lua</code> at the project root; the runtime looks for configuration there.</li>
-<li>The file is a simple Lua assignment script; syntax errors prevent loading and usually appear in the log.</li>
-<li>Permission strings that do not match Android’s names may not be requested or packaged as expected.</li>
+<li>Legacy aliases are <code>appname</code>, <code>version_name</code>, <code>version_code</code>, and <code>debugmode</code>. The primary name takes precedence when set. Version code and SDK levels accept integers or legacy decimal strings. The target SDK must be at least the minimum SDK.</li>
+<li>Set the package name explicitly. When omitted in an older project, the app name uses the folder name, the version defaults to <code>1.0</code> (code <code>100</code>), the minimum and target SDKs are <code>21</code> and <code>29</code>, and debug mode is off. New templates write their own SDK and debug settings.</li>
+<li>Lists, settings, and Builder preflight read the source without running it. Use literal values for managed fields. Settings points to the source when it finds a computed value, unsupported structure, or syntax error. Explicitly running a legacy project can still execute its original configuration script.</li>
 <li>The splash screen is not an <code>init.lua</code> field. Put the packaged window background in <a class="doc-link" href="welcome_en.html"><code>welcome.lua</code></a> at the project root.</li>
 </ul>
     </main>

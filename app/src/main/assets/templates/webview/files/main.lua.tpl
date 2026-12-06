@@ -1,7 +1,7 @@
 local bindClass = luajava.bindClass
 local WebViewClient = bindClass "android.webkit.WebViewClient"
 local Screen = require "app.screen"
-local views = Screen.show(require "res.layout.main", res.string.app_title)
+local views = Screen.show("res.layout.main")
 local web = views.web
 local settings = web.getSettings()
 settings.setJavaScriptEnabled(true)
@@ -15,8 +15,7 @@ web.setWebViewClient(WebViewClient())
 
 local function readLocal(name)
   local path = activity.getLuaPath("web/" .. name)
-  local file, reason = io.open(path, "rb")
-  assert(file, reason)
+  local file = assert(io.open(path, "rb"))
   local contents = file:read("*a")
   file:close()
   assert(contents, "Could not read " .. name)

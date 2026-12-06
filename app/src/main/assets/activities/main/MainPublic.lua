@@ -305,14 +305,15 @@ function _M.projectMenu(path, name)
                 if Init.Actions and Init.Actions.openProjectSettings then
                     Init.Actions.openProjectSettings(projectPath)
                 else
-                    require("mods.utils.ActivityUtil").open("project_settings", projectPath)
+                    require("mods.utils.ActivityUtil").open("project_settings", projectPath, true)
                 end
             end)
         end,
-        openInit = function(initPath)
+        openInit = function(initPath, line)
             EditorUtil.fromRecy = true
             EditorUtil.load(initPath)
             pcall(function()
+                if line and EditorUtil.currentFile() == initPath then EditorUtil.goToSourceLine(line) end
                 local Init = require "activities.main.Init"
                 if not (Init.isTabletMode and Init.isTabletMode()) then
                     drawer.closeDrawer(luajava.bindClass("androidx.core.view.GravityCompat").START)

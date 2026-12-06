@@ -33,8 +33,8 @@ local function addChip(parent, text, onClick, onLongClick)
   local textSize = getFunctionTabTextSize()
   local chip = {
     TextView,
-    TextSize = textSize .. "sp",
-    BackgroundResource = rippleRes,
+    textSize = textSize .. "sp",
+    backgroundResource = rippleRes,
     text = text,
     paddingLeft = "8dp",
     paddingRight = "8dp",

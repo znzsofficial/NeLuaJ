@@ -8,61 +8,85 @@ local Progress = luajava.bindClass "com.google.android.material.progressindicato
 local Preview = require "activities.projectcreate.Preview"
 local M = {}
 function M.build(templates, selectTemplate)
-  local colors = this.themeUtil
+  local colors, S = this.themeUtil, res.string
+  local ink, muted = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
   local list = { LinearLayout, orientation = "vertical", layout_width = "match",
     layout_height = "wrap", padding = "20dp",
-    { TextView, text = res.string.project_choose_template, textSize = "28sp",
-      textColor = colors.getColorOnSurface(), layout_marginBottom = "8dp" },
-    { TextView, text = res.string.project_template_select_hint, textSize = "16sp",
-      textColor = colors.getColorOnSurfaceVariant(), layout_marginBottom = "24dp",
-      layout_width = "match", layout_height = "wrap" },
+    { TextView, text = S.project_choose_template, textSize = "22sp",
+      textColor = ink, layout_marginBottom = "12dp" },
   }
   for _, template in ipairs(templates) do
     local item = template
-    list[#list + 1] = { Card, layout_width = "match", layout_height = "wrap",
-      layout_marginBottom = "20dp", radius = "16dp", cardElevation = "0dp",
-      cardBackgroundColor = colors.getColorSurface(), strokeWidth = "1dp",
-      strokeColor = colors.getColorOutlineVariant(),
+    local title, preview = S[item.titleKey], Preview.build(item.id)
+    preview.layout_width, preview.layout_weight = "0dp", 1.15
+    list[#list + 1] = { Card, id = "project_template_" .. item.id,
+      layout_width = "match", layout_height = "wrap",
+      layout_marginBottom = "8dp", radius = "16dp", cardElevation = 0,
+      cardBackgroundColor = colors.getColorSurfaceContainer(), strokeWidth = 0,
       clickable = true, focusable = true,
-      contentDescription = res.string.project_choose_template .. ": " .. res.string[item.titleKey],
+      contentDescription = title .. "\n" .. S[item.descriptionKey],
       onClick = function() selectTemplate(item) end,
-      { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+      { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+        layout_width = "match", layout_height = "wrap",
         padding = "16dp",
-        { TextView, text = res.string[item.titleKey], textSize = "22sp",
-          layout_width = "match", layout_height = "wrap", textColor = colors.getColorOnSurface() },
-        { TextView, text = res.string[item.descriptionKey], textSize = "16sp",
-          layout_width = "match", layout_height = "wrap",
-          layout_marginTop = "8dp", textColor = colors.getColorOnSurfaceVariant() },
-        Preview.build(item.id),
-        { TextView, text = res.string.project_use_template, textSize = "14sp", textStyle = "bold",
-          layout_width = "match", layout_height = "wrap", gravity = "end|center_vertical",
-          minHeight = "48dp", layout_marginTop = "8dp", textColor = colors.getColorPrimary() },
+        { TextView, text = title, textSize = "16sp", textStyle = "bold", importantForAccessibility = 2,
+          layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+          layout_marginEnd = "8dp", textColor = ink },
+        preview,
       },
     }
   end
-  -- Reuse shared Material fields inside the full-height page.
-  local form = res.layout.new_project
-  form.id, form.layout_height, form.visibility = "configuration", "match", "gone"
-  form[2][#form[2] + 1] = { TextView, id = "review", visibility = "gone",
-    textSize = "16sp", textColor = colors.getColorOnSurface(), textIsSelectable = true,
-    backgroundColor = colors.getColorSurfaceContainer(), padding = "16dp",
-    layout_width = "match", layout_height = "wrap", layout_marginTop = "20dp",
-    accessibilityLiveRegion = 1 }
+  local function summary(label, id, prominent, spaced)
+    return { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+      layout_marginBottom = spaced and "16dp" or nil,
+      { TextView, text = label, textSize = "14sp", textColor = muted,
+        layout_width = "match", layout_height = "wrap" },
+      { TextView, id = id, textSize = prominent and "22sp" or "16sp", textColor = ink,
+        textIsSelectable = prominent == true, layout_marginTop = "4dp",
+        layout_width = "match", layout_height = "wrap" },
+    }
+  end
+  local review = { ScrollView, id = "review", layout_width = "match", layout_height = "match",
+    visibility = "gone", fillViewport = true,
+    { LinearLayout, id = "review_body", orientation = "vertical", layout_width = "match",
+      layout_height = "wrap", padding = "20dp", focusable = true, focusableInTouchMode = true,
+      { Card, layout_width = "match", layout_height = "wrap", layout_marginBottom = "12dp",
+        radius = "16dp", strokeWidth = 0, cardElevation = 0, cardBackgroundColor = colors.getColorSurfaceContainer(),
+        { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "16dp",
+          summary(S.project_path_label, "review_path", true, true),
+          summary(S.project_theme_family, "review_theme", false, true),
+          summary(S.project_permissions, "review_permissions"),
+        },
+      },
+      UI.button { id = "review_files_toggle", text = S.project_preview_files, variant = "text",
+        props = { checkable = true } },
+      { TextView, id = "review_files", visibility = "gone", textIsSelectable = true,
+        layout_width = "match", layout_height = "wrap", padding = "12dp",
+        textSize = "14sp", textColor = ink },
+    },
+  }
   return { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "match",
     background = colors.getColorBackground(),
     { FrameLayout, layout_width = "match", layout_height = "0dp", layout_weight = 1,
       { ScrollView, id = "templates", layout_width = "match", layout_height = "match", list },
-      form,
+      res.layout.new_project,
+      review,
     },
     { LinearLayout, id = "footer", orientation = "vertical", visibility = "gone",
-      layout_width = "match", layout_height = "wrap", padding = "20dp",
+      layout_width = "match", layout_height = "wrap", paddingStart = "20dp", paddingEnd = "20dp",
+      paddingTop = "8dp", paddingBottom = "12dp",
       background = colors.getColorSurface(),
       { Progress, id = "progress", indeterminate = true, visibility = "gone",
-        layout_width = "match", layout_height = "wrap" },
+        layout_width = "match", layout_height = "wrap", layout_marginBottom = "8dp" },
       { TextView, id = "status", visibility = "gone", textSize = "14sp",
-        accessibilityLiveRegion = 1, textColor = colors.getColorOnSurfaceVariant() },
-      UI.button { id = "primary", text = res.string.project_review,
-        props = { layout_width = "match" } },
+        accessibilityLiveRegion = 1, textColor = muted, layout_marginBottom = "8dp" },
+      { TextView, id = "project_error", visibility = "gone", textSize = "14sp",
+        layout_width = "match", layout_height = "wrap", layout_marginBottom = "8dp",
+        accessibilityLiveRegion = 1, textColor = colors.getColorError() },
+      UI.button { id = "primary_review", text = S.project_review,
+        props = { layout_width = "match", visibility = "gone" } },
+      UI.button { id = "primary_create", text = S.create_project,
+        props = { layout_width = "match", visibility = "gone" } },
     },
   }
 end

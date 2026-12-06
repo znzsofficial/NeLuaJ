@@ -6,10 +6,10 @@
 Run the root `main.lua`, then package/install an APK to verify standalone behavior.
 
 ## 文件 / Files
-- `main.lua`: reads saved values before attaching listeners, updates the live greeting preview, and saves only when **Save preferences** is pressed. Failed saves keep the chosen values for retry.
+- `main.lua`: opens the settings with `Screen.show("res.layout.main")` and reads saved values before attaching listeners. The preview updates live; only **Save preferences** writes to disk. A failed save keeps the chosen values available for retry.
 - `app/preferences.lua`: private SharedPreferences named with package plus `.settings`; stores two booleans, never executes saved text.
 - `res/layout/main.lua`: grouped switch and mutually exclusive radio buttons, live preview and save feedback. All content scrolls for keyboard/large-font/small-window use.
-- `app/screen.lua`: included shell; no duplicate Toolbar when the theme supplies an ActionBar.
+- `app/screen.lua`: included page shell; defaults to `res.string.app_title` and keeps the theme's ActionBar when available.
 - `res/string/{init,zh,en}.lua`: English/Chinese messages and title. App name/package/version/permissions/theme live in `init.lua`. Update both `app_name` and `app_title` when renaming; theme attributes control colors.
 
 无需任何权限。设置保存在本机，重启读取；未按保存的预览不会持久化。清除数据或卸载会重置。IDE Run 与安装版使用不同沙箱，包名相同的 IDE 工程共享示例偏好。

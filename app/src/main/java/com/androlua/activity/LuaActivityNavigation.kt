@@ -2,18 +2,19 @@ package com.androlua.activity
 
 import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityOptionsCompat
-import androidx.core.net.toUri
 import com.androlua.LuaActivity
 import com.androlua.LuaActivityX
 import com.nekolaska.ktx.overridePendingTransition
 import com.nekolaska.ktx.toLuaInstance
 import com.nekolaska.ktx.toLuaValue
 import org.luaj.LuaFunction
+import java.io.File
 import java.io.FileNotFoundException
 import java.util.ArrayDeque
 
@@ -57,16 +58,17 @@ class LuaActivityNavigation(private val activity: LuaActivity) {
     private fun buildLuaIntent(path: String, arg: Array<Any?>?, newDocument: Boolean): Intent {
         var resolved =
             if (path.startsWith("/")) path else "${activity.luaRootDir ?: activity.luaDir ?: activity.filesDir.absolutePath}/$path"
-        val file = java.io.File(resolved)
-        if (file.isDirectory && java.io.File(file, "main.lua").exists()) resolved =
+        val file = File(resolved)
+        if (file.isDirectory && File(file, "main.lua").exists()) resolved =
             "${file.absolutePath}/main.lua"
         else if ((file.isDirectory || !file.exists()) && !resolved.endsWith(".lua")) resolved += ".lua"
-        require(java.io.File(resolved).exists()) { "File not found: $resolved" }
+        val target = File(resolved)
+        require(target.exists()) { "File not found: $resolved" }
         return Intent(
             activity,
             if (newDocument) LuaActivityX::class.java else LuaActivity::class.java
         ).apply {
-            setData("file://$resolved".toUri())
+            setData(Uri.fromFile(target))
             putExtra(NAME, path)
             if (newDocument) addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             arg?.let { putExtra(ARG, it) }

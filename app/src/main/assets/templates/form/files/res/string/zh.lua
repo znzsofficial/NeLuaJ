@@ -1,0 +1,8 @@
+form_title = "生成一句问候"
+form_description = "输入名字，生成问候。内容不会发送或保存。"
+name_hint = "你的名字"
+name_required = "请先输入名字。"
+name_too_long = "名字请控制在 40 个字符以内。"
+greet_action = "生成问候"
+clear_action = "清空名字和问候"
+greeting_prefix = "你好，"

@@ -33,8 +33,8 @@ local function widget()
   value.setTextSize = function(size) value.size = size end
   value.requestFocus = function() value.focused = true end
   value.setIcon = function() end
-  value.setContentDescription = function() end
-  value.setTooltipText = function() end
+  value.setContentDescription = function(text) value.contentDescription = text end
+  value.setTooltipText = function(text) value.tooltipText = text end
   return value
 end
 local function viewsFor(names)
@@ -49,6 +49,41 @@ local function uiEnv(views, modules)
     return assert(modules[name], name)
   end }
 end
+
+local function openPilot(project, env)
+  local layout = assert(load(project["res/layout/main.lua"], "pilot layout", "t", {
+    luajava = { bindClass = function(name) return name end },
+    res = env.res,
+  }))()
+  assert(type(layout) == "table" and type(layout[1]) == "string", "layout must return a plain view table")
+  local views = {}
+  local function bindViews(node)
+    if node.id then views[node.id] = widget() end
+    for i = 2, #node do bindViews(node[i]) end
+  end
+  local shown = false
+  env.require = function(name)
+    if name == "res.layout.main" then return layout end
+    assert(name == "app.screen", name)
+    return { show = function(content)
+      assert(content == layout, "main.lua must pass the required layout table to Screen.show")
+      shown = true
+      bindViews(content)
+      return views
+    end }
+  end
+  run(project["main.lua"], env)
+  assert(shown, "main.lua must show the layout")
+  return views, layout
+end
+
+-- The hint is visible in the layout without running the entry point. Blank can
+-- open without a body view ID, so removing a widget never breaks startup.
+local hint = "An editable page hint"
+local blankViews, blankLayout = openPilot(files("blank"), {
+  res = { string = { blank_message = hint } },
+})
+assert(next(blankViews) == nil and blankLayout[2][2].text == hint)
 
 -- Preferences: execute generated helper against a transactional host double.
 local store, commits, fail = {}, 0, false
@@ -108,6 +143,7 @@ local function openList()
   local env = uiEnv(views, { ["app.tasks"] = tasks })
   env.luajava = { bindClass = function(name) return name end }
   env.loadlayout = function(layout, row)
+    assert(layout[3].contentDescription == nil, "task text must bypass layout attribute parsing")
     row.check, row.delete = widget(), widget()
     row.check.checked = layout[2].checked
     return row
@@ -117,13 +153,14 @@ local function openList()
 end
 local list = openList()
 assert(list.empty.visibility == 0)
-list.task.text = "  A task  "
+list.task.text = "  A task | 100%  "
 reject = true
 list.add.click()
-assert(#stored == 0 and list.task.text == "  A task  " and list.status.text == "save_failed")
+assert(#stored == 0 and list.task.text == "  A task | 100%  " and list.status.text == "save_failed")
 reject = false
 list.add.click()
-assert(stored[1].title == "A task" and list.task.text == "")
+assert(stored[1].title == "A task | 100%" and list.task.text == "")
+assert(rows[1].delete.contentDescription == "delete_taskA task | 100%")
 reject = true
 rows[1].check.setChecked(true)
 assert(rows[1].check.checked == false and stored[1].done == false)
@@ -155,11 +192,14 @@ assert(not taskStore.save(tooMany))
 assert(edits == 0, "invalid tasks must not reach storage")
 
 -- Form validation and clear action execute the emitted entry point.
-local form = viewsFor("clear submit name nameBox result")
-local formEnv = uiEnv(form, {})
-formEnv.luajava = { bindClass = function() return { drawable = { ic_menu_close_clear_cancel = 1 } } end }
-formEnv.activity = { getDrawable = function() return {} end }
-run(files("form")["main.lua"], formEnv)
+local clearLabel = "Clear 100%"
+local form = openPilot(files("form"), {
+  res = { string = setmetatable({ clear_action = clearLabel }, { __index = strings }) },
+  luajava = { bindClass = function() return { drawable = { ic_menu_close_clear_cancel = 1 } } end },
+  activity = { getDrawable = function() return {} end },
+})
+assert(form.clear.contentDescription == clearLabel and form.clear.tooltipText == clearLabel,
+  "translated labels must reach both setters verbatim")
 form.name.text = "  "
 form.submit.click()
 assert(form.nameBox.error == "name_required")
@@ -233,4 +273,4 @@ assert(table.concat(events, ",") == "pause,resume,canGoBack,back,stop,destroy")
 webEnv.onPause(); webEnv.onResume(); back(); webEnv.onDestroy()
 assert(webViews.web == nil)
 
-print("ALL-PASS TestTemplateBehavior (generated persistence, list, form, navigation, WebView)")
+print("ALL-PASS TestTemplateBehavior (generated blank, form, persistence, list, navigation, WebView)")

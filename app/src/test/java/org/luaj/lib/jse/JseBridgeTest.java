@@ -1,5 +1,7 @@
 package org.luaj.lib.jse;
 
+import com.androlua.LuaMethodInterceptor;
+import dx.proxy.MethodInterceptor;
 import org.junit.Test;
 import org.luaj.Globals;
 import org.luaj.LuaString;
@@ -54,6 +56,28 @@ public class JseBridgeTest {
         assertTrue(result.arg(3).toboolean());
         assertTrue(result.arg(4).toboolean());
         assertEquals(2, result.arg(5).toint());
+    }
+
+    public static final class CanvasInterceptorSlot {
+        private static MethodInterceptor methodInterceptor;
+    }
+
+    @Test
+    public void explicitConstructorInstallsLayoutTouchInterceptor() {
+        Globals globals = JsePlatform.standardGlobals();
+        globals.set("canvasClass", CoerceJavaToLua.coerce(CanvasInterceptorSlot.class));
+        try {
+            globals.load(
+                "local Enhancer = luajava.bindClass('com.androlua.LuaEnhancer'); " +
+                    "local Interceptor = luajava.bindClass('com.androlua.LuaMethodInterceptor'); " +
+                    "Enhancer.setInterceptor(canvasClass, Interceptor.new({dispatchTouchEvent = function() end}))"
+            ).call();
+            assertTrue(CanvasInterceptorSlot.methodInterceptor instanceof LuaMethodInterceptor);
+            globals.load("luajava.bindClass('com.androlua.LuaEnhancer').setInterceptor(canvasClass, nil)").call();
+            assertNull(CanvasInterceptorSlot.methodInterceptor);
+        } finally {
+            CanvasInterceptorSlot.methodInterceptor = null;
+        }
     }
 
     @Test

@@ -8,15 +8,12 @@ import "android.graphics.Bitmap"
 import "android.graphics.BitmapFactory"
 import "android.graphics.drawable.ColorDrawable"
 import "android.widget.LinearLayout"
-import "android.Manifest"
 import "android.content.pm.PermissionInfo"
 import "com.google.android.material.snackbar.Snackbar"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 import "vinx.material.textfield.MaterialTextField"
 
--- 必须用 INSTANCE；import 类会覆盖 environment 里的单例
-local LuaFileUtil = luajava.kotlinObject("com.nekolaska.io.LuaFileUtil")
-local InitLuaUtil = require "mods.project.InitLuaUtil"
+local InitConfig = require "mods.project.InitLuaUtil"
 local ActivityUtil = require "mods.utils.ActivityUtil"
 
 this.dynamicColor()
@@ -25,8 +22,9 @@ local ColorUtil = this.themeUtil
 local barColor = ColorUtil.getColorBackground()
 local MDC_R = luajava.bindClass "com.google.android.material.R"
 
-local projectDir = tostring(... or "")
-if projectDir == "" or not File(projectDir).isDirectory() then
+local argument, fromEditor = ...
+local projectDir = tostring(argument or "")
+if projectDir == "" then
   pcall(function()
     local name = Bean.Project.this_project
     if name and name ~= "" then
@@ -53,12 +51,6 @@ require("mods.utils.SystemBars").apply(
   ColorUtil.getColorSurface()
 )
 
-function onOptionsItemSelected(m)
-  if m.getItemId() == android.R.id.home then
-    this.finish()
-  end
-end
-
 local function snack(msg)
   pcall(function()
     Snackbar.make(ps_save, tostring(msg), Snackbar.LENGTH_SHORT).show()
@@ -68,25 +60,8 @@ end
 local ProjectTheme = require "mods.utils.ProjectTheme"
 local THEME_OPTIONS = ProjectTheme.OPTIONS
 local selectedThemeValue = ProjectTheme.DEFAULT
-local permissions = {} -- ordered unique short names (e.g. INTERNET)
+local permissions = {} -- Ordered names; platform permissions use their short form.
 local permCatalogCache -- { { name=, full=, label= }, ... }
-
-local function luaQuote(s)
-  s = tostring(s or "")
-  s = s:gsub("\\", "\\\\"):gsub("\"", "\\\""):gsub("\n", "\\n"):gsub("\r", "\\r")
-  return '"' .. s .. '"'
-end
-
-local function isValidPackageName(pkg)
-  if type(pkg) ~= "string" or pkg == "" then return false end
-  if pkg:find("%.%.") or pkg:match("^%.") or pkg:match("%.$") then return false end
-  for seg in (pkg .. "."):gmatch("([^%.]+)%.") do
-    if seg == "" or seg:match("^%d") or not seg:match("^[%a_][%w_]*$") then
-      return false
-    end
-  end
-  return pkg:find(".", 1, true) ~= nil
-end
 
 local function themeLabel(opt)
   return ProjectTheme.displayLabel(opt, res)
@@ -105,42 +80,9 @@ local function refreshThemeUi()
   end)
 end
 
--- 规范为 init.lua 中的短名；自定义权限（含包名前缀）原样保留
-local function normalizePerm(name)
-  name = tostring(name or ""):match("^%s*(.-)%s*$") or ""
-  if name == "" then return "" end
-  if name:find("^android%.permission%.") then
-    return name:gsub("^android%.permission%.", "")
-  end
-  -- 纯标识符统一大写，与 Manifest 字段一致
-  if name:match("^[%a_][%w_]*$") then
-    return name:upper()
-  end
-  return name
-end
-
-local function permKey(name)
-  return normalizePerm(name):upper()
-end
-
 local function permListHas(name)
-  local key = permKey(name)
   for _, p in ipairs(permissions) do
-    if permKey(p) == key then return true end
-  end
-  return false
-end
-
-local function permListAdd(name)
-  name = normalizePerm(name)
-  if name == "" then return false end
-  -- 允许 ANDROID 风格标识符，或带点的自定义权限
-  if not (name:match("^[%a_][%w_]*$") or name:match("^[%w_.]+$")) then
-    return false
-  end
-  if not permListHas(name) then
-    permissions[#permissions + 1] = name
-    return true
+    if p == name then return true end
   end
   return false
 end
@@ -186,15 +128,12 @@ local function buildPermissionCatalog()
     for i = 0, n - 1 do
       local field = fields[i]
       pcall(function()
-        local shortName = tostring(field.getName())
         local full = tostring(field.get(nil))
-        if type(full) ~= "string" or full == "" then return end
-        if isSignaturePermission(full) then return end
-        local key = shortName:upper()
-        if seen[key] then return end
-        seen[key] = true
+        local name = InitConfig.normalizePermission(full)
+        if not name or seen[name] or isSignaturePermission(full) then return end
+        seen[name] = true
         list[#list + 1] = {
-          name = shortName,
+          name = name,
           full = full,
           label = permissionDisplayName(full),
         }
@@ -240,67 +179,6 @@ local function refreshPermSummary()
     text = table.concat(permissions, "\n")
   end
   pcall(function() ps_perm_summary.setText(text) end)
-end
-
-local function parsePermissions(init)
-  local list = {}
-  if not init then return list end
-  local ok, perms = pcall(function() return init.user_permission end)
-  if not ok or type(perms) ~= "table" then return list end
-  local seen = {}
-  for k, v in pairs(perms) do
-    local s
-    if type(k) == "number" then
-      s = tostring(v)
-    elseif type(v) == "string" then
-      s = v
-    elseif type(k) == "string" then
-      s = k
-    end
-    if s then
-      s = normalizePerm(s)
-      local key = permKey(s)
-      if s ~= "" and not seen[key] then
-        seen[key] = true
-        list[#list + 1] = s
-      end
-    end
-  end
-  table.sort(list, function(a, b) return permKey(a) < permKey(b) end)
-  return list
-end
-
-local function initField(init, key, fallback)
-  if not init then return fallback end
-  local ok, v = pcall(function() return init[key] end)
-  if ok and v ~= nil then
-    local s = tostring(v)
-    if s ~= "" and s ~= "nil" then return s end
-  end
-  return fallback
-end
-
--- 多键回退（兼容 appname / app_name 等）
-local function initFieldAny(init, keys, fallback)
-  if type(keys) == "string" then keys = { keys } end
-  for _, k in ipairs(keys) do
-    local v = initField(init, k, nil)
-    if v ~= nil then return v end
-  end
-  return fallback
-end
-
-local function isDebugMode(init)
-  local s = initFieldAny(init, { "debug_mode", "debugmode" }, "true"):lower()
-  return s == "true" or s == "1"
-end
-
-local function loadInit()
-  local initPath = projectDir .. "/init.lua"
-  if not File(initPath).isFile() then return nil end
-  local ok, t = pcall(function() return LuaFileUtil.loadLua(initPath) end)
-  if ok and type(t) == "table" then return t end
-  return nil
 end
 
 local function refreshIcon()
@@ -376,19 +254,19 @@ end
 local showAddPermission -- forward decl
 
 local function applyPermissionChecks(entries, checked)
-  local nextList = {}
-  local seen = {}
-  for i, e in ipairs(entries) do
-    if checked[i] then
-      local n = normalizePerm(e.name)
-      local key = permKey(n)
-      if n ~= "" and not seen[key] then
-        seen[key] = true
-        nextList[#nextList + 1] = n
-      end
+  local nextList, selected = {}, {}
+  for i, entry in ipairs(entries) do
+    if checked[i] then selected[entry.name] = true end
+  end
+  -- Keep the order of existing entries, including when OK changes nothing.
+  local function keep(name)
+    if selected[name] then
+      nextList[#nextList + 1] = name
+      selected[name] = nil
     end
   end
-  table.sort(nextList, function(a, b) return permKey(a) < permKey(b) end)
+  for _, name in ipairs(permissions) do keep(name) end
+  for _, entry in ipairs(entries) do keep(entry.name) end
   permissions = nextList
   refreshPermSummary()
 end
@@ -401,7 +279,7 @@ local function showPermissionEditor()
   local catalogKeys = {}
 
   for _, item in ipairs(catalog) do
-    catalogKeys[permKey(item.name)] = true
+    catalogKeys[item.name] = true
     local display = item.name
     if item.label and item.label ~= "" and item.label ~= item.full and item.label ~= item.name then
       display = item.name .. "  ·  " .. item.label
@@ -412,7 +290,7 @@ local function showPermissionEditor()
 
   -- 用户已有、但不在系统目录中的自定义权限：始终展示且默认勾选（取消勾选才会删除）
   for _, p in ipairs(permissions) do
-    if not catalogKeys[permKey(p)] then
+    if not catalogKeys[p] then
       local tag = res.string.project_theme_custom
       entries[#entries + 1] = {
         name = p,
@@ -471,18 +349,18 @@ showAddPermission = function()
     .setTitle(res.string.project_permissions_add)
     .setView(dialogView)
     .setPositiveButton(android.R.string.ok, function()
-      local name = binding.perm_input.text
-      if permListAdd(name) then
+      local input = tostring(binding.perm_input.text or ""):match("^%s*(.-)%s*$")
+      local name = InitConfig.normalizePermission(input:find("%.") and input or input:upper())
+      if input == "" then
+        snack(res.string.project_permissions_add_hint)
+      elseif not name then
+        snack(res.string.project_permission_invalid)
+      elseif permListHas(name) then
+        snack(res.string.project_permissions_exists)
+      else
+        permissions[#permissions + 1] = name
         refreshPermSummary()
         snack(res.string.project_permissions_added)
-      else
-        if normalizePerm(name) == "" then
-          snack(res.string.project_permissions_add_hint)
-        elseif permListHas(name) then
-          snack(res.string.project_permissions_exists)
-        else
-          snack(res.string.project_package_invalid)
-        end
       end
     end)
     .setNegativeButton(android.R.string.cancel, nil)
@@ -496,40 +374,116 @@ if projectDir == "" or not File(projectDir).isDirectory() then
   return
 end
 
-local folderName = File(projectDir).getName()
+local initPath = projectDir .. "/init.lua"
 ps_path.setText(projectDir)
 
-local function defaultPkgSeg(name)
-  local seg = tostring(name or ""):lower():gsub("[^%w_]", "")
-  if seg == "" then seg = "app" end
-  if seg:match("^%d") then seg = "a" .. seg end
-  return seg
+local inputViews = {
+  app_name = ps_app_name, package_name = ps_package, ver_name = ps_ver_name,
+  ver_code = ps_ver_code, min_sdk = ps_min_sdk, target_sdk = ps_target_sdk,
+}
+local snapshot, sourceLine
+
+local function showStatus(message, line)
+  sourceLine = line and line > 0 and line or nil
+  ps_init_status.setText(message or "")
+  ps_init_status.setVisibility(message and 0 or 8)
+  ps_open_init.setText(sourceLine and res.string.project_init_open_line:format(sourceLine) or res.string.project_open_init)
+  ps_open_init.setEnabled(File(initPath).isFile())
 end
 
-local init = loadInit()
-local appName = initFieldAny(init, { "app_name", "appname" }, folderName)
-local packageName = initField(init, "package_name", "com.neluaj." .. defaultPkgSeg(folderName))
-local verName = initFieldAny(init, { "ver_name", "version_name" }, "1.0")
-local verCode = initFieldAny(init, { "ver_code", "version_code" }, "1")
-local minSdk = initField(init, "min_sdk", "26")
-local targetSdk = initField(init, "target_sdk", "33")
--- 与 LuaActivity.initENV 一致：NeLuaJ_Theme 优先，其次 theme（仅 Theme_NeLuaJ_*）
-local theme = InitLuaUtil.resolveThemeName(init, THEME_OPTIONS[1].value)
+local function displayDocument(loaded)
+  snapshot = loaded
+  local enabled = loaded.ok
+  for _, view in pairs(inputViews) do
+    view.setEnabled(enabled)
+    view.setError(nil)
+  end
+  for _, view in ipairs({ ps_theme_pick, ps_perm_edit, ps_perm_add, ps_debug, ps_save }) do
+    view.setEnabled(enabled)
+  end
+  if not enabled then
+    local issue = loaded.issue
+    showStatus(res.string.project_init_source_only .. (issue and ("\n" .. issue.detail) or ""), issue and issue.line)
+    return
+  end
 
-ps_app_name.setText(appName)
-ps_package.setText(packageName)
-ps_ver_name.setText(verName)
-ps_ver_code.setText(verCode)
-ps_min_sdk.setText(minSdk)
-ps_target_sdk.setText(targetSdk)
+  local values = loaded.values
+  for key, view in pairs(inputViews) do
+    local text = tostring(values[key])
+    if tostring(view.text or "") ~= text then view.setText(text) end
+  end
+  ps_debug.setChecked(values.debug_mode)
+  selectedThemeValue = values.NeLuaJ_Theme
+  permissions = {}
+  for i, name in ipairs(values.user_permission) do permissions[i] = name end
+  refreshThemeUi()
+  refreshPermSummary()
 
-pcall(function() ps_debug.setChecked(isDebugMode(init)) end)
+  local details, firstLine = {}, nil
+  for _, issue in ipairs(loaded.diagnostics) do
+    details[#details + 1] = issue.detail
+    if not firstLine and issue.line > 0 then firstLine = issue.line end
+  end
+  showStatus(#details > 0 and table.concat(details, "\n") or nil, firstLine)
+end
 
-selectedThemeValue = theme
-permissions = parsePermissions(init)
-refreshThemeUi()
-refreshPermSummary()
+local function reloadForm()
+  displayDocument(InitConfig.open(projectDir))
+end
+
+local function readForm()
+  local fields = { debug_mode = ps_debug.isChecked(), NeLuaJ_Theme = selectedThemeValue, user_permission = permissions }
+  for key, view in pairs(inputViews) do fields[key] = tostring(view.text or "") end
+  return fields
+end
+
+local function hasChanges()
+  if not snapshot or not snapshot.ok then return false end
+  local fields, values = readForm(), snapshot.values
+  for key in pairs(inputViews) do
+    if fields[key] ~= tostring(values[key]) then return true end
+  end
+  local savedPermissions = values.user_permission
+  if fields.debug_mode ~= values.debug_mode or fields.NeLuaJ_Theme ~= values.NeLuaJ_Theme
+      or #permissions ~= #savedPermissions then
+    return true
+  end
+  for i, permission in ipairs(permissions) do
+    if permission ~= savedPermissions[i] then return true end
+  end
+  return false
+end
+
+local function leaveForm(action)
+  if not hasChanges() then action() return end
+  MaterialAlertDialogBuilder(this)
+    .setTitle(res.string.editor_discard_changes)
+    .setMessage(res.string.project_init_discard)
+    .setPositiveButton(res.string.editor_discard_changes, action)
+    .setNegativeButton(android.R.string.cancel, nil)
+    .show()
+end
+
+local function close()
+  leaveForm(function() this.finish() end)
+end
+
+function onOptionsItemSelected(item)
+  if item.getItemId() ~= android.R.id.home then return false end
+  close()
+  return true
+end
+this.addOnBackPressedCallback(close)
+
 refreshIcon()
+
+function onResume()
+  if hasChanges() then return end
+  local latest = InitConfig.open(projectDir)
+  if not snapshot or not latest.ok or not snapshot.ok or latest.version ~= snapshot.version then
+    displayDocument(latest)
+  end
+end
 
 local pickLauncher
 pcall(function()
@@ -581,56 +535,48 @@ ps_clear_icon.onClick = function()
 end
 
 ps_open_init.onClick = function()
-  local initPath = projectDir .. "/init.lua"
   if not File(initPath).isFile() then
     snack(res.string.project_no_init)
     return
   end
-  -- result 回传 + SharedData 兜底，主界面 onResult / onResume 均可消费
-  ActivityUtil.finishWith("open_file", initPath)
+  leaveForm(function()
+    if fromEditor then
+      ActivityUtil.finishWith("open_init", ActivityUtil.initSourcePayload(initPath, sourceLine))
+    elseif ActivityUtil.openInitInEditor(projectDir, sourceLine) then
+      this.finish()
+    else
+      snack(res.string.home_open_failed)
+    end
+  end)
 end
 
 ps_save.onClick = function()
-  local appname = ps_app_name.text:match("^%s*(.-)%s*$") or ""
-  local packagename = ps_package.text:match("^%s*(.-)%s*$") or ""
-  local vName = ps_ver_name.text:match("^%s*(.-)%s*$") or "1.0"
-  local vCode = ps_ver_code.text:match("^%s*(.-)%s*$") or "1"
-  local minS = ps_min_sdk.text:match("^%s*(.-)%s*$") or "26"
-  local tgtS = ps_target_sdk.text:match("^%s*(.-)%s*$") or "33"
-
-  if appname == "" then
-    snack(res.string.project_name_empty)
-    return
-  end
-  if not isValidPackageName(packagename) then
-    snack(res.string.project_package_invalid)
-    return
-  end
-
-  local debugMode = true
-  pcall(function() debugMode = ps_debug.isChecked() end)
-
-  local initPath = projectDir .. "/init.lua"
-  -- 写 NeLuaJ_Theme；若文件里已有 Theme_NeLuaJ_* 的 theme= 会一并同步
-  -- android.R.style 风格的 theme / 数字 theme 保留不动（initENV 里 NeLuaJ_Theme 会覆盖）
-  local fields = {
-    app_name = appname,
-    package_name = packagename,
-    ver_name = vName,
-    ver_code = vCode,
-    min_sdk = minS,
-    target_sdk = tgtS,
-    debug_mode = debugMode,
-    NeLuaJ_Theme = selectedThemeValue,
-    user_permission = permissions,
-  }
-  local ok = false
-  pcall(function()
-    ok = InitLuaUtil.save(initPath, fields, LuaFileUtil)
-  end)
-  if ok then
-    snack(res.string.save_success)
+  if not snapshot or not snapshot.ok then return end
+  for _, view in pairs(inputViews) do view.setError(nil) end
+  local result = InitConfig.save(projectDir, snapshot.version, readForm())
+  if result.ok then
+    displayDocument(result)
+    snack(result.changed and res.string.save_success or res.string.save_same)
+  elseif result.code == "conflict" then
+    showStatus(res.string.project_init_stale_title)
+    MaterialAlertDialogBuilder(this)
+      .setTitle(res.string.project_init_stale_title)
+      .setMessage(res.string.project_init_stale_detail)
+      .setPositiveButton(res.string.project_init_reload, reloadForm)
+      .setNegativeButton(android.R.string.cancel, nil)
+      .show()
+  elseif result.code == "busy" then
+    snack(res.string.project_init_busy)
   else
-    snack(res.string.save_fail)
+    local issue = result.issue
+    local detail = issue and issue.detail or res.string.save_fail
+    showStatus(detail, issue and issue.line)
+    local field = issue and inputViews[issue.field]
+    if field then
+      field.setError(detail)
+      field.getEditText().requestFocus()
+    else
+      snack(detail)
+    end
   end
 end

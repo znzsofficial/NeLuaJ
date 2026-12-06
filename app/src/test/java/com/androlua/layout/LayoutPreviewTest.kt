@@ -15,6 +15,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RelativeLayout
 import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.recyclerview.widget.RecyclerView
 import com.androlua.LuaContext
 import com.androlua.LuaLayout
@@ -53,6 +54,8 @@ class LayoutPreviewTest {
         var recordedPadding = listOf(0, 0, 0, 0)
         var recordedParams: ViewGroup.LayoutParams? = null
         var recordedDirection = View.LAYOUT_DIRECTION_LTR
+        var recordedDescription: CharSequence? = null
+        var recordedTooltip: CharSequence? = null
         override fun setAlpha(alpha: Float) { recordedAlpha = alpha }
         override fun setEnabled(enabled: Boolean) { recordedEnabled = enabled }
         override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
@@ -60,6 +63,8 @@ class LayoutPreviewTest {
         }
         override fun setLayoutParams(params: ViewGroup.LayoutParams) { recordedParams = params }
         override fun setLayoutDirection(layoutDirection: Int) { recordedDirection = layoutDirection }
+        override fun setContentDescription(contentDescription: CharSequence?) { recordedDescription = contentDescription }
+        override fun setTooltipText(tooltipText: CharSequence?) { recordedTooltip = tooltipText }
     }
 
     class RecordingEditText(context: Context) : EditText(context) {
@@ -213,6 +218,37 @@ class LayoutPreviewTest {
         assertTrue(errors.toString(), errors.isEmpty())
     }
 
+    @Test fun accessibilityTextBypassesLayoutValueParsing() {
+        val (loader, context, errors) = fixture()
+        val host = RecordingView(context)
+        loader.load(layoutFor(host).apply {
+            set("contentDescription", "debug | release")
+            set("tooltipText", "Progress 100%")
+        }, LuaTable(), paramsFactory())
+        assertEquals("debug | release", host.recordedDescription)
+        assertEquals("Progress 100%", host.recordedTooltip)
+
+        val label: CharSequence = StringBuilder("Styled label")
+        loader.load(layoutFor(host).apply {
+            set("ContentDescription", label.toLuaInstance())
+            set("TooltipText", "?attr/colorPrimary")
+        }, LuaTable(), paramsFactory())
+        assertSame(label, host.recordedDescription)
+        assertEquals("?attr/colorPrimary", host.recordedTooltip)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
+    @Test fun drawerChildGravityUsesNativeLayoutParams() {
+        val (loader, context, errors) = fixture()
+        val drawer = DrawerLayout.LayoutParams(280, -1)
+        val factory = object : TwoArgFunction() {
+            override fun call(width: LuaValue, height: LuaValue) = drawer.toLuaInstance()
+        }
+        loader.load(layoutFor(RecordingView(context)).apply { set("layout_gravity", "start") }, LuaTable(), factory)
+        assertEquals(Gravity.START, drawer.gravity)
+        assertTrue(errors.toString(), errors.isEmpty())
+    }
+
     @Test fun strictDecorationRejectsAnInvalidPropertyOnlyWithinThatPreview() {
         val (loader, context, errors) = fixture()
         val layout = layoutFor(RecordingView(context)).apply { set("alpha", "invalid-alpha") }
@@ -227,17 +263,20 @@ class LayoutPreviewTest {
         assertTrue(errors.single().contains("alpha"))
     }
 
-    @Test fun tolerantDecorationReportsExactKeysAndCollectsEveryInvalidDimension() {
+    @Test fun tolerantDecorationReportsEveryInvalidDimensionWithoutApplyingAnInvalidGroup() {
         val (loader, context, errors) = fixture()
+
+        fun invalidBox(host: RecordingView, alpha: String) = layoutFor(host).apply {
+            set("alpha", alpha)
+            set("layout_marginEnd", "invalid-margin")
+            set("paddingLeft", "invalid-padding")
+            set("paddingRight", "invalid-right-padding")
+            set("paddingTop", 9)
+        }
 
         fun collect(alpha: String): Map<String, String> {
             val host = RecordingView(context)
-            val child = layoutFor(host).apply {
-                set("alpha", alpha)
-                set("layout_marginEnd", "invalid-margin")
-                set("paddingLeft", "invalid-padding")
-                set("paddingTop", 9)
-            }
+            val child = invalidBox(host, alpha)
             val parent = layoutFor(RecordingGroup(context)).apply { set(2, child) }
             val diagnostics = mutableMapOf<String, String>()
             val hooks = LuaTable().apply {
@@ -252,14 +291,19 @@ class LayoutPreviewTest {
                 })
             }
             loader.loadDecorated(parent, LuaTable(), hooks, paramsFactory())
-            assertEquals(9, host.recordedPadding[1])
+            assertEquals(0, host.recordedPadding[1])
             return diagnostics
         }
 
         val baseline = collect("invalid-alpha")
-        assertEquals(setOf("alpha", "layout_marginEnd", "paddingLeft"), baseline.keys)
+        assertEquals(setOf("alpha", "layout_marginEnd", "paddingLeft", "paddingRight"), baseline.keys)
         assertEquals(baseline - "alpha", collect("0.25"))
         assertTrue(errors.toString(), errors.isEmpty())
+
+        val host = RecordingView(context)
+        loader.load(invalidBox(host, "0.25"), LuaTable(), paramsFactory())
+        assertEquals(0, host.recordedPadding[1])
+        assertTrue(errors.any { it.contains("padding") })
     }
 
     @Test fun falseRelativeRuleClearsPresetRuleInProductionInflation() {

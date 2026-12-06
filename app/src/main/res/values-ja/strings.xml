@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_open">ファイル一覧を開く</string>
+    <string name="drawer_close">ファイル一覧を閉じる</string>
+    <string name="accsibility_service_description">ユーザー補助サービス</string>
+    <string name="clear">クリア</string>
+    <string name="copy_all">すべてコピー</string>
+    <string name="agent_keepalive_channel">AI アシスタント</string>
+    <string name="agent_keepalive_title">AI アシスタントが実行中</string>
+    <string name="agent_keepalive_text">処理中です。画面を消しても完了を待てます。</string>
+</resources>

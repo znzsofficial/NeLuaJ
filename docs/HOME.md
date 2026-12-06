@@ -57,6 +57,12 @@
 
 Fragment 通过稳定 arguments 页面键向新 Activity 的命名 Lua 宿主重新建页，不持久化 Lua closure。关键视图有稳定 ID；列表 LayoutManager 状态与 ScrollView 偏移等待 `__homeUi.pageContentReady(key)` 后恢复，避免空 Adapter 提前恢复导致位置丢失。真实系统回收、主题重建与横竖屏恢复仍需设备验证。
 
+### 帮助目录与阅读页
+
+首页「帮助」与编辑器「帮助」共用 `mods/help/DocCatalog.lua` 和 `mods/help/DocList.lua`。目录可按标题、说明、标签或分类搜索，也可按分类筛选；清除关键词不会取消分类筛选。
+
+目录提供中文、英文和日文。点文章后由 `HelpActivity` 打开；Agent 的 `help, "agent"` 直接显示文章，不创建目录。日文界面优先打开有英文版的文章，仅有中文版的文章继续走原文件。阅读页只加载随应用分发的已知文章，支持内部锚点和语言链接；外部 HTTP／HTTPS 链接交给浏览器。返回原列表时保留关键词、分类和滚动位置；从编辑器打开帮助不会发出文件跳转请求。
+
 ## 工程改名与数据保护
 
 `ProjectPersistence` 为顶层工程改名保存单个 durable journal，迁移工作区、会话工程归属、最近打开、Agent 根目录别名和出站 MCP 工程权限，**最后才移动工程目录**。新路径合并原有 MCP 限制，服务器或工具在任一路径禁用就保持禁用；权限写入失败保留旧目录，可从日志重试。原工作区、会话快照及存储文件保留；多文件迁移不宣称事务性。

@@ -15,8 +15,9 @@ function M.new(deps)
       return false, "project_missing"
     end
     if action == "project_created" then deps.refresh() return true end
-    if not deps.isFile(path .. "/main.lua") then return false, "file_missing" end
-    return deps.open(path) == true
+    local entry = path .. "/main.lua"
+    if not deps.isFile(entry) then return false, "file_missing" end
+    return deps.open(path, entry) == true
   end
   function controller.process(retry, expected)
     if not deps.alive() then return false end

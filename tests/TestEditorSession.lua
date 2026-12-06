@@ -352,10 +352,13 @@ assert(editor.listExternalDrafts(movedPath)[1].text == "new input after historic
 local layoutEdit = assert(editor.captureLayoutEdit())
 local candidate = 'return { TextView, textSize = "18sp" }'
 local batchCount = 0
+local selectionActive = true
+mLuaEditor.selectText = function(enabled) selectionActive = enabled end
 mLuaEditor.getText = function()
   return { toString = function() return buffer end, length = function() return #buffer end }
 end
 mLuaEditor.replaceText = function(start, length, text)
+  assert(not selectionActive, "full replacement must not delete a previous selection as well")
   assert(start == 0 and length == #buffer)
   batchCount = batchCount + 1
   buffer = text
@@ -411,7 +414,13 @@ mLuaEditor.setText = realSetText
 local beforeReload = saves
 assert(not editor.reloadLayoutEdit(layoutEdit, "another version") and buffer ~= candidate)
 buffer = "new input before manual reload"
-assert(editor.reloadLayoutEdit(layoutEdit, published) and buffer == candidate)
+disk[movedPath] = "layout changed again after publishing"
+local refreshed, _, reason = editor.reloadLayoutEdit(layoutEdit, published)
+assert(not refreshed and reason == "version_changed" and buffer == "new input before manual reload")
+local otherBinding = session.identity(buffer)
+otherBinding.path = "/project/b.lua"
+assert(not editor.reloadLayoutEdit(otherBinding, published, true) and session.current() == movedPath)
+assert(editor.reloadLayoutEdit(layoutEdit, published, true) and buffer == disk[movedPath])
 assert(saves == beforeReload, "reloading a published layout must not write it again")
 assert(editor.listExternalDrafts(movedPath)[1].text == "new input before manual reload")
 print("PASS reviewed layout applies in one undo batch; stale bindings, file races and failed refreshes preserve source")
@@ -423,6 +432,8 @@ layoutEdit = assert(editor.captureLayoutEdit())
 local caret, beforeLocation = nil, saves
 mLuaEditor.setSelection = function(offset) caret = offset end
 assert(editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 4) and caret == 21)
+assert(editor.goToSourceLine(2) and caret == 6, "CR-only separators count for init.lua diagnostics")
+assert(editor.goToSourceLine(4) and caret == 21)
 assert(not editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 5) and caret == 21)
 assert(not editor.openLayoutSource(layoutEdit, "other version", 2) and caret == 21)
 disk[movedPath] = "concurrent source edit"
@@ -432,7 +443,51 @@ assert(not editor.openLayoutSource(layoutEdit, layoutEdit.diskVersion, 2) and ca
 assert(saves == beforeLocation and session.current() == movedPath and disk[movedPath] == source)
 print("PASS locating a layout line checks the original version and jumps without writing the source")
 
+disk[movedPath], buffer = source, source
+do
+  local layout = assert(editor.captureLayoutEdit())
+  local strings = "/project/res/string/zh.lua"
+  local resourceText = "-- 文案\ntitle = '送出'\n"
+  local target = { path = strings, line = 2, version = resourceText }
+  local lookups = 0
+  luajava = { bindClass = function(name)
+    assert(name == "com.androlua.layout.LayoutStringSource")
+    return { locate = function(project, language, key, displayed)
+      assert(project == "/project" and language == "zh" and key == "title" and displayed == "送出")
+      lookups = lookups + 1
+      return target
+    end }
+  end }
+  local function openString() return editor.openLayoutString(layout, layout.diskVersion, "/project", "zh", "title", "送出") end
+  disk[strings] = "changed after resolution"
+  assert(not openString() and editor.currentFile() == movedPath and not tabs.Table[strings])
+  disk[strings] = resourceText
+  assert(openString() and editor.currentFile() == strings and caret == 6)
+  assert(not openString() and lookups == 2, "A late layout result cannot open a different tab")
+  editor.load(movedPath)
+  luajava = nil
+end
+local initPath = "/project/init.lua"
+disk[initPath] = "appname = 'Demo'"
+editor.load(initPath)
+local initTab, beforeRefresh = tabs.Table[initPath], saves
+disk[initPath] = "appname = 'Updated'"
+assert(editor.refreshCleanInit() and buffer == disk[initPath] and tabs.Table[initPath] == initTab)
+assert(saves == beforeRefresh and editor.currentFile() == initPath, "a form save refreshes the open init tab without writing it")
+disk[initPath] = "appname = 'Saved elsewhere'"
+assert(editor.save() == "same" and buffer == disk[initPath] and saves == beforeRefresh)
+cursor = 8
+editor.load(movedPath)
+editor.load(initPath)
+assert(caret == 8 and session.cursor(initPath) == 8, "leaving clean init.lua remembers its source location")
+buffer, disk[initPath] = "manual edits", "another form save"
+assert(not editor.refreshCleanInit() and buffer == "manual edits")
+assert(not editor.save() and disk[initPath] == "another form save", "dirty source keeps its original write version")
+
 -- Native binding errors cannot silently fall back to the legacy writer.
+local snapshot = session.identity(buffer)
+assert(editor.finishExternalWrite(snapshot, nil, true))
+editor.load(movedPath)
 editor.setTestStorage(nil)
 buffer = "cannot write with missing native"
 local nativeSaved, nativeError = editor.save()

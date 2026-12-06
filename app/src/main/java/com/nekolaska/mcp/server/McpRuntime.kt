@@ -58,9 +58,18 @@ object McpRuntime {
         previous?.mutations?.close()
     }
 
+    /** Returns whether the stopped authorization was revoked, or null for a stale panel. */
+    @Synchronized fun stopIfCurrent(expectedActivation: String): Boolean? {
+        val current = session?.takeIf { it.registry.handle == expectedActivation } ?: return null
+        val revoked = !current.registry.isActive()
+        stop()
+        return revoked
+    }
+
     fun status(): String {
         val current = session
         return JSONObject().put("running", current?.server?.isRunning() == true)
+            .put("activationId", current?.registry?.handle.orEmpty())
             .put("authorizationRevoked", current != null && !current.registry.isActive())
             .put("projectRoot", current?.registry?.projectRoot ?: "")
             .put("writable", current?.registry?.writable ?: false)
@@ -81,8 +90,20 @@ object McpRuntime {
         return startSession(old.context, authorization, old.agentRoot, old.requireToken)
     }
 
-    fun configuration(): String {
-        val current = session
+    @Synchronized fun rotateTokenIfCurrent(expectedActivation: String): String {
+        if (session?.registry?.handle != expectedActivation) return status()
+        return rotateToken()
+    }
+
+    fun connectionValue(expectedActivation: String, token: Boolean): String {
+        val current = session?.takeIf { it.registry.handle == expectedActivation && it.registry.isActive() }
+            ?: return ""
+        return if (token) current.credential else configuration(current)
+    }
+
+    fun configuration(): String = configuration(session)
+
+    private fun configuration(current: Session?): String {
         check(current?.registry?.isActive() != false) { "MCP project authorization revoked" }
         return JSONObject().put("\$schema", "https://opencode.ai/config.json")
             .put("mcp", JSONObject().put("servers", JSONObject().put("neluaj", JSONObject()

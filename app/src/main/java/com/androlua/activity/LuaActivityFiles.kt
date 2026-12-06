@@ -8,6 +8,7 @@ import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import com.androlua.LuaActivity
+import com.androlua.ProjectInitRuntime
 import com.nekolaska.io.AtomicFile
 import org.luaj.LuaError
 import org.luaj.LuaFunction
@@ -201,6 +202,17 @@ internal object LuaBytecodeCompiler {
     private val syntaxError = Regex("(\\d+):\\s*syntax error:\\s*([^\\r\\n]*)", RegexOption.IGNORE_CASE)
 
     @Synchronized
+    fun checkSyntax(source: String, name: String): Pair<String, Int?>? = try {
+        val bytes = source.removePrefix("\uFEFF").toByteArray(Charsets.UTF_8)
+        globals.load(bytes.inputStream(), "@$name", "t", globals)
+        null
+    } catch (error: Exception) {
+        diagnostic(error)
+    } catch (_: StackOverflowError) {
+        "Configuration is nested too deeply" to null
+    }
+
+    @Synchronized
     fun compile(inputPath: String?, outputPath: String?): LuaBytecodeCompileResult {
         if (inputPath.isNullOrBlank() || outputPath.isNullOrBlank()) {
             return LuaBytecodeCompileResult(false, outputPath.orEmpty(), "Input or output path is empty")
@@ -241,7 +253,12 @@ internal object LuaBytecodeCompiler {
     }
 
     private fun compileBytecode(path: String): ByteArray {
-        val closure = globals.loadfile(path).checkclosure()
+        val chunk = if (File(path).name == "init.lua") {
+            ProjectInitRuntime.loadChunk(globals, path, globals)
+        } else {
+            globals.loadfile(path)
+        }
+        val closure = chunk.checkclosure()
         return ByteArrayOutputStream().use { stream ->
             try {
                 DumpState.dump(closure.c, stream, true)

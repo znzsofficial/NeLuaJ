@@ -366,27 +366,13 @@ open class LuaActivity : AppCompatActivity(), ResourceFinder, LuaContext, OnRece
     
     protected fun initENV() {
         val rootDir = luaRootDir ?: luaDir ?: return
-        if (!File(rootDir, "init.lua").exists()) return
+        val file = File(rootDir, "init.lua")
+        if (!file.exists()) return
         try {
-            val env = LuaTable()
-            globals.loadfile(File(rootDir, "init.lua").absolutePath, env).call()
-            var v = env.get("appname")
-            if (v.isstring()) setTitle(v.tojstring())
-            v = env.get("app_name")
-            if (v.isstring()) setTitle(v.tojstring())
-            v = env.get("debugmode")
-            if (v.isboolean()) setDebug(v.toboolean())
-            v = env.get("debug_mode")
-            if (v.isboolean()) setDebug(v.toboolean())
-            v = env.get("theme")
-            if (v.isint()) setTheme(v.toint())
-            else if (v.isstring()) setTheme(
-                android.R.style::class.java.getField(v.tojstring()).getInt(null)
-            )
-            v = env.get("NeLuaJ_Theme")
-            if (v.isstring()) setTheme(
-                R.style::class.java.getField(v.tojstring()).getInt(null)
-            )
+            val config = ProjectInitRuntime.load(globals, file.absolutePath)
+            config.appName?.let { setTitle(it) }
+            config.debuggable?.let(::setDebug)
+            config.themeResource()?.let(::setTheme)
         } catch (e: Exception) {
             sendError("init.lua Error", e)
         }
@@ -579,6 +565,10 @@ open class LuaActivity : AppCompatActivity(), ResourceFinder, LuaContext, OnRece
     fun getRootView(): ViewGroup = uiHelper.getRootView()
     
     override fun doFile(path: String?, vararg arg: Any?): Any? {
+        if (path != null && File(path).name == "init.lua") {
+            val file = File(path).takeIf(File::isFile) ?: File(findFile(path))
+            if (file.isFile) return ProjectInitRuntime.loadChunk(globals, file.absolutePath, globals).jcall(*arg)
+        }
         return globals.loadfile(path).jcall(*arg)
     }
     

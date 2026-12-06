@@ -14,6 +14,15 @@ activity = { getLuaDir = function() return "/assets/activities/main" end }
 package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] = {}
 local nav = require "mods.utils.ActivityUtil"
 assert(nav.path("editor") == "/assets/activities/main/MainActivity.lua")
+activity.newActivity = function(_, path, args)
+  assert(path == nav.path("editor") and args[1] == "/p")
+end
+assert(nav.openInitInEditor("/p", 4))
+local initRequest = assert(nav.takePending())
+assert(initRequest.action == "open_init" and initRequest.payload == "4\n/p/init.lua")
+activity.newActivity = function() error("cannot open editor") end
+assert(not nav.openInitInEditor("/p", 4) and not nav.peekPending())
+activity.newActivity = nil
 for _, result in ipairs({ false, "nil", "throw" }) do
   assert(nav.setPending("open_agent_conv", "a"))
   local p = nav.peekPending()
@@ -75,13 +84,13 @@ package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] 
 android = { R = { string = { cancel = "cancel" } } }
 GravityCompat = { START = 1 }
 File = function(path)
-  return { isFile = function() return path == "/p/main.lua" end,
+  return { isFile = function() return path == "/p/main.lua" or path == "/p/init.lua" end,
     isDirectory = function() return path == "/p" or path == "/other" end }
 end
 package.loaded["java.io.File"] = File
 package.loaded["androidx.core.view.GravityCompat"] = GravityCompat
 package.loaded["androidx.appcompat.widget.PopupMenu"] = {}
-local editor = { applyEditorPrefs = noop, currentFile = function() return currentFile end,
+local editor = { applyEditorPrefs = noop, refreshCleanInit = noop, currentFile = function() return currentFile end,
   save = function() return true end, load = function(path) if loadSucceeds then currentFile = path end end }
 package.loaded["mods.utils.EditorUtil"] = editor
 local init = { Actions = { snack = noop }, initBar = noop, initFunctionTab = noop, applyTabletMode = noop }
@@ -124,6 +133,16 @@ assert(nav.peekPending() and currentFile == "/p/old.lua", "void load failure mus
 loadSucceeds = true
 dialogs[#dialogs].setPositiveButtonCallback()
 assert(nav.peekPending() == nil and currentFile == "/p/main.lua")
+
+local locatedLine
+editor.goToSourceLine = function(line) locatedLine = line end
+local sourceLocation = nav.initSourcePayload("/p/init.lua", 4)
+nav.setPending("open_init", sourceLocation)
+onResume()
+assert(locatedLine == 4 and currentFile == "/p/init.lua" and nav.peekPending() == nil)
+nav.setPending("open_file", "/p/main.lua")
+onResume()
+assert(currentFile == "/p/main.lua", "existing plain file routes still work")
 
 for _, scenario in ipairs({
   { "open_file", "/missing.lua", "navigation_file_missing" },
@@ -290,9 +309,10 @@ editor.applyLayoutEdit = function(snapshot, version, text)
   if outcome ~= "refresh_pending" then return false, outcome end
   return true, "refresh_pending", "published"
 end
-editor.reloadLayoutEdit = function(snapshot, version)
+editor.reloadLayoutEdit = function(snapshot, version, acceptNewer)
   assert(snapshot == binding and version == "published")
   reloaded = reloaded + 1
+  if not acceptNewer then return false, "disk changed", "version_changed" end
   return true
 end
 editor.openLayoutSource = function(snapshot, version, line)
@@ -304,6 +324,7 @@ init.Actions.applyLayoutEdit = nil
 local actions = assert(loadfile(assets .. "activities/main/Actions.lua"))()
 init.Actions.applyLayoutEdit = actions.applyLayoutEdit
 init.Actions.openLayoutSource = actions.openLayoutSource
+init.Actions.openLayoutString = actions.openLayoutString
 local name = nav.path("layouthelper")
 assert(onResult(name, "apply_layout_edit", currentFile, "old-ticket", "before", "candidate"))
 local issue = dialogs[#dialogs]
@@ -336,8 +357,12 @@ local reopenedIssue = dialogs[#dialogs]
 assert(reopenedIssue ~= issue and launched.args[3] == ticket and reloaded == 0 and reopenSaves == 0
   and reopenedIssue.setMessageValue == "layout_helper_published_reload")
 reopenedIssue.setNeutralButtonCallback()
+local newerIssue = dialogs[#dialogs]
+assert(reloaded == 1 and newerIssue.setMessageValue == "layout_helper_disk_changed"
+  and newerIssue.setNeutralButtonValue == "layout_helper_reload_latest")
+newerIssue.setNeutralButtonCallback()
 originalReload()
-assert(reloaded == 1 and notified == "layout_helper_applied")
+assert(reloaded == 2 and notified == "layout_helper_reloaded_latest")
 retry()
 assert(onResult(name, "apply_layout_edit", currentFile, ticket, "before", "candidate"))
 assert(changes == 2, "after publication neither an old retry nor a duplicate result can write again")
@@ -367,6 +392,72 @@ assert(onResult(name, "layout_source_location", currentFile, "old-ticket", "befo
 assert(not location and notified == "layout_helper_source_location_stale")
 assert(onResult(name, "layout_source_location", currentFile, ticket, "before", "7"))
 assert(location == 7 and changes == 3 and submitted.read(true) and nav.peekPending().token == p.token)
+
+local resourceJumps = 0
+editor.openLayoutString = function(snapshot, version, project, language, key, displayed)
+  assert(snapshot == binding and version == "before" and project == "/Projects/Example")
+  assert(language == "ja" and key == "submit" and displayed == "送信")
+  resourceJumps = resourceJumps + 1
+  return true
+end
+actions.openLayoutHelper()
+ticket = launched.args[3]
+submitted = openDraft(ticket)
+assert(submitted.write(draft("candidate"), {}))
+assert(onResult(name, "layout_string_location", currentFile, "old-ticket", "before", "submit", "ja", "送信"))
+assert(resourceJumps == 0 and nav.peekPending().token == p.token)
+for _ = 1, 2 do
+  assert(onResult(name, "layout_string_location", currentFile, ticket, "before", "submit", "ja", "送信"))
+end
+assert(resourceJumps == 1 and changes == 3 and submitted.read(true) and nav.peekPending().token == p.token)
 io.open = originalOpen
 print("PASS layout delivery preserves busy/conflicting drafts, only clears a committed ticket, and routes source location independently")
+
+-- Editor startup uses both intent arguments without writing a new pending slot.
+do
+  local project = "/Projects/New # %20"
+  local entry, existing = project .. "/main.lua", project .. "/init.lua"
+  File = function(path)
+    return { isDirectory = function() return path == project end,
+      isFile = function() return path == entry or path == existing end }
+  end
+  package.loaded["java.io.File"] = File
+  R = { style = { Theme_NeLuaJ_Material3_NoActionBar_ActionOverlay = 1 } }
+  res.layout = { main_layout = "editor" }
+  activity.setTheme, activity.dynamicColor = noop, noop
+  activity.setContentView = function() return activity end
+  activity.setSupportActionBar = function() return activity end
+  activity.getSupportActionBar = function() return noop end
+  activity.getWindow = function() return { setSoftInputMode = noop } end
+  this.checkStoragePermission = function() return true end
+  package.loaded["mods.utils.AppInit"].prepareDirs = noop
+  package.loaded["mods.utils.SystemBars"] = { apply = noop }
+  this.themeUtil.getColorBackground = function() return 0 end
+  for _, name in ipairs({ "initView", "initView2", "initBar", "initFunctionTab", "initCheck", "restoreLastFile" }) do
+    init[name] = function() return init end
+  end
+  local savedFile, editorLoads = nil, 0
+  package.loaded["activities.main.Workspace"] = { restoreCurrent = function()
+    assert(Bean.Path.this_dir == project, "the project directory must own workspace restoration")
+    if savedFile then currentFile = savedFile end
+  end }
+  editor.load = function(path) editorLoads = editorLoads + 1; currentFile = path end
+  local function start(...)
+    Bean.Path.this_dir, currentFile = Bean.Path.app_root_pro_dir, ""
+    assert(loadfile(assets .. "activities/main/MainActivity.lua"))(project, ...)
+    onCreate()
+  end
+  start(entry)
+  assert(currentFile == entry and editorLoads == 1, "creator startup: file " .. tostring(currentFile)
+    .. ", directory " .. tostring(Bean.Path.this_dir) .. ", loads " .. editorLoads)
+  assert(nav.peekPending().token == p.token, "creator startup must keep the unrelated pending request")
+  start()
+  assert(currentFile == "" and editorLoads == 1, "an ordinary open cannot force main.lua")
+  savedFile = existing
+  start(entry)
+  assert(currentFile == existing and editorLoads == 1, "recreating the editor must restore the active file")
+  start()
+  assert(currentFile == existing and nav.peekPending().token == p.token)
+end
+print("PASS creator startup opens main.lua while preserving restored workspaces and pending ownership")
 print("ALL-PASS")

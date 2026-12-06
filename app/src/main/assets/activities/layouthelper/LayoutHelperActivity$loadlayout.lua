@@ -37,7 +37,10 @@ local function inflate(source, root, group, importedPath, workspace)
     end
 
     local function checkView(value)
-        if type(value) == "userdata" and luajava.instanceof(value, View) then rememberView(value) end
+        if type(value) == "userdata" and luajava.instanceof(value, View) then
+            rememberView(value)
+            scene.reusesView = true
+        end
     end
 
     local prepare

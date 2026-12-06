@@ -91,7 +91,7 @@ internal object LayoutSchema {
             add(name, "size", unit = "px", example = "match", note = "Prefer match/wrap or explicit dp. Omitted dimensions default to wrap.")
         }
         add("layout_weight", "number", parents = "LinearLayout", example = "1", note = "Use 0dp on the parent's distribution axis for proportional sizing.")
-        add("layout_gravity", "enum", parents = "LinearLayout FrameLayout CoordinatorLayout", flags = true)
+        add("layout_gravity", "enum", parents = "LinearLayout FrameLayout CoordinatorLayout DrawerLayout", flags = true)
         add("layout_anchorGravity", "enum", parents = "CoordinatorLayout", flags = true)
         for (name in listOf("layout_x", "layout_y")) add(name, "dimension", parents = "AbsoluteLayout", unit = "px")
         for (suffix in listOf("", "Left", "Top", "Right", "Bottom", "Start", "End", "Horizontal", "Vertical")) {
@@ -129,6 +129,7 @@ internal object LayoutSchema {
         add("gravity", "enum", "TextView LinearLayout LinearLayoutCompat", flags = true,
             note = "Content alignment, not the child's alignment within its parent (layout_gravity).")
         add("orientation", "enum", "LinearLayout LinearLayoutCompat")
+        add("fillViewport", "boolean", "ScrollView HorizontalScrollView NestedScrollView")
         add("layoutDirection", "enum", example = "rtl")
         add("scaleType", "enum", "ImageView")
         add("url", "string", "WebView", note = "Load the URL during ordinary layout inflation. The static checker never makes a request.")
@@ -155,8 +156,8 @@ internal object LayoutSchema {
         add("items", "table", "AdapterView")
         add("pages", "table", "View", note = "Requires setAdapter compatible with LuaPagerAdapter; verify the pager API.")
         add("pagesWithTitle", "table", "View", note = "Requires setAdapter compatible with LuaPagerAdapter.")
-        add("contentDescription", "text")
-        add("tooltipText", "text")
+        add("contentDescription", "text", aliases = "ContentDescription")
+        add("tooltipText", "text", aliases = "TooltipText")
     }
     private val byName = attributes.flatMap { spec -> (spec.aliases + spec.name).map { it to spec } }.toMap()
     fun attribute(name: String): Attribute? = byName[name]

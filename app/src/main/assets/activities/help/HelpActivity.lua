@@ -1,447 +1,102 @@
 require "mods.bootstrap"
 local initialDoc = ...
-import "android.view.View"
-import "android.graphics.drawable.ColorDrawable"
-import "android.widget.LinearLayout"
-import "android.widget.HorizontalScrollView"
-import "androidx.appcompat.widget.AppCompatEditText"
-import "com.google.android.material.textview.MaterialTextView"
-import "com.google.android.material.card.MaterialCardView"
-import "com.google.android.material.divider.MaterialDivider"
-
-
-local ColorUtil = this.themeUtil
-local res = res
+local ColorDrawable = luajava.bindClass("android.graphics.drawable.ColorDrawable")
+local colors = this.themeUtil
 this.dynamicColor()
 
-local barColor = ColorUtil.getColorBackground()
-local homeTitle = "NeLuaJ+" .. res.string.help
-
-activity.setTitle(homeTitle)
-  .setContentView(res.layout.help_layout)
-  .getSupportActionBar() {
-    Elevation = 0,
-    BackgroundDrawable = ColorDrawable(barColor),
-    DisplayShowTitleEnabled = true,
-    DisplayHomeAsUpEnabled = true
-  }
-
-local SystemBars = require "mods.utils.SystemBars"
-local docColor = ColorUtil.getColorSurface()
-SystemBars.apply(activity.getWindow(), barColor)
-
-local ui = __helpUi
-local searchQuery = ""
-
 local catalog = require "mods.help.DocCatalog"
+local item, page = catalog.resolve(initialDoc)
+local title = item and item.title or res.string.help
+local barColor, surface = colors.getColorBackground(), colors.getColorSurface()
+local window = activity.getWindow()
+local docRoot = "file:///android_asset/res/doc/"
+local release
 
-local function countDocs(list)
-  local n = 0
-  for _, section in ipairs(list or catalog) do
-    n = n + #section.items
-  end
-  return n
-end
+local function showArticle()
+  local Intent = luajava.bindClass("android.content.Intent")
+  local Uri = luajava.bindClass("android.net.Uri")
+  local KeyEvent = luajava.bindClass("android.view.KeyEvent")
+  local Client = luajava.bindClass("com.androlua.LuaWebView$LuaWebViewClient")
+  local views = {}
+  activity.setContentView(loadlayout(res.layout.help_layout, views))
+  local webView, loading = views.webView, views.webLoading
 
-local function matchesQuery(item, section, q)
-  if q == "" then return true end
-  local hay = table.concat({
-    tostring(item.title or ""),
-    tostring(item.desc or ""),
-    tostring(item.file or ""),
-    tostring(item.tags or ""),
-    tostring(section.title or ""),
-  }, " "):lower()
-  return hay:find(q, 1, true) ~= nil
-end
-
-local function filterCatalog(q)
-  q = (q or ""):lower():match("^%s*(.-)%s*$") or ""
-  if q == "" then return catalog, false end
-  local out = {}
-  for _, section in ipairs(catalog) do
-    local items = {}
-    for _, item in ipairs(section.items) do
-      if matchesQuery(item, section, q) then
-        items[#items + 1] = item
-      end
-    end
-    if #items > 0 then
-      out[#out + 1] = {
-        title = section.title,
-        subtitle = section.subtitle,
-        items = items,
-      }
-    end
-  end
-  return out, true
-end
-
-local function setWebLoading(show)
-  pcall(function()
-    webLoading.setVisibility(show and View.VISIBLE or View.GONE)
-  end)
-end
-
-local function openDoc(item)
-  activity.setTitle(item.title)
-  setWebLoading(true)
-  vpg.setCurrentItem(1)
-  -- 文档页底是 surface，目录页底是 background。
-  SystemBars.apply(activity.getWindow(), barColor, docColor)
-  webView.loadUrl("file://" .. activity.getLuaPath("res/doc", item.file))
-  -- 兜底：client 回调缺失时也能关掉 loading
-  pcall(function()
-    webView.postDelayed(function()
-      setWebLoading(false)
-    end, 800)
-  end)
-end
-
-local function backToHome()
-  vpg.setCurrentItem(0)
-  SystemBars.apply(activity.getWindow(), barColor)
-  activity.setTitle(homeTitle)
-  setWebLoading(false)
-  -- 清掉文档历史，避免下次误走 goBack
-  pcall(function()
-    webView.clearHistory()
-    webView.loadUrl("about:blank")
-  end)
-end
-
-local function buildDocRow(item, showDivider)
-  local row = {
-    LinearLayout,
-    orientation = "horizontal",
-    layout_width = "match",
-    layout_height = "wrap",
-    gravity = "center_vertical",
-    clickable = true,
-    focusable = true,
-    backgroundResource = ui.rippleRes,
-    paddingLeft = "16dp",
-    paddingRight = "12dp",
-    paddingTop = "14dp",
-    paddingBottom = "14dp",
-    minHeight = "56dp",
-    onClick = function()
-      openDoc(item)
-    end,
-    {
-      LinearLayout,
-      orientation = "vertical",
-      layout_width = "0dp",
-      layout_height = "wrap",
-      layout_weight = 1,
-      {
-        MaterialTextView,
-        text = item.title,
-        textSize = "16sp",
-        textColor = ui.onSurface,
-        textStyle = "bold",
-      },
-      {
-        MaterialTextView,
-        text = item.desc or "",
-        textSize = "13sp",
-        textColor = ui.onSurfaceVar,
-        paddingTop = "3dp",
-        Visibility = item.desc and 0 or 8,
-      },
-    },
-    {
-      MaterialTextView,
-      text = "›",
-      textSize = "22sp",
-      textColor = ui.onSurfaceVar,
-      paddingLeft = "8dp",
-      gravity = "center",
-    },
-  }
-  if showDivider then
-    return {
-      LinearLayout,
-      orientation = "vertical",
-      layout_width = "match",
-      layout_height = "wrap",
-      row,
-      {
-        MaterialDivider,
-        layout_marginLeft = "16dp",
-      },
-    }
-  end
-  return row
-end
-
-local function buildList(filtered, isFiltered)
-  docHome.removeAllViews()
-
-  if #filtered == 0 then
-    docHome.addView(loadlayout {
-      MaterialCardView,
-      layout_width = "match",
-      layout_height = "wrap",
-      layout_marginTop = "24dp",
-      radius = "16dp",
-      CardElevation = 0,
-      strokeWidth = "1dp",
-      strokeColor = ui.outline,
-      CardBackgroundColor = ui.surfaceContainer,
-      {
-        LinearLayout,
-        orientation = "vertical",
-        layout_width = "match",
-        layout_height = "wrap",
-        padding = "28dp",
-        gravity = "center",
-        {
-          MaterialTextView,
-          text = "未找到相关文档",
-          textSize = "16sp",
-          textStyle = "bold",
-          textColor = ui.onSurface,
-          gravity = "center",
-        },
-        {
-          MaterialTextView,
-          text = "试试更短的关键词，例如 res、Activity、主题",
-          textSize = "13sp",
-          textColor = ui.onSurfaceVar,
-          paddingTop = "8dp",
-          gravity = "center",
-        },
-      },
-    })
-    return
-  end
-
-  for _, section in ipairs(filtered) do
-    docHome.addView(loadlayout {
-      LinearLayout,
-      orientation = "vertical",
-      layout_width = "match",
-      layout_height = "wrap",
-      paddingTop = "14dp",
-      paddingBottom = "8dp",
-      paddingLeft = "4dp",
-      paddingRight = "4dp",
-      {
-        LinearLayout,
-        orientation = "horizontal",
-        layout_width = "match",
-        layout_height = "wrap",
-        gravity = "center_vertical",
-        {
-          MaterialTextView,
-          text = section.title,
-          textSize = "14sp",
-          textStyle = "bold",
-          textColor = ui.primary,
-          letterSpacing = 0.01,
-          layout_width = "0dp",
-          layout_weight = 1,
-        },
-        {
-          MaterialTextView,
-          text = tostring(#section.items),
-          textSize = "12sp",
-          textColor = ui.onSurfaceVar,
-        },
-      },
-      {
-        MaterialTextView,
-        text = section.subtitle or "",
-        textSize = "12sp",
-        textColor = ui.onSurfaceVar,
-        paddingTop = "2dp",
-        Visibility = (not isFiltered and section.subtitle) and 0 or 8,
-      },
-    })
-
-    local cardChildren = {
-      LinearLayout,
-      orientation = "vertical",
-      layout_width = "match",
-      layout_height = "wrap",
-    }
-    for i, item in ipairs(section.items) do
-      table.insert(cardChildren, buildDocRow(item, i < #section.items))
-    end
-
-    docHome.addView(loadlayout {
-      MaterialCardView,
-      layout_width = "match",
-      layout_height = "wrap",
-      layout_marginBottom = "2dp",
-      radius = "16dp",
-      CardElevation = 0,
-      strokeWidth = "1dp",
-      strokeColor = ui.outline,
-      CardBackgroundColor = ui.surfaceContainer,
-      cardChildren,
-    })
-  end
-
-  docHome.addView(loadlayout {
-    MaterialTextView,
-    text = isFiltered
-      and string.format("已筛选 %d 篇文档", countDocs(filtered))
-      or "提示：阅读文档时点左上角返回可回到分类首页",
-    textSize = "12sp",
-    textColor = ui.onSurfaceVar,
-    paddingTop = "20dp",
-    paddingLeft = "8dp",
-    paddingRight = "8dp",
-    gravity = "center",
-  })
-end
-
-local function refreshList()
-  local filtered, isFiltered = filterCatalog(searchQuery)
-  buildList(filtered, isFiltered)
-end
-
-local function buildHeader()
-  docHeader.removeAllViews()
-
-  -- Search
-  docHeader.addView(loadlayout {
-    MaterialCardView,
-    layout_width = "match",
-    layout_height = "48dp",
-    layout_marginBottom = "6dp",
-    radius = "24dp",
-    CardElevation = 0,
-    strokeWidth = "0dp",
-    CardBackgroundColor = ui.surfaceVariant or ui.surfaceContainer,
-    {
-      AppCompatEditText,
-      id = "docSearch",
-      layout_width = "match",
-      layout_height = "match",
-      background = 0,
-      singleLine = true,
-      textSize = "15sp",
-      paddingLeft = "16dp",
-      paddingRight = "16dp",
-      hint = "搜索文档，如 res、Activity、主题",
-      textColor = ui.onSurface,
-      textColorHint = ui.onSurfaceVar,
-      imeOptions = "actionSearch",
-    },
-  })
-
-  -- Section chips
-  local chipRow = {
-    LinearLayout,
-    orientation = "horizontal",
-    layout_width = "wrap",
-    layout_height = "wrap",
-    paddingTop = "2dp",
-    paddingBottom = "4dp",
-  }
-  for _, section in ipairs(catalog) do
-    table.insert(chipRow, {
-      MaterialCardView,
-      layout_width = "wrap",
-      layout_height = "wrap",
-      layout_marginRight = "8dp",
-      radius = "999dp",
-      CardElevation = 0,
-      strokeWidth = "1dp",
-      strokeColor = ui.outline,
-      CardBackgroundColor = ui.surfaceContainer,
-      clickable = true,
-      focusable = true,
-      {
-        MaterialTextView,
-        text = section.title,
-        textSize = "12sp",
-        textColor = ui.onSurface,
-        paddingLeft = "12dp",
-        paddingRight = "12dp",
-        paddingTop = "7dp",
-        paddingBottom = "7dp",
-        onClick = function()
-          searchQuery = section.title
-          pcall(function()
-            docSearch.setText(section.title)
-            docSearch.setSelection(#section.title)
-          end)
-          refreshList()
-        end,
-      },
-    })
-  end
-  docHeader.addView(loadlayout {
-    HorizontalScrollView,
-    layout_width = "match",
-    layout_height = "wrap",
-    horizontalScrollBarEnabled = false,
-    overScrollMode = 2,
-    chipRow,
-  })
-end
-
-buildHeader()
-refreshList()
-
--- Search listener
-pcall(function()
-  docSearch.addTextChangedListener {
-    afterTextChanged = function(s)
-      searchQuery = tostring(s or "")
-      refreshList()
-    end,
-  }
-end)
-
--- WebView：保留默认 client（LuaWebView 内置），勿塞 android.webkit.WebViewClient
-local settings = webView.getSettings()
-settings.setJavaScriptEnabled(true)
-settings.setDomStorageEnabled(true)
-settings.setAllowFileAccess(true)
-settings.setBuiltInZoomControls(true)
-settings.setDisplayZoomControls(false)
-settings.setSupportZoom(true)
-pcall(function()
+  local settings = webView.getSettings()
+  settings.setJavaScriptEnabled(true) -- doc.js adds the table of contents, anchors and copy controls.
+  settings.setJavaScriptCanOpenWindowsAutomatically(false)
+  settings.setAllowContentAccess(false)
+  settings.setAllowFileAccess(false) -- Bundled android_asset URLs remain readable.
+  settings.setAllowFileAccessFromFileURLs(false)
+  settings.setAllowUniversalAccessFromFileURLs(false)
+  settings.setBlockNetworkLoads(true)
+  settings.setBuiltInZoomControls(true)
+  settings.setDisplayZoomControls(false)
+  settings.setSupportZoom(true)
   settings.setLoadWithOverviewMode(true)
   settings.setUseWideViewPort(true)
-end)
+  webView.removeJavascriptInterface("lua")
+  webView.removeJavascriptInterface("java_obj")
 
--- 路由参数为文档文件名（或标题）时直接落到文档页——首页帮助 tab 的
--- 条目点击不应先看到分类列表；"agent" 为兼容别名，指向第一篇文档
-local function findInitialDoc(name)
-  if not name or name == "" then return nil end
-  for _, section in ipairs(catalog) do
-    for _, item in ipairs(section.items) do
-      if item.file == name or item.title == name then return item end
-    end
+  webView.setWebViewClient(Client {
+    shouldOverrideUrlLoading = function(_, url)
+      url = tostring(url or "")
+      if url:sub(1, #docRoot) == docRoot and catalog.isArticleFile(url:sub(#docRoot + 1):match("^[^#]+")) then
+        return false -- Keep relative article links, fragments and language links in the reader.
+      end
+      if url:match("^https?://") then
+        pcall(function() activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) end)
+      end
+      return true
+    end,
+    onPageStarted = function() loading.setVisibility(0) end,
+    onPageFinished = function() loading.setVisibility(8) end,
+    onReceivedError = function() loading.setVisibility(8) end,
+    shouldOverrideKeyEvent = function() return false end,
+  })
+
+  -- LuaWebView handles legacy Back key events itself when it has history.
+  -- Match system Back and Up even after following an article link.
+  webView.setOnKeyListener(function(_, key, event)
+    if key ~= KeyEvent.KEYCODE_BACK then return false end
+    if event.getAction() == KeyEvent.ACTION_UP and not event.isCanceled() then activity.finish() end
+    return true
+  end)
+
+  loading.setVisibility(0)
+  webView.loadUrl(docRoot .. page)
+  return function()
+    webView.setOnKeyListener(nil)
+    webView.stopLoading()
+    local parent = webView.getParent()
+    if parent then parent.removeView(webView) end -- LuaActivity destroys the detached WebView.
   end
-  if name == "agent" then return catalog[1].items[1] end
-  return nil
 end
 
-local initialItem = findInitialDoc(initialDoc)
-if initialItem then openDoc(initialItem) end
-
-function onOptionsItemSelected(m)
-  if m.getItemId() == android.R.id.home then
-    if vpg.getCurrentItem() ~= 0 then
-      backToHome()
-    else
-      activity.finish()
-    end
-  end
+if item then
+  release = showArticle()
+else
+  window.setSoftInputMode(0x10) -- ADJUST_RESIZE, as on Home.
+  local root
+  root, release = require("mods.help.DocList").build()
+  activity.setContentView(root)
 end
 
-this.addOnBackPressedCallback(function()
-  -- 与顶栏返回一致：文档页直接回帮助首页，不沿 WebView 历史切文档
-  if vpg.getCurrentItem() ~= 0 then
-    backToHome()
-  else
-    activity.finish()
+activity.setTitle(title)
+activity.getSupportActionBar() {
+  Elevation = 0,
+  BackgroundDrawable = ColorDrawable(barColor),
+  DisplayShowTitleEnabled = true,
+  DisplayHomeAsUpEnabled = true,
+}
+require("mods.utils.SystemBars").apply(window, barColor, surface)
+
+function onOptionsItemSelected(menuItem)
+  if menuItem.getItemId() == android.R.id.home then activity.finish() end
+end
+
+function onDestroy()
+  if release then
+    release()
+    release = nil
   end
-end)
+end

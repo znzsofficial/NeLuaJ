@@ -68,9 +68,11 @@ local function listAdapter(_, data, row)
   return adapter
 end
 
+local canonicalPaths = {}
 local function javaFile(path)
-  return { path = path, getCanonicalFile = function() return javaFile(path) end,
+  return { path = path, getCanonicalFile = function() return javaFile(canonicalPaths[path] or path) end,
     getParentFile = function() return javaFile(path:match("^(.*)/[^/]+$")) end,
+    getName = function() return path:match("([^/]+)$") end,
     equals = function(other) return other.path == path end,
     isDirectory = function() return true end, canRead = function() return true end }
 end
@@ -89,20 +91,33 @@ local function jsonObject(value)
     end,
   }
 end
-local state, started, rotations = { recent = {} }, nil, 0
+local state, started, stops, rotations, activations = { recent = {} }, nil, 0, 0, 0
 local runtime = {
   status = function() return "current" end,
   start = function(_, path, _, writable, auth)
     started = { path = path, writable = writable, auth = auth }
-    state = { running = true, projectRoot = path, writable = writable, requireToken = auth,
+    activations = activations + 1
+    state = { running = true, activationId = tostring(activations), projectRoot = path, writable = writable, requireToken = auth,
       endpoint = "http://127.0.0.1:8765/mcp", recent = { { tool = "read_file", success = true, time = 1000 } } }
     return "current"
   end,
-  stop = function() state.running = false end,
-  configuration = function() return "OpenCode fixture" end,
-  token = function() return "fixture-token" end,
-  rotateToken = function() rotations = rotations + 1; return "current" end,
+  stop = function() stops = stops + 1; state.running = false end,
+  connectionValue = function(expected, token)
+    if state.running and state.activationId == expected and not state.authorizationRevoked then
+      return token and "fixture-token" or "OpenCode fixture"
+    end
+    return ""
+  end,
+  rotateTokenIfCurrent = function(expected)
+    if state.running and state.activationId == expected then rotations = rotations + 1 end
+    return "current"
+  end,
 }
+runtime.stopIfCurrent = function(expected)
+  if not state.running or state.activationId ~= expected then return nil end
+  runtime.stop()
+  return state.authorizationRevoked == true
+end
 
 local monospace = {}
 local classes = {
@@ -252,6 +267,13 @@ click(views.rotate)
 click(latest().getButton(-1))
 complete()
 assert(rotations == 1)
+click(views.rotate)
+state.activationId = state.activationId .. "-replaced"
+click(views.token)
+assert(#clips == 2, "a stale panel must not copy a replacement token")
+click(latest().getButton(-1))
+complete()
+assert(rotations == 1, "a stale confirmation must not rotate a replacement token")
 state.authorizationRevoked = true
 click(views.refresh)
 assert(views.status.text == S.mcp_scope_revoked and views.endpoint.visibility == 8 and views.primary.visibility == 8)
@@ -285,4 +307,85 @@ complete()
 assert(latest() == newer and newer.View.ids.feedback.text == S.home_rename_pending)
 Panel.dismiss()
 print("PASS stale scan callbacks do not open a picker over a reopened panel")
+
+-- Exercise the editor action with an open file in a different project.
+for _, name in ipairs({ "java.io.File", "android.content.Intent", "android.content.ComponentName",
+    "android.animation.AnimatorSet", "android.animation.ObjectAnimator", "com.google.android.material.dialog.MaterialAlertDialogBuilder",
+    "mods.utils.EditorUtil", "mods.utils.ActivityUtil", "mods.project.RunLauncher" }) do
+  package.loaded[name] = {}
+end
+luajava.newInstance = function() return {} end
+local Actions = require("activities.main.Actions")
+Bean.Path.this_dir, Bean.Path.this_file = "/projects//alpha/src/", "/projects/beta/main.lua"
+Bean.Project = { this_project = "beta" }
+canonicalPaths["/projects"], canonicalPaths["/projects/alpha"] = "/physical/Projects", "/physical/Projects/alpha"
+local lastStart, lastStop = started, stops
+allowed = false
+Actions.openMcpConnection()
+views = latest().View.ids
+assert(#jobs == 0 and requested == 1 and views.project.enabled and not views.primary.enabled)
+Panel.dismiss()
+
+allowed = true
+Actions.openMcpConnection()
+views = latest().View.ids
+assert(#jobs == 1 and not views.primary.enabled)
+complete()
+assert(views.projectPath.text == "/projects/alpha" and views.primary.enabled and started == lastStart)
+Panel.dismiss()
+
+state = { running = true, activationId = "beta-1", projectRoot = "/projects/beta", writable = true, requireToken = false }
+Actions.openMcpConnection()
+panel, views = latest(), latest().View.ids
+assert(views.projectPath.text == "/projects/beta" and views.accessHint.text == S.mcp_editor_other_project_hint)
+assert(views.permissionValue.text == S.mcp_access_write and views.authenticationValue.text == S.mcp_auth_off)
+assert(not views.project.enabled and not views.permission.enabled and not views.authentication.enabled)
+Panel.dismiss()
+assert(state.running and started == lastStart and stops == lastStop and #jobs == 0)
+
+Actions.openMcpConnection()
+panel, views = latest(), latest().View.ids
+click(panel.getButton(-3))
+state.activationId = "beta-2" -- The same project was restarted after the tap.
+complete()
+assert(state.running and stops == lastStop and views.projectPath.text == state.projectRoot)
+click(panel.getButton(-3))
+complete()
+assert(not state.running and stops == lastStop + 1 and not views.primary.enabled)
+Bean.Path.this_dir = "/projects/beta"
+complete()
+assert(views.projectPath.text == "/projects/alpha" and views.primary.enabled and started == lastStart)
+assert(views.permissionValue.text == S.mcp_access_read and views.authenticationValue.text == S.mcp_auth_on)
+click(views.primary)
+complete()
+assert(started.path == "/projects/alpha" and not started.writable and started.auth)
+assert(Bean.Path.this_dir == "/projects/beta" and Bean.Path.this_file == "/projects/beta/main.lua")
+Panel.dismiss()
+
+runtime.stop()
+Bean.Path.this_dir = "/projects/alpha"
+Actions.openMcpConnection()
+views = latest().View.ids
+assert(not views.primary.enabled and #jobs == 1)
+state = { running = true, activationId = "beta-3", projectRoot = "/projects/beta", writable = true, requireToken = false }
+complete()
+assert(views.projectPath.text == "/projects/beta" and not views.project.enabled and state.running)
+Panel.dismiss()
+runtime.stop()
+
+scan = { status = "ready", projects = projects }
+for _, directory in ipairs({ "/projects", "/projects/alpha" }) do
+  Bean.Path.this_dir = directory
+  canonicalPaths["/projects/alpha"] = "/other/alpha"
+  Actions.openMcpConnection()
+  views = latest().View.ids
+  if #jobs > 0 then complete() end
+  assert(not views.primary.enabled and views.project.enabled and views.projectValue.text == S.home_choose_project)
+  click(views.project)
+  complete()
+  click(latest().View.ids.projects.adapter.bind(2).row)
+  assert(views.primary.enabled and views.projectPath.text == "/projects/beta" and not state.running)
+  Panel.dismiss()
+end
+print("PASS the editor connection uses its root snapshot, preserves active authorization, and requires explicit Start and Stop")
 print("ALL-PASS")

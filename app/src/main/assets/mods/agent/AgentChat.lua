@@ -654,16 +654,55 @@ registerTool("run_project", function(args)
 
 end)
 
-registerTool("build_project", function(args)
-    local projectDir = tostring(args.path or "")
-    if projectDir ~= "" then projectDir = resolvePath(projectDir) end
-    if projectDir == "" or not file.exists(projectDir) then
-      -- 未指定路径时必须是已打开的工程（与主界面打包入口一致的防护）
-      if not (Bean and Bean.Project and Bean.Project.this_project ~= nil and Bean.Project.this_project ~= "") then
-        return "打包失败：当前没有打开的工程。请先在主界面打开工程，或用 path 参数指定工程目录。", false
-      end
-      projectDir = Bean and Bean.Path and Bean.Path.this_dir or activity.getLuaDir()
+local BUILDER_PACKAGE = "com.nekolaska.Builder"
+local BUILDER_ACTIVITY = "com.nekolaska.MainActivity"
+local BUILDER_OPEN_PROJECT = "com.nekolaska.Builder.action.OPEN_PROJECT"
+local BUILDER_PROJECT_PATH = "com.nekolaska.Builder.extra.PROJECT_PATH"
+local BUILD_SCOPE_CHANGED = "打包失败：项目已切换，未启动打包器。"
+
+local function prepareBuildEditor(args)
+  local context = ProjectContext.snapshot()
+
+  -- The active tab can change projects without changing the drawer scope.
+  local projectDir = args and args.path
+  if projectDir == nil or projectDir == "" then
+    projectDir = projectRootPath()
+    if projectDir == "" then
+      return nil, "打包失败：当前没有打开的工程。请先在主界面打开工程，或用 path 参数指定工程目录。"
     end
+  elseif type(projectDir) == "string" then
+    projectDir = resolvePath(projectDir)
+  else
+    return nil, "打包失败：path 必须是工程目录路径。"
+  end
+
+  local editorPath = EditorUtil and EditorUtil.currentFile() or ""
+  if editorPath ~= "" then
+    local ok, saved = pcall(EditorUtil.save, editorPath)
+    if not ok or (saved ~= true and saved ~= "same") then
+      return nil, "打包失败：无法保存当前编辑器，请解决保存冲突后重试。"
+    end
+  end
+  if not ProjectContext.isCurrent(context) then return nil, BUILD_SCOPE_CHANGED end
+  return { path = projectDir, context = context }
+end
+
+local function openBuildProject(projectDir, context)
+  if not ProjectContext.isCurrent(context) then return false, BUILD_SCOPE_CHANGED end
+  local Intent = luajava.bindClass("android.content.Intent")
+  local ComponentName = luajava.bindClass("android.content.ComponentName")
+  local intent = Intent()
+  intent.setComponent(ComponentName(BUILDER_PACKAGE, BUILDER_ACTIVITY))
+  intent.setAction(BUILDER_OPEN_PROJECT)
+  intent.putExtra(BUILDER_PROJECT_PATH, projectDir)
+  intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+  intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+  activity.startActivity(intent)
+  return true
+end
+
+registerTool("build_project", function(args)
+    local projectDir = args.path
     if not projectDir or projectDir == "" or not file.exists(projectDir) then
       return "打包失败：工程目录不存在", false
     end
@@ -673,37 +712,15 @@ registerTool("build_project", function(args)
       return "打包失败：工程缺少 init.lua 配置文件（打包器必须依赖 init.lua）", false
     end
 
-    -- 预检 init.lua 语法
-    local initContent = file.readall(initPath)
-    if not initContent or initContent == "" then
-      return "打包失败：init.lua 为空", false
+    -- Editor preparation already ran on the UI thread. The worker reads only saved source.
+    local result = require("mods.project.InitLuaUtil").open(projectDir)
+    if not result.ok then
+      return "打包失败：" .. (result.issue and result.issue.detail or "无法读取 init.lua"), false
     end
-    local syntaxErr = luaSyntaxGuard(initPath, initContent)
-    if syntaxErr then
-      return "打包失败：init.lua 存在语法错误\n" .. syntaxErr, false
+    if #result.diagnostics > 0 then
+      return "打包失败：" .. result.diagnostics[1].detail, false
     end
-
-    -- 在独立 Lua 环境解析配置（约定字段：app_name / package_name / ver_name / ver_code）
-    local appName, appPkg, appVer
-    pcall(function()
-      local env = LuaFileUtil.loadLua(initPath)
-      if type(env) == "table" then
-        appName = env.app_name
-        appPkg = env.package_name
-        appVer = env.ver_name
-      end
-    end)
-
-    -- 如果编辑器有未保存文件，先保存
-    pcall(function()
-      if EditorUtil and EditorUtil.save then EditorUtil.save() end
-    end)
-
-    -- 检查是否安装 Builder
-    local BUILDER_PACKAGE = "com.nekolaska.Builder"
-    local BUILDER_ACTIVITY = "com.nekolaska.MainActivity"
-    local BUILDER_OPEN_PROJECT = "com.nekolaska.Builder.action.OPEN_PROJECT"
-    local BUILDER_PROJECT_PATH = "com.nekolaska.Builder.extra.PROJECT_PATH"
+    local config = result.values
 
     local pm = activity.getPackageManager()
     local hasBuilder = pcall(function()
@@ -714,30 +731,14 @@ registerTool("build_project", function(args)
     end
 
     local File = luajava.bindClass("java.io.File")
-    local Intent = luajava.bindClass("android.content.Intent")
-    local ComponentName = luajava.bindClass("android.content.ComponentName")
     local canonicalProject = projectDir
     pcall(function() canonicalProject = tostring(File(projectDir).getCanonicalPath()) end)
 
-    local okLaunch, launchErr = pcall(function()
-      local intent = Intent()
-      intent.setComponent(ComponentName(BUILDER_PACKAGE, BUILDER_ACTIVITY))
-      intent.setAction(BUILDER_OPEN_PROJECT)
-      intent.putExtra(BUILDER_PROJECT_PATH, canonicalProject)
-      intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-      intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-      activity.startActivity(intent)
-    end)
-
-    if not okLaunch then
-      return "调起打包器失败: " .. tostring(launchErr), false
-    end
-
     local info = "已调起 NeLuaJ+ 打包器\n"
       .. "工程路径: " .. canonicalProject
-    if appName then info = info .. "\n应用名称: " .. tostring(appName) end
-    if appPkg then info = info .. "\n包名: " .. tostring(appPkg) end
-    if appVer then info = info .. "\n版本: " .. tostring(appVer) end
+      .. "\n应用名称: " .. config.app_name
+      .. "\n包名: " .. config.package_name
+      .. "\n版本: " .. config.ver_name
     info = info .. "\n\n打包器已在独立界面打开工程配置，请在打包器中完成签名与导出 APK。"
 
     pcall(function()
@@ -758,7 +759,7 @@ registerTool("build_project", function(args)
       end
     end)
 
-    return info, true
+    return info, true, canonicalProject
 
 end)
 
@@ -1479,6 +1480,8 @@ ToolExecutor.configure({
     end)
     if okBind and AgentFetch then pcall(function() AgentFetch.cancelPending() end) end
   end,
+  prepareBuildEditor = prepareBuildEditor,
+  openBuildProject = openBuildProject,
   platformExecute = executeBuiltinTool,
 })
 -- 子代理能力注入（UI 确认钩子由 ChatUI 在面板装配时补充）

@@ -10,9 +10,7 @@ return {
     { source = "res/layout/main.lua.tpl", path = "res/layout/main.lua" },
     { source = "README.md.tpl", path = "README.md" },
     { source = "templates/shared/screen.lua.tpl", path = "app/screen.lua" },
-    { source = "templates/shared/strings.lua.tpl", path = "res/string/init.lua" },
-    { source = "templates/shared/strings-en.lua", path = "res/string/en.lua" },
-    { source = "templates/shared/strings-zh.lua", path = "res/string/zh.lua" },
-    { source = "templates/shared/strings-default.lua", path = "res/string/default.lua" },
+    { source = "res/string/init.lua", path = "res/string/init.lua", raw = true },
+    { source = "res/string/zh.lua", path = "res/string/zh.lua", raw = true },
   },
 }

@@ -34,7 +34,12 @@ local function makeDialog()
 end
 local classCache = {}
 luajava = {
-  kotlinObject = function() return util end,
+  kotlinObject = function(name)
+    if name == "com.nekolaska.data.ProjectInitEditor" then
+      return { summary = function() assert(background) return { ok = false } end }
+    end
+    return util
+  end,
   bindClass = function(name)
     if name == "java.io.File" then return function(path)
       local valid = path == "/Projects" or path == "/Projects/Alpha"
@@ -63,7 +68,6 @@ luajava = {
     return classCache[name]
   end,
 }
-file = { readall = function() assert(background) return nil end }
 Bean = { Path = { app_root_pro_dir = "/Projects", agent_root_dir = "/agents" } }
 this = { checkStoragePermission = function() return permission end,
   requestStoragePermission = function() error("shell owns permission request") end,

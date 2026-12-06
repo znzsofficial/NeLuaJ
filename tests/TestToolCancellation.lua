@@ -261,6 +261,11 @@ assert(internal.__task_context.taskId==childHandle.taskId and internal.__task_co
   and original.__task_context==nil and timers[#timers].ms==190000)
 executor.executeToolAsync('build_project',{},function() end)
 assert(timers[#timers].ms==300000)
+local buildFailure, enteredBuildWorker
+timedConfig({prepareBuildEditor=function() return false,'stale buffer' end,
+  platformExecute=function() enteredBuildWorker=true; return 'unexpected build',true end})
+executor.executeToolAsync('build_project',{},function(text,ok) if not ok then buildFailure=text end end)
+assert(buildFailure=='stale buffer' and not enteredBuildWorker)
 check('subtask context is internal and tool-specific wait budgets are preserved',true)
 
 local owner,posted=true,{}
@@ -324,4 +329,112 @@ assert(lateEvents==1 and #latePosted==1)
 lateOwner=true; latePosted[1]()
 assert(lateEvents==2 and parentResults==0 and executor.getTaskSnapshot(lateParent.taskId)==nil)
 check('late child file events preserve full parent identity after eviction and marshal independently',true)
+
+do
+  local function noop() end
+  local onMain, workBuild, doneBuild, savedPath, buildResult = true
+  local saveStatus = false
+  local checked, opened = {}, {}
+  local drawer = '/Projects/Drawer/src'
+  local first, second, explicit = '/Projects/First', '/Projects/Second', drawer .. '/../../Explicit'
+  local canonical = { [first] = '/storage/Projects/First', [second] = '/storage/Projects/Second',
+    [explicit] = '/storage/Projects/Explicit' }
+  Bean = { Path = { app_root_pro_dir = '/Projects', this_dir = drawer, this_file = first .. '/init.lua' },
+    Project = { this_project = 'First' } }
+  EditorUtil = {
+    currentFile = function() return Bean.Path.this_file end,
+    save = function(path) assert(onMain); savedPath = path; return saveStatus end,
+  }
+  file = { exists = function(path) return canonical[(path:gsub('/init%.lua$', ''))] ~= nil end }
+  activity = {
+    getPackageManager = function() return { getPackageInfo = noop } end,
+    startActivity = function(intent)
+      assert(onMain and intent.action == 'com.nekolaska.Builder.action.OPEN_PROJECT')
+      opened[#opened + 1] = intent.path
+    end,
+  }
+  local Intent = setmetatable({ FLAG_ACTIVITY_CLEAR_TOP = 1, FLAG_ACTIVITY_SINGLE_TOP = 2 }, {
+    __call = function()
+      local intent = { setComponent = noop, addFlags = noop }
+      intent.setAction = function(action) intent.action = action end
+      intent.putExtra = function(key, path)
+        assert(key == 'com.nekolaska.Builder.extra.PROJECT_PATH')
+        intent.path = path
+      end
+      return intent
+    end,
+  })
+  luajava.bindClass = function(name)
+    if name == 'android.content.Intent' then return Intent end
+    if name == 'android.content.ComponentName' then return noop end
+    assert(name == 'java.io.File')
+    return function(path) return { getCanonicalPath = function() return assert(canonical[path]) end } end
+  end
+  xTask = function(worker, done)
+    assert(onMain)
+    workBuild, doneBuild = worker, done
+    return { cancel = noop }
+  end
+  for _, name in ipairs({ 'MCPClient', 'ChangeSet', 'AgentStorage', 'ConversationStore', 'ContextManager',
+      'OpenAIClient', 'OpenAIProtocol', 'SkillManager', 'TodoManager', 'SubagentRunner', 'ModelRegistry' }) do
+    package.loaded['mods.agent.' .. name] = { configure = noop }
+  end
+  package.loaded['mods.agent.TaskRuntime'] = { isOwnerThread = function() return onMain end }
+  package.loaded['mods.agent.ToolExecutor'] = executor
+  package.loaded['mods.files.FileMutationService'] = { configure = noop, reconcilePending = noop }
+  package.loaded['mods.project.InitLuaUtil'] = { open = function(path)
+    assert(not onMain and savedPath)
+    checked[#checked + 1] = path
+    return { ok = true, diagnostics = {}, values = { app_name = 'Example', package_name = 'app.example', ver_name = '1' } }
+  end }
+  local context = require('mods.project.ProjectContext')
+  local agent = assert(loadfile(assets .. 'mods/agent/AgentChat.lua'))()
+  local function request(args)
+    workBuild, doneBuild, buildResult = nil, nil, nil
+    return agent.executeToolAsync('build_project', args, function(text, ok, effects)
+      assert(onMain and not effects)
+      buildResult = { text = text, ok = ok }
+    end)
+  end
+  local function preflight()
+    onMain = false
+    local value = workBuild()
+    onMain = true
+    return value
+  end
+
+  request({})
+  assert(savedPath == first .. '/init.lua' and workBuild == nil and buildResult.ok == false)
+  saveStatus = 'same'
+  request({})
+  Bean.Project.this_project, Bean.Path.this_file = 'Second', second .. '/main.lua'
+  local prepared = preflight()
+  assert(checked[1] == first and #opened == 0 and not buildResult)
+  doneBuild(prepared); doneBuild(prepared)
+  assert(buildResult.ok and #opened == 1 and opened[1] == canonical[first])
+  assert(Bean.Path.this_file == second .. '/main.lua' and savedPath == first .. '/init.lua')
+
+  local args = { path = '../../Explicit' }
+  assert(agent.requiresConfirmation('build_project', args) and not agent.shouldAutoApprove('build_project', args))
+  request(args)
+  doneBuild(preflight())
+  assert(buildResult.ok and checked[2] == explicit and opened[2] == canonical[explicit] and args.path == '../../Explicit')
+  request({ path = first .. '-missing' })
+  doneBuild(preflight())
+  assert(buildResult.ok == false and #checked == 2 and #opened == 2)
+
+  local cancelled = request(args)
+  prepared = preflight()
+  assert(cancelled.cancel())
+  doneBuild(prepared)
+  assert(#opened == 2 and not buildResult)
+
+  request(args)
+  prepared = preflight()
+  context.setDirectory('/Projects/Elsewhere')
+  context.setDirectory(drawer)
+  doneBuild(prepared)
+  assert(buildResult.ok == false and #opened == 2)
+  print('PASS Builder uses the saved target across tabs and only opens from a live owner callback')
+end
 print("ALL-PASS")

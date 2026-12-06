@@ -20,12 +20,14 @@ local S = res.string -- Capture the app locale before running in the project's r
 local READ_ONLY = S.layout_helper_read_only
 local propertyOrder = {
     "text", "hint", "layout_width", "layout_height", "id", "textSize", "textColor", "hintTextColor", "textStyle", "src",
+    "lineSpacingExtra", "lineSpacingMultiplier", "contentDescription", "tooltipText",
     "layout_margin", "layout_marginStart", "layout_marginEnd", "layout_marginLeft", "layout_marginTop",
     "layout_marginRight", "layout_marginBottom", "layout_marginHorizontal", "layout_marginVertical",
     "padding", "paddingStart", "paddingEnd", "paddingLeft", "paddingTop", "paddingRight", "paddingBottom",
-    "orientation", "gravity", "layout_gravity", "layout_weight", "layout_x", "layout_y", "backgroundColor", "cardBackgroundColor",
+    "orientation", "layoutDirection", "fillViewport", "gravity", "layout_gravity", "layout_weight", "layout_x", "layout_y",
+    "backgroundColor", "cardBackgroundColor", "cardElevation",
     "backgroundTintList", "visibility", "alpha", "elevation", "minWidth", "minHeight", "enabled", "singleLine",
-    "ellipsize", "maxLines", "maxLength", "inputType", "imeOptions", "checked", "scaleType", "iconTint", "radius", "strokeColor", "strokeWidth",
+    "ellipsize", "maxLines", "maxLength", "inputType", "imeOptions", "checked", "checkable", "scaleType", "iconTint", "radius", "strokeColor", "strokeWidth",
     "layout_below", "layout_above", "layout_toStartOf", "layout_toEndOf", "layout_alignParentStart", "layout_alignParentEnd",
     "layout_alignParentTop", "layout_alignParentBottom", "layout_centerInParent", "layout_anchor", "layout_anchorGravity",
 }
@@ -117,7 +119,8 @@ local function validate(property, value)
     if not finite(number) or math.abs(number) > 3.4028234e38
         or (kind == "integer" and (number % 1 ~= 0 or number < 0 or number > 2147483647))
         or (property.name == "alpha" and (number < 0 or number > 1))
-        or (property.name == "layout_weight" and number < 0) then
+        or (property.name == "layout_weight" and number < 0)
+        or (property.name == "lineSpacingMultiplier" and number <= 0) then
         return nil, "请输入有效范围内的数字。"
     end
     return number
@@ -143,14 +146,16 @@ local function propertyFor(node, fields, spec)
     if kind == "reference" or kind == "image" or kind == "string" then kind = "text" end
     local choices = spec.enums
     if kind == "size" then choices = { "match_parent", "wrap_content" } end
+    if (spec.flags or kind == "enum") and #(choices or {}) == 0 then enabled = false end
     local enumSet = {}
     for _, choice in ipairs(choices or {}) do enumSet[choice:lower()] = choice end
     return {
         name = name, key = key, kind = kind, enabled = enabled, before = raw, shown = shown,
         readOnly = not enabled and not duplicates and field and field.kind == "expression"
             and S.layout_helper_read_only_expression or nil,
+        stringResource = not duplicates and field and type(shown) == "string" and field.stringResource or nil,
         flags = spec.flags, choices = choices, enumSet = enumSet, unit = spec.bareNumberUnit, reference = spec.type == "reference",
-        negative = name:match("^layout_margin") or name == "layout_x" or name == "layout_y",
+        negative = name:match("^layout_margin") or name == "layout_x" or name == "layout_y" or name == "lineSpacingExtra",
     }
 end
 
@@ -277,7 +282,8 @@ local function newCanvas(context, dispatch, cancelGesture)
     local class = FrameLayout.override(hooks)
     enhancer.setInterceptor(class, nil)
     local view = class(context)
-    local callback = interceptor(hooks)
+    -- Calling the class with a non-empty table creates an override class in LuaJava.
+    local callback = interceptor.new(hooks)
     view.addOnAttachStateChangeListener(luajava.createProxy("android.view.View$OnAttachStateChangeListener", {
         onViewAttachedToWindow = function() enhancer.setInterceptor(class, callback) end,
         onViewDetachedFromWindow = function()
@@ -297,14 +303,7 @@ local function prepare(path)
         return sourceEditor, sourceEditor.inspect(snapshot.text)
     end)
     snapshot.nodes = ok and inspected and inspected.ok and inspected.nodes or nil
-    local root = snapshot.nodes and snapshot.nodes.root
-    local recognized = false
-    if root then
-        local described, widget = pcall(LayoutTools.describe, root.boundClass or root.className, "")
-        recognized = described and widget.knownWidget == true
-    end
-    snapshot.requiresConfirmation = not recognized
-    snapshot.notice = not root and S.layout_helper_read_only_node or nil
+    snapshot.notice = not (snapshot.nodes and snapshot.nodes.root) and S.layout_helper_read_only_node or nil
     snapshot.editor, snapshot.chunk, snapshot.path = ok and editor or nil, chunk, path
     snapshot.wrapped = snapshot.nodes ~= nil and inspected.wrapped == true
     return snapshot
@@ -482,6 +481,19 @@ local function open(snapshot, projectScope)
         return table.concat({ item.path or "", item.key or "", item.severity or "error", item.message or "" }, "\0")
     end
 
+    local function affectsDiagnostic(keys, diagnostic)
+        if not keys then return false end
+        if keys[diagnostic.key] then return true end
+        if diagnostic.severity == "warning" then return false end
+        -- A failed dimension prevents the loader from applying its whole spacing group.
+        local group = diagnostic.key:match("^padding") or diagnostic.key:match("^layout_margin")
+        if not group then return false end
+        for key in pairs(keys) do
+            if key:sub(1, #group) == group then return true end
+        end
+        return false
+    end
+
     local function adjustedPath(path, step)
         if not step or step.kind == "add" then return path end
         local parent, index = step.path:match("^(.*)/(%d+)$")
@@ -518,7 +530,25 @@ local function open(snapshot, projectScope)
         page.view.setCurrentItem(page.index, false)
     end
 
-    local function show(candidate, preferred, changed, structureStep)
+    local function mountRoot(root, outlinedNode)
+        if root.getParent() then error("预览根节点已附加到其他容器。", 0) end
+        local oldRoot = generation and generation.root
+        local nextOutline = outlinedNode and Preview.outline(outlinedNode.view, density) or nil
+        local installed, reason = pcall(function()
+            canvas.addView(root)
+            if oldRoot then canvas.removeView(oldRoot) end
+        end)
+        if not installed then
+            if nextOutline then pcall(nextOutline) end
+            if root.getParent() == canvas then canvas.removeView(root) end
+            if oldRoot and not oldRoot.getParent() then canvas.addView(oldRoot) end
+            error(reason, 0)
+        end
+        if outline then pcall(outline) end
+        outline = nextOutline
+    end
+
+    local function show(candidate, preferred, changed, structureStep, expectedClass)
         local captured, positions = pcall(Position.capture, generation)
         local nodes = staticNodes
         if #candidate.steps > 0 and staticNodes then
@@ -533,11 +563,6 @@ local function open(snapshot, projectScope)
             projectRoot = snapshot.projectRoot,
         })
         local nextGeneration = indexTree(root, scene)
-        local nextSelected = preferred or selected
-        local oldRoot = generation and generation.root
-        if not nextGeneration.byPath[nextSelected] then
-            nextSelected = nextGeneration.byPath.root and "root" or nextGeneration.nodes[1].path
-        end
 
         local nextDiagnostics = {}
         local previousDiagnostics = candidate.diagnostics or (generation and diagnosticBaseline(generation, structureStep)) or {}
@@ -548,7 +573,7 @@ local function open(snapshot, projectScope)
             if generation then
                 local target = changed and changed[diagnostic.path]
                 if count > (previousDiagnostics[key] or 0)
-                    or (target and target[diagnostic.key]) then
+                    or affectsDiagnostic(target, diagnostic) then
                     error(tostring(diagnostic.message), 0)
                 end
             end
@@ -557,27 +582,19 @@ local function open(snapshot, projectScope)
         for path in pairs(changed or {}) do
             if not nextPlans[path] then error("预览重建后无法确认源码节点：" .. path, 0) end
         end
-        if root.getParent() then error("预览根节点已附加到其他容器。", 0) end
-        local nextOutline = editing and Preview.outline(nextGeneration.byPath[nextSelected].view, density) or nil
-        local installed, reason = pcall(function()
-            canvas.addView(root)
-            if oldRoot then canvas.removeView(oldRoot) end
-        end)
-        if not installed then
-            if nextOutline then pcall(nextOutline) end
-            if root.getParent() == canvas then canvas.removeView(root) end
-            if oldRoot and not oldRoot.getParent() then canvas.addView(oldRoot) end
-            error(reason, 0)
+        local nextSelected = preferred or selected
+        local picked = nextGeneration.byPath[nextSelected]
+        if not picked or (expectedClass and (not picked.addressable or picked.fullName ~= expectedClass)) then
+            nextSelected = nextGeneration.byPath.root and "root" or nextGeneration.nodes[1].path
+            picked = nextGeneration.byPath[nextSelected]
         end
-        if outline then pcall(outline) end
-        outline = nextOutline
+        mountRoot(root, editing and picked)
         nextGeneration.diagnostics, nextGeneration.staticNodes = nextDiagnostics, nodes or {}
         candidate.diagnostics = nextDiagnostics
         generation, selected, plans, gesture = nextGeneration, nextSelected, nextPlans, nil
         if captured then
             pcall(Position.restore, nextGeneration, positions, function() return generation == nextGeneration end)
         end
-        local picked = nextGeneration.byPath[nextSelected]
         if picked.pager then pcall(activatePager, picked.pager) end
     end
 
@@ -636,10 +653,43 @@ local function open(snapshot, projectScope)
         return commit(operations, selected, { [selected] = keys })
     end
 
+    local function structuralSteps(candidate)
+        local steps = {}
+        for _, step in ipairs(candidate.steps) do
+            if step.kind ~= "property" then steps[#steps + 1] = step end
+        end
+        return steps
+    end
+
+    local function historySelection(target, offset)
+        local before, after = structuralSteps(document.current()), structuralSteps(target)
+        if offset < 0 then before, after = after, before end
+        for i, step in ipairs(before) do
+            local other = after[i]
+            if not other or step.kind ~= other.kind or step.path ~= other.path
+                or step.className ~= other.className or step.direction ~= other.direction then return "root" end
+        end
+        if #before == #after or (#after == #before + 1 and after[#after].kind ~= "move") then return selected end
+        local node = generation.byPath[selected]
+        if not node.addressable then return "root" end
+        -- Each move swaps two slots. For Undo, apply those same swaps in reverse order.
+        local first, last, stepSize = #before + 1, #after, 1
+        if offset < 0 then first, last, stepSize = last, first, -1 end
+        local path = selected
+        for i = first, last, stepSize do
+            if after[i].kind ~= "move" then return "root" end
+            path = adjustedPath(path, after[i])
+        end
+        return path, node.fullName
+    end
+
     local function goTo(offset, boundary)
         local target = document.target(offset)
         if not target then return false, boundary end
-        local updated, err = attempt(function() show(document.resolve(target)) end)
+        local updated, err = attempt(function()
+            local path, className = historySelection(target, offset)
+            show(document.resolve(target), path, nil, nil, className)
+        end)
         if updated then document.travel(offset) end
         return updated, err
     end
@@ -674,42 +724,76 @@ local function open(snapshot, projectScope)
 
     local function summary(node)
         local info, canAdd, ordinaryChild, parent, index = structural(node)
+        local plan = plans[node.path]
+        local editable = plan ~= nil and plan.editable
+        local canMoveUp = ordinaryChild and generation.staticNodes[parent .. "/" .. (index - 1)] ~= nil or false
+        local canMoveDown = ordinaryChild and generation.staticNodes[parent .. "/" .. (index + 1)] ~= nil or false
+        -- The rebuilt focus must have a plan: insertion creates a known child, removal focuses the
+        -- parent, and a move focuses the same node at its new path. Keep the manual trial actions.
+        local structuralEdit = canAdd or (ordinaryChild and plans[parent] ~= nil)
+            or (plan ~= nil and (canMoveUp or canMoveDown))
         return {
             path = node.path, label = node.label, id = node.id, depth = node.depth,
-            editable = plans[node.path] ~= nil and plans[node.path].editable,
+            editable = editable, canEdit = not generation.scene.reusesView and (editable or not not structuralEdit),
             canAdd = not not canAdd, canRemove = not not ordinaryChild,
-            canMoveUp = ordinaryChild and generation.staticNodes[parent .. "/" .. (index - 1)] ~= nil or false,
-            canMoveDown = ordinaryChild and generation.staticNodes[parent .. "/" .. (index + 1)] ~= nil or false,
+            canMoveUp = canMoveUp, canMoveDown = canMoveDown,
             canCopy = info ~= nil and node.addressable == true, line = lineFor(node),
             absolute = findProperty(node.path, "layout_x") ~= nil and findProperty(node.path, "layout_y") ~= nil,
         }
     end
 
-    -- The host mounts this transparent canvas once; each accepted generation replaces its project root.
-    function session.getView() return canvas end
-    function session.setEditing(value)
-        if type(value) ~= "boolean" then return false, "无效的编辑模式。" end
-        if editing == value then return true end
-        local changed, err = attempt(setOutline, value, generation.byPath[selected])
+    local function editTarget()
+        local current = generation.byPath[selected]
+        if summary(current).canEdit then return current end
+        local firstStructural
+        for _, node in ipairs(generation.nodes) do
+            local info = summary(node)
+            if info.canEdit then
+                if info.editable then return node end
+                firstStructural = firstStructural or node
+            end
+        end
+        return firstStructural
+    end
+
+    local function setModeAndSelection(value, node)
+        if editing == value and node.path == selected then return true end
+        local changed, err = attempt(function()
+            if node.path ~= selected then activatePager(node.pager) end
+            setOutline(value, node)
+        end)
         if changed then
             cancelDrag()
-            editing, gesture, transform = value, nil, nil
+            editing, selected, gesture, transform = value, node.path, nil, nil
         end
         return changed, err
+    end
+
+    -- The host mounts this transparent canvas once; each accepted generation replaces its project root.
+    function session.getView() return canvas end
+    -- Only automatic entry needs a writable target. The manual mode also inspects read-only layouts.
+    function session.startEditing()
+        local target = editTarget()
+        if not target then return false end
+        return setModeAndSelection(true, target)
+    end
+    function session.setEditing(value)
+        if type(value) ~= "boolean" then return false, "无效的编辑模式。" end
+        return setModeAndSelection(value, generation.byPath[selected])
     end
     function session.select(path)
         local node = generation.byPath[path]
         if not node then return false, "找不到布局节点。" end
-        if path == selected then return true end
-        local changed, err = attempt(function()
-            activatePager(node.pager)
-            setOutline(editing, node)
-        end)
-        if changed then
-            cancelDrag()
-            selected, gesture, transform = path, nil, nil
+        return setModeAndSelection(editing, node)
+    end
+
+    function session.stringResource(name)
+        local plan = plans[selected]
+        for _, property in ipairs(plan and plan.properties or {}) do
+            if property.name == name and property.stringResource then
+                return property.stringResource, property.shown, snapshot.version
+            end
         end
-        return changed, err
     end
     function session.setOnSelectionChanged(fn) notify = fn end
     function session.change(name, value) return change({ { name = name, value = value } }) end
@@ -760,17 +844,33 @@ local function open(snapshot, projectScope)
         return draft
     end
 
-    function session.restoreDraft(draft)
+    function session.restoreDraft(draft, restoreUi)
         if type(draft) ~= "table" or draft.version ~= snapshot.version then return false, "source_changed" end
+        local previous, previousPlans, previousPath, previousMode = generation, plans, selected, editing
         local updated, reason = attempt(function()
             local restored, at = document.prepareDraft(draft)
             local target = document.resolve(restored[at])
             if target.text ~= document.current().text then show(target, draft.selected) end
+            local node = generation.byPath[draft.selected] or generation.byPath[selected]
+            assert(setModeAndSelection(draft.editing == true, node))
+            if restoreUi and not restoreUi() then error("draft_ui_unavailable", 0) end
             document.restore(restored, at)
         end)
-        if not updated then return false, reason end
-        session.setEditing(draft.editing == true)
-        if generation.byPath[draft.selected] then session.select(draft.selected) end
+        if not updated then
+            local rolledBack = attempt(function()
+                local node = previous.byPath[previousPath]
+                if generation ~= previous then
+                    -- The original root still owns its runtime state. Reattach it without inflating again.
+                    mountRoot(previous.root, previousMode and node)
+                    generation, plans, selected, editing = previous, previousPlans, previousPath, previousMode
+                    gesture, transform = nil, nil
+                else
+                    assert(setModeAndSelection(previousMode, node))
+                end
+                assert(previous.root.getParent() == canvas and canvas.getChildCount() == 1)
+            end)
+            return false, reason, not rolledBack
+        end
         local restoredGeneration = generation
         if type(draft.positions) == "table" then
             pcall(Position.restore, restoredGeneration, draft.positions, function() return generation == restoredGeneration end)
@@ -779,8 +879,11 @@ local function open(snapshot, projectScope)
     end
 
     function session.state()
-        local nodes, properties = {}, {}
-        for i, node in ipairs(generation.nodes) do nodes[i] = summary(node) end
+        local nodes, properties, canEdit = {}, {}, false
+        for i, node in ipairs(generation.nodes) do
+            local info = summary(node)
+            nodes[i], canEdit = info, canEdit or info.canEdit
+        end
         local node = generation.byPath[selected]
         local plan = plans[selected]
         for _, property in ipairs(plan and plan.properties or {}) do
@@ -792,7 +895,7 @@ local function open(snapshot, projectScope)
             properties[#properties + 1] = {
                 name = property.name, kind = property.kind, value = property.shown,
                 enabled = editing and property.enabled, choices = choices, unit = property.unit, flags = property.flags,
-                readOnly = property.readOnly,
+                readOnly = property.readOnly, stringResource = property.stringResource,
             }
         end
         local note = node and node.readOnly
@@ -803,9 +906,19 @@ local function open(snapshot, projectScope)
                     break
                 end
             end
+            if not note and generation.scene.reusesView then note = S.layout_helper_read_only_reused_view end
+        end
+        if not note and not canEdit then
+            note = S.layout_helper_no_properties
+            for _, property in ipairs(properties) do
+                if property.readOnly then
+                    note = property.name .. ": " .. property.readOnly
+                    break
+                end
+            end
         end
         return {
-            editing = editing, dirty = document.current().text ~= snapshot.text,
+            editing = editing, canEdit = canEdit, dirty = document.current().text ~= snapshot.text,
             canUndo = document.target(-1) ~= nil, canRedo = document.target(1) ~= nil, transform = transform,
             nodes = nodes, selected = node and summary(node), properties = properties,
             note = note,
@@ -835,13 +948,13 @@ return {
         if ok then return result end
         return nil, tostring(result)
     end,
-    open = function(snapshot, allowDynamic, projectScope)
+    open = function(snapshot, confirmed, projectScope)
+        if confirmed ~= true then return nil, "confirm_preview" end
         if type(snapshot) == "string" then
             local read, prepared = pcall(prepare, snapshot)
             if not read then return nil, tostring(prepared) end
             snapshot = prepared
         end
-        if snapshot.requiresConfirmation and allowDynamic ~= true then return nil, "confirm_dynamic" end
         local ok, result = pcall(open, snapshot, projectScope or function(fn, ...) return fn(...) end)
         if ok then return result end
         return nil, tostring(result)

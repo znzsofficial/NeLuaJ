@@ -23,7 +23,7 @@ local ActivityUtil = require "mods.utils.ActivityUtil"
 local Session = require "activities.layouthelper.LayoutEditSession"
 local DraftStore = require "activities.layouthelper.LayoutDraftStore"
 local Screen = require "activities.layouthelper.LayoutHelperActivity$screen"
-local session, screen, mounted, prepared, drafts, pendingDraft
+local session, screen, mounted, prepared, drafts, pendingDraft, adoptedDraft
 local projectResources, projectPackages, failedSave, leaving
 local offerDraft
 
@@ -45,23 +45,23 @@ end
 local function projectScope(fn, ...)
   local pkg, loaded = package, package.loaded
   local original, originalLoaded, originalPath = res, loaded.res, pkg.path
-  local pause, resume, option = onPause, onResume, onOptionsItemSelected
+  local pause, resume, option, menu = onPause, onResume, onOptionsItemSelected, onCreateOptionsMenu
   res, loaded.res, pkg.path = projectResources or original, projectResources or originalLoaded, projectPackages
   local result = table.pack(pcall(fn, ...))
   projectPackages = pkg.path
   res, package, loaded.res, pkg.path = original, pkg, originalLoaded, originalPath
-  onPause, onResume, onOptionsItemSelected = pause, resume, option
+  onPause, onResume, onOptionsItemSelected, onCreateOptionsMenu = pause, resume, option, menu
   if not result[1] then error(result[2], 0) end
   return table.unpack(result, 2, result.n)
 end
 
-local function update()
-  local view = session.getView()
+local function update(current)
+  local view = current.getView()
   if view ~= mounted then
     screen.setCanvas(view)
     mounted = view
   end
-  local state = session.state()
+  local state = current.state()
   if state.selected and not canSave then state.selected.line = nil end
   screen.update(state)
 end
@@ -77,7 +77,7 @@ local function run(name, ...)
     screen.error(tostring(ok and detail or changed))
     return false
   end
-  if changed then update() end
+  if changed then update(session) end
   return true
 end
 
@@ -86,30 +86,33 @@ local function openCompatibility()
     local ok, opened = pcall(ActivityUtil.open, "layouthelper_legacy", layoutPath, projectDir)
     if not ok or not opened then screen.error(S.layout_helper_wrong_format) end
   end
-  if session then
-    launch()
-  else
-    MaterialAlertDialogBuilder(activity).setTitle(S.layout_helper_legacy)
-      .setMessage(S.layout_helper_dynamic_warning)
-      .setPositiveButton(S.layout_helper_run_dynamic, launch)
-      .setNegativeButton(android.R.string.cancel, nil).show()
-  end
+  MaterialAlertDialogBuilder(activity).setTitle(S.layout_helper_legacy)
+    .setMessage(S.layout_helper_dynamic_warning)
+    .setPositiveButton(S.layout_helper_run_dynamic, launch)
+    .setNegativeButton(android.R.string.cancel, nil).show()
 end
 
 local function clearDraft(record)
   if not drafts then return true end
-  local ok, cleared = pcall(drafts.clear, record)
-  return ok and cleared
+  local ok, cleared, reason = pcall(drafts.clear, record)
+  return ok and cleared, ok and reason
 end
 
-offerDraft = function(record, reason, fieldOnly)
+local function clearAdoptedDraft()
+  if not adoptedDraft then return end
+  local cleared, reason = clearDraft(adoptedDraft)
+  -- Retry an I/O failure only with the same record. A changed draft belongs to its other editor.
+  if cleared or reason == "draft_changed" then adoptedDraft = nil end
+end
+
+offerDraft = function(record, reason)
   local choices, actions = {}, {}
   local function add(label, callback)
     choices[#choices + 1], actions[#actions + 1] = label, callback
   end
   local saved = record.session
   local field = type(record.ui) == "table" and record.ui.field
-  if not fieldOnly and saved.dirty and type(saved.text) == "string" then
+  if saved.dirty and type(saved.text) == "string" then
     add(S.layout_helper_copy_candidate, function() copy(saved.text) end)
   end
   if type(field) == "table" and type(field.text) == "string" then
@@ -127,7 +130,9 @@ local function writeDraft(draft, ui)
   if draftLocked() then return false, "pending_draft" end
   if not session or not drafts then return false end
   local ok, written = pcall(drafts.write, draft, ui)
-  return ok and written
+  if not ok or not written then return false end
+  clearAdoptedDraft()
+  return true
 end
 
 local function persistBeforeLeaving()
@@ -161,6 +166,14 @@ local function reviewChanges()
   if candidate then screen.review(candidate.changes, function() save(candidate) end) end
 end
 
+local function returnLocation(action, version, value, ...)
+  if screen.hasUnappliedChanges() and not persistBeforeLeaving() then return false end
+  leaving = true
+  local delivered, reason = pcall(this.result, { action, layoutPath, ticket, version, value, ... })
+  if not delivered then leaving = false; screen.error(tostring(reason)) end
+  return delivered
+end
+
 local function structure(action, value)
   if not session or leaving then return false end
   if action ~= "copy" and action ~= "source" then return run("structure", action, value) end
@@ -171,13 +184,19 @@ local function structure(action, value)
   end
   if action == "copy" then copy(detail); return true end
   if not canSave then screen.error(S.layout_helper_source_unavailable); return false end
-  if screen.hasUnappliedChanges() and not persistBeforeLeaving() then return false end
-  leaving = true
-  local delivered, reason = pcall(function()
-    this.result({ "layout_source_location", layoutPath, ticket, version, tostring(detail) })
-  end)
-  if not delivered then leaving = false; screen.error(tostring(reason)) end
-  return delivered
+  return returnLocation("layout_source_location", version, tostring(detail))
+end
+
+local function openString(name)
+  if not session or not canSave or leaving or not projectResources then return false end
+  local key, displayed, version = session.stringResource(name)
+  local language = tostring(projectResources.language or "")
+  if not key or #displayed > 16 * 1024
+      or not bind("com.androlua.layout.LayoutStringSource").locate(projectDir, language, key, displayed) then
+    screen.error(S.layout_helper_string_missing)
+    return false
+  end
+  return returnLocation("layout_string_location", version, key, language, displayed)
 end
 
 screen = Screen.new({
@@ -191,12 +210,15 @@ screen = Screen.new({
   save = function() save(pendingEdit()) end,
   review = reviewChanges,
   structure = structure,
+  openString = canSave and openString or nil,
   transform = function(mode) return run("setTransform", mode) end,
   legacy = openCompatibility,
 })
 
 local function close()
-  local function finish()
+  if leaving then return end
+  local function finish(discard)
+    if leaving then return end
     leaving = true
     local cleared = pendingDraft and pendingDraft.ticket == ticket or clearDraft()
     if not cleared then
@@ -204,18 +226,25 @@ local function close()
       screen.error(S.layout_helper_draft_write_failed)
       return
     end
-    activity.finish()
+    local finished, detail = pcall(activity.finish)
+    leaving = activity.isFinishing()
+    if not finished then screen.error(tostring(detail))
+    elseif discard and leaving then clearAdoptedDraft() end
   end
-  if not screen.hasUnappliedChanges() then finish(); return end
+  if not screen.hasUnappliedChanges() then finish(false); return end
   MaterialAlertDialogBuilder(activity)
     .setTitle(S.layout_helper)
     .setMessage(S.layout_helper_discard_message)
-    .setPositiveButton(S.layout_helper_discard, finish)
+    .setPositiveButton(S.layout_helper_discard, function() finish(true) end)
     .setNegativeButton(S.layout_helper_keep_editing, nil)
     .show()
 end
 
 this.addOnBackPressedCallback(close)
+
+function onCreateOptionsMenu(menu)
+  screen.addMenu(menu)
+end
 
 function onOptionsItemSelected(item)
   if item.getItemId() == android.R.id.home then
@@ -224,46 +253,75 @@ function onOptionsItemSelected(item)
   end
 end
 
-local function restoreDraft()
-  if not pendingDraft then return end
-  local restored, reason = session.restoreDraft(pendingDraft.session)
-  local ui = pendingDraft.ui
-  if restored and type(ui) == "table" and type(ui.field) == "table" and type(ui.field.path) == "string" then
-    session.setEditing(true)
-    session.select(ui.field.path)
-  end
-  update()
-  if not restored then
-    offerDraft(pendingDraft, reason == "source_changed" and S.layout_helper_draft_source_changed
-      or S.layout_helper_draft_unavailable)
-    return
-  end
-  if ui and not screen.restoreDraft(ui) then
-    offerDraft(pendingDraft, S.layout_helper_draft_unavailable, true)
-  else
-    message(S.layout_helper_draft_restored)
-    pendingDraft = nil
-  end
+local function restoreDraft(opened, record)
+  local ui = record.ui
+  return opened.restoreDraft(record.session, function()
+    if ui == nil then return true end
+    local field = type(ui) == "table" and ui.field
+    if type(field) == "table" and type(field.path) == "string" then
+      if not opened.select(field.path) or not opened.setEditing(true) then return false end
+    end
+    update(opened)
+    return screen.restoreDraft(ui)
+  end)
 end
 
-local function startPreview(allowDynamic)
-  if session or activity.isFinishing() then return end
+local function startPreview()
+  if not prepared or activity.isFinishing() then return end
+  local snapshot = prepared
+  prepared = nil
   local ok, opened, detail = pcall(function()
     if not projectResources then
       projectResources = projectScope(bind("org.luaj.android.res").forProject, activity, projectDir)
       projectResources.env = _G
       projectResources.orientation = activity.resources.configuration.orientation
     end
-    return Session.open(prepared, allowDynamic, projectScope)
+    return Session.open(snapshot, true, projectScope)
   end)
   screen.ensureMounted()
   if not ok or not opened then
-    screen.error(tostring(ok and detail or opened))
+    prepared = snapshot
+    local failure = tostring(ok and detail or opened)
+    if pendingDraft then
+      screen.showDynamicPreview(failure, startPreview)
+      offerDraft(pendingDraft, pendingDraft.session.version ~= snapshot.version and S.layout_helper_draft_source_changed
+        or S.layout_helper_draft_unavailable)
+    else
+      screen.error(failure)
+    end
     return
   end
-  session = opened
-  session.setOnSelectionChanged(update)
-  if pendingDraft then restoreDraft() else update() end
+
+  local record = pendingDraft
+  local restored, reason, rollbackFailed
+  if record then
+    -- Keep the tentative session out of lifecycle callbacks and write actions until recovery finishes.
+    restored, reason, rollbackFailed = restoreDraft(opened, record)
+  end
+  if rollbackFailed then
+    mounted = nil
+    screen.setCanvas(nil)
+    screen.showDynamicPreview(nil, nil)
+    screen.update({ editing = false, nodes = {}, properties = {}, note = S.layout_helper_draft_unavailable })
+  else
+    if not record then
+      local _, errorDetail = opened.startEditing()
+      reason = errorDetail
+    end
+    update(opened)
+    session = opened
+    session.setOnSelectionChanged(function() update(opened) end)
+  end
+
+  if restored then
+    if record.ticket ~= ticket then adoptedDraft = record end
+    pendingDraft = nil
+    message(S.layout_helper_draft_restored)
+  elseif record then
+    offerDraft(record, reason == "source_changed" and S.layout_helper_draft_source_changed or S.layout_helper_draft_unavailable)
+  elseif reason then
+    screen.error(tostring(reason))
+  end
 end
 
 local function initialize()
@@ -319,8 +377,8 @@ this.delay(1, function()
   prepared = value
   -- Inspecting the source is inert. Creating project resources or inflating the
   -- layout can execute Lua even when the root was recognized as a literal table.
-  screen.showDynamicPreview(prepared.notice, function() startPreview(true) end)
-  if pendingDraft and pendingDraft.session.version ~= prepared.version then
+  screen.showDynamicPreview(value.notice, startPreview)
+  if pendingDraft and pendingDraft.session.version ~= value.version then
     offerDraft(pendingDraft, S.layout_helper_draft_source_changed)
   end
 end)

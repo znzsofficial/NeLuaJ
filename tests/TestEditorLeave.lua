@@ -83,6 +83,7 @@ package.loaded["androidx.core.view.GravityCompat"] = GravityCompat
 package.loaded["androidx.appcompat.widget.PopupMenu"] = {}
 local editor = {
   currentFile = function() return "/p/main.lua" end,
+  refreshCleanInit = function() end,
   save = function()
     saves = saves + 1
     if saveResult == "throw" then error("disk") end

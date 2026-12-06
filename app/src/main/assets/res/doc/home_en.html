@@ -14,14 +14,14 @@
 
       <h2>Create or continue a project</h2>
       <ol>
-        <li>Choose Create Project, select a template, then enter the app name, package name and theme. Review the generated file list and permissions before creating it.</li>
-        <li>With Open after creation enabled, the editor opens the new project's <code>main.lua</code>. Otherwise, you stay on Home.</li>
+        <li>Choose Create project, select a template, then enter the app name and package name. Review the location, theme and permissions. Expand File list to see every file.</li>
+        <li>Open after creation is on by default in Advanced options. It opens the new project's <code>main.lua</code>; turning it off keeps you on Home.</li>
         <li>Opening an existing project attempts to restore its tabs, active file and cursor instead of always opening <code>main.lua</code>.</li>
       </ol>
       <p>Recently opened uses actual open history, not directory modification time. Search matches app names, folder names and package names; clearing it restores the full list.</p>
       <h3>Choose a template</h3>
       <p>Six starting points are included: blank page, interactive form, local checklist, multiple pages, settings and a local WebView. Blank supports legacy themes; the other templates target Material 3 and dynamic colors. Incompatible theme combinations cannot be generated.</p>
-      <p>Debugging, network permission and optional utility modules are advanced settings. Templates do not request network access by default. Every generated project includes a README describing its entry points, example behavior and packaging. Files remain editable, and template updates do not overwrite existing projects.</p>
+      <p>The title bar, debugging, network permission and optional utility modules are in Advanced options. Templates do not request network access by default. Every generated project includes a README describing its entry points, example behavior and packaging. Files remain editable, and template updates do not overwrite existing projects.</p>
       <p>On failure, your inputs remain available and an error explains the problem. Existing project folders are never overwritten. After an interrupted creation, inspect the reported target or staging directory before deciding whether to keep, move or delete your leftover files.</p>
 
       <h2>Open an existing folder</h2>
@@ -38,6 +38,12 @@
       <h2>Start an AI conversation</h2>
       <p>Choose New conversation on Chats, select a project, and enter its editor AI panel. Create a project first if none is available. See the <a class="doc-link" href="agent_en.html">built-in AI Agent guide</a> for model setup.</p>
       <p>The Home list reads conversation metadata; opening a conversation loads its messages. A deleted project or missing conversation is not silently replaced by another project. Failed navigation can be retried or dismissed; retained requests can also be retried from the editor's More menu.</p>
+
+      <h2>Find help articles</h2>
+      <p>Help on Home and in the editor uses the same catalog. Search by title, description, tag or topic, or select a topic first. Back returns to your list or editor. Help in the AI panel opens the AI Agent guide directly.</p>
+
+      <h2>Connect an external AI assistant</h2>
+      <p>In the editor, choose Project → MCP connection to preselect the current project. Check its folder and access level, then start the service. If the panel shows another project is already being served, stop the service before switching. Open the connection instructions for the address and USB or wireless debugging steps.</p>
 
       <h2>Leave safely after a save failure</h2>
       <p>Back closes the file drawer or search first, then checks saving. A failure keeps edits in the current buffer and offers Retry or Cancel. Discard requires a second confirmation. Menu exit uses the same guard.</p>

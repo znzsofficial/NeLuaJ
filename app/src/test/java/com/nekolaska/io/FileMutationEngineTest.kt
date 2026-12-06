@@ -1,5 +1,6 @@
 package com.nekolaska.io
 
+import com.nekolaska.ktx.io.InitConfigLock
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -65,6 +66,23 @@ class FileMutationEngineTest {
         assertNotEquals("", token)
         pin.close() // A late duplicate close must not release a new transaction.
         assertEquals("", engine.tryAcquire("third"))
+    }
+
+    @Test fun editorSaveHonorsTheSharedInitLockAndRechecksItsBaselineAfterward() {
+        val path = dir.resolve("init.lua")
+        Files.write(path, "original".toByteArray())
+        val baseline = version(path)
+        InitConfigLock.withLock(path) {
+            val blocked = JSONObject(engine.saveText(token, path.toString(), "editor", baseline))
+            outcome(blocked, "rejected")
+            assertEquals("BUSY", blocked.getJSONObject("error").getString("code"))
+            assertEquals("original", Files.readAllBytes(path).toString(Charsets.UTF_8))
+            Files.write(path, "other form".toByteArray())
+        }
+        val stale = JSONObject(engine.saveText(token, path.toString(), "editor", baseline))
+        assertEquals("CONFLICT", stale.getJSONObject("error").getString("code"))
+        assertEquals("other form", Files.readAllBytes(path).toString(Charsets.UTF_8))
+        outcome(JSONObject(engine.saveText(token, path.toString(), "editor", version(path))), "committed")
     }
 
     @Test fun multipleEditorPinsReleaseExactlyOnceAndCannotBeAddedAfterRelease() {

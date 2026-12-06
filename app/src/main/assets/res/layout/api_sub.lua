@@ -7,9 +7,7 @@ import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.divider.MaterialDivider"
 import "vinx.material.textfield.MaterialTextField"
 import "android.graphics.drawable.GradientDrawable"
-import "android.util.TypedValue"
 local ColorUtil = this.themeUtil
-local getDp = lambda i : TypedValue.applyDimension(1, i, activity.getResources().getDisplayMetrics())
 
 local surfaceColorVar = ColorUtil.ColorSurfaceVariant
 local primaryColor = ColorUtil.getColorPrimary()
@@ -17,15 +15,15 @@ local primaryColor = ColorUtil.getColorPrimary()
 local function chipCard(id, label)
   return {
     MaterialCardView,
-    layout_height = "36dp",
+    layout_height = "48dp",
     layout_width = "wrap",
     layout_marginLeft = "4dp",
     layout_marginRight = "4dp",
     layout_gravity = "center",
-    radius = "18dp",
+    radius = "24dp",
     strokeWidth = "1dp",
     strokeColor = ColorUtil.getColorOutline(),
-    CardElevation = "0dp",
+    cardElevation = 0,
     id = id,
     {
       MaterialTextView,
@@ -86,7 +84,7 @@ return {
       layout_marginBottom = "4dp",
       layout_height = "wrap",
       layout_width = "0dp",
-      layout_weight = 1,
+      layout_weight = 2,
       textSize = "12sp",
       singleLine = true,
       TintColor = primaryColor,
@@ -97,29 +95,31 @@ return {
       AppCompatSpinner,
       layout_marginTop = "8dp",
       layout_marginRight = "12dp",
-      Visibility = 8,
+      visibility = "gone",
       layout_width = "0dp",
       layout_weight = 1,
       id = "spc",
-      popupBackgroundDrawable = GradientDrawable().setShape(0).setColor(surfaceColorVar).setCornerRadius(getDp(12)),
+      popupBackgroundDrawable = GradientDrawable().setShape(0).setColor(surfaceColorVar).setCornerRadius(this.dpToPx(12)),
     },
     {
       AppCompatSpinner,
       layout_marginTop = "8dp",
       layout_marginRight = "12dp",
-      Visibility = 8,
+      visibility = "gone",
       layout_width = "0dp",
       layout_weight = 1,
       id = "sph",
-      popupBackgroundDrawable = GradientDrawable().setShape(0).setColor(surfaceColorVar).setCornerRadius(getDp(12)),
+      popupBackgroundDrawable = GradientDrawable().setShape(0).setColor(surfaceColorVar).setCornerRadius(this.dpToPx(12)),
     },
   },
   {
     ListView,
-    FastScrollEnabled = true,
+    fastScrollEnabled = true,
     id = "li",
     layout_width = "match",
-    DividerHeight = 0,
+    layout_height = "0dp",
+    layout_weight = 1,
+    dividerHeight = 0,
     paddingTop = "4dp",
     paddingBottom = "4dp",
     clipToPadding = false,

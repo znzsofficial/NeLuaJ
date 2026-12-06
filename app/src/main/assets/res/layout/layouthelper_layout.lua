@@ -2,11 +2,16 @@ local bind = luajava.bindClass
 local Linear = bind "android.widget.LinearLayout"
 local Frame = bind "android.widget.FrameLayout"
 local Scroll = bind "android.widget.ScrollView"
+local View = bind "android.view.View"
+local GradientDrawable = bind "android.graphics.drawable.GradientDrawable"
 local Recycler = bind "androidx.recyclerview.widget.RecyclerView"
 local Text = bind "com.google.android.material.textview.MaterialTextView"
 local InputLayout = bind "com.google.android.material.textfield.TextInputLayout"
 local UI = require "mods.ui.Components"
 local S, colors = res.string, this.themeUtil
+local grip = GradientDrawable()
+grip.setColor(colors.getColorOutline())
+grip.setCornerRadius(this.dpToPx(2))
 
 local function action(id, text, variant, separated)
   return UI.button { id = id, text = text, variant = variant, props = {
@@ -31,22 +36,18 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
   backgroundColor = colors.getColorSurface(), focusableInTouchMode = true,
   controls("modeBar",
     action("preview", S.layout_helper_preview, "tonal"),
-    action("edit", S.layout_helper_edit, "tonal", true),
-    action("legacy", S.layout_helper_legacy, "text", true)),
+    action("edit", S.layout_helper_edit, "tonal", true)),
   { Text, id = "notice", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
     layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "16dp",
     paddingTop = "4dp", paddingBottom = "8dp", accessibilityLiveRegion = 1, visibility = 8 },
   { Linear, id = "workspace", orientation = "vertical", layout_width = "match", layout_height = "0dp", layout_weight = 1,
     { Frame, id = "canvas", layout_width = "match", layout_height = "0dp", layout_weight = 1,
-      { Text, id = "emptyCanvas", text = S.layout_helper_no_preview, textSize = "14sp",
-        textColor = colors.getColorOnSurfaceVariant(), layout_width = "match", layout_height = "wrap",
-        layout_gravity = "center", gravity = "center", padding = "16dp" },
       { Scroll, id = "dynamicPreview", layout_width = "match", layout_height = "match", fillViewport = true, visibility = 8,
         { Linear, orientation = "vertical", gravity = "center", padding = "16dp",
           layout_width = "match", layout_height = "wrap",
           { Text, text = S.layout_helper_dynamic_warning, textSize = "16sp", textColor = colors.getColorOnSurface(),
             layout_width = "wrap", layout_height = "wrap", maxWidth = "384dp", gravity = "center", accessibilityLiveRegion = 1 },
-          UI.button { id = "runDynamic", text = S.layout_helper_run_dynamic, variant = "tonal", props = {
+          UI.button { id = "runDynamic", text = S.layout_helper_run_dynamic, props = {
             layout_marginTop = "12dp", singleLine = false,
           } },
           { Text, id = "dynamicDetail", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
@@ -54,6 +55,12 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
             layout_marginTop = "8dp", visibility = 8 },
         },
       },
+    },
+    { Frame, id = "splitter", layout_width = "match", layout_height = "48dp", visibility = 8,
+      clickable = true, focusable = true, contentDescription = S.layout_helper_splitter,
+      tooltipText = S.layout_helper_splitter,
+      { View, layout_width = "36dp", layout_height = "4dp", layout_gravity = "center",
+        background = grip, importantForAccessibility = 2 },
     },
     { Linear, id = "inspector", orientation = "vertical", visibility = 8,
       backgroundColor = colors.getColorSurfaceContainerLow(),
@@ -81,6 +88,5 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
   controls("actions",
     historyAction("undo", S.undo),
     historyAction("redo", S.redo, true),
-    action("review", S.layout_helper_review, "text", true),
     action("save", S.layout_helper_save_source, "primary", true)),
 }

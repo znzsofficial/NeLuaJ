@@ -1,6 +1,7 @@
 --- The connection panel edits a draft; a running MCP session belongs to the process.
 local M = {}
 local UI = require("mods.ui.Components")
+local ProjectContext = require("mods.project.ProjectContext")
 local Dialog = luajava.bindClass("com.google.android.material.dialog.MaterialAlertDialogBuilder")
 local Card = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local Text = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
@@ -21,6 +22,17 @@ local active, child, busy, activeRefresh = nil, nil, false, nil
 
 local function runtime()
   return luajava.kotlinObject("com.nekolaska.mcp.server.McpRuntime")
+end
+
+local function verifiedProjectPath(root, path)
+  local key = ProjectContext.normalize(path)
+  if ProjectContext.projectKeyOf(key, root) ~= key then return nil end
+  -- Check the physical directory but keep the lexical scope key used by the journal.
+  local base, project = File(root).getCanonicalFile(), File(key).getCanonicalFile()
+  if project.isDirectory() and project.canRead() and base.equals(project.getParentFile())
+      and tostring(project.getName()) == key:match("([^/]+)$") then
+    return key
+  end
 end
 
 local function alive(dialog)
@@ -48,6 +60,10 @@ function M.dismiss()
   local dialog = active
   active, activeRefresh = nil, nil
   if dialog then pcall(function() dialog.dismiss() end) end
+end
+
+function M.refresh()
+  if activeRefresh then activeRefresh() end
 end
 
 local function connectionLayout(colors, ripple)
@@ -131,14 +147,17 @@ local function connectionLayout(colors, ripple)
   }
 end
 
-function M.show()
+-- Only the editor supplies a project snapshot; the home entry has no preset.
+function M.show(editor)
   if active or activity.isFinishing() or activity.isDestroyed() then return end
+  local editorProject = editor and editor.projectRoot
+  local pendingPreselection = editorProject
   local colors, views = this.themeUtil, {}
   local onSurface, muted = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
   local runningTone, runningInk = colors.getColorSecondaryContainer(), colors.getColorOnSecondaryContainer()
   local outline = colors.getColorOutline()
   local selected, displayName, writable, running, valid, revoked = nil, nil, false, false, false, false
-  local requireToken, stopButton = true, nil
+  local requireToken, stopButton, activation = true, nil, ""
   local attrs = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
   local ripple = attrs.getResourceId(0, 0)
   attrs.recycle()
@@ -176,8 +195,13 @@ function M.show()
     views.permission.setContentDescription(S.mcp_permissions .. ", " .. access)
     views.authenticationValue.setText(authentication)
     views.authentication.setContentDescription(S.mcp_authentication .. ", " .. authentication)
-    views.accessHint.setText(revoked and S.mcp_scope_revoked_hint
-      or (running and S.mcp_locked_hint or (selected and S.mcp_access_hint or S.mcp_choose_hint)))
+    local hint = selected and S.mcp_access_hint or S.mcp_choose_hint
+    if revoked then
+      hint = S.mcp_scope_revoked_hint
+    elseif running then
+      hint = editorProject and selected ~= editorProject and S.mcp_editor_other_project_hint or S.mcp_locked_hint
+    end
+    views.accessHint.setText(hint)
     views.tokenWarning.setText(S.mcp_no_token_hint)
     views.tokenWarning.setTextColor(colors.getColorError())
     views.tokenWarning.setVisibility((requireToken or revoked) and GONE or VISIBLE)
@@ -227,12 +251,14 @@ function M.show()
     end
   end
 
+  local work
   local function refresh(raw, message, failed)
     local ok, state = pcall(function() return JSONObject(raw or tostring(runtime().status())) end)
     valid = ok
     if ok then
-      local revokedBefore = revoked
+      local wasRunning, revokedBefore = running, revoked
       running = state.optBoolean("running", false)
+      activation = tostring(state.optString("activationId", ""))
       revoked = running and state.optBoolean("authorizationRevoked", false)
       if running then
         local path = tostring(state.optString("projectRoot", ""))
@@ -240,7 +266,10 @@ function M.show()
         writable = state.optBoolean("writable", false)
         requireToken = state.optBoolean("requireToken", true)
         views.endpoint.setText(tostring(state.optString("endpoint", "http://127.0.0.1:8765/mcp")))
-      elseif revokedBefore then
+      elseif revokedBefore or (editor and wasRunning) then
+        -- Never use a previous service's permissions for a new editor draft.
+        -- If the preferred path lost authorization, require a new picker selection.
+        pendingPreselection = (not revokedBefore or selected ~= editorProject) and editorProject or nil
         selected, displayName, writable, requireToken = nil, nil, false, true
       end
       if not message and state.has("error") and not state.isNull("error") then message, failed = S.mcp_failed, true end
@@ -258,9 +287,26 @@ function M.show()
     feedback(busy and S.mcp_working or message, not busy and failed)
     renderRecent(ok and state or nil)
     controls()
+
+    if pendingPreselection and canEdit() then
+      local path, root = pendingPreselection, tostring(Bean.Path.app_root_pro_dir)
+      pendingPreselection = nil
+      -- Only an explicit picker tap can open the storage permission screen.
+      if not this.checkStoragePermission() then
+        feedback(S.need_manage_permission, true)
+        return
+      end
+      work(function() return verifiedProjectPath(root, path) end, function(verified)
+        refresh() -- Service may have been started from another activity while checking the path.
+        if not canEdit() or root ~= tostring(Bean.Path.app_root_pro_dir) then return end
+        selected, displayName = verified, nil
+        controls()
+        if not verified then feedback(S.home_invalid_project, true) end
+      end)
+    end
   end
 
-  local function work(action, done)
+  work = function(action, done)
     if busy or not alive(dialog) then return end
     busy = true
     controls()
@@ -268,7 +314,7 @@ function M.show()
     local function finish(result)
       busy = false
       if not alive(dialog) then
-        if activeRefresh then activeRefresh() end
+        M.refresh()
       elseif type(result) == "table" and result.ok then
         done(result.value)
       else
@@ -327,7 +373,7 @@ function M.show()
   local function copy(token)
     if not alive(dialog) or busy or not valid or not running or revoked or (token and not requireToken) then return end
     local ok = pcall(function()
-      local value = tostring(token and runtime().token() or runtime().configuration())
+      local value = tostring(runtime().connectionValue(activation, token))
       assert(value ~= "", "No connection to copy")
       local clip = ClipData.newPlainText("MCP", value)
       if token then
@@ -339,7 +385,7 @@ function M.show()
       end
       activity.getSystemService("clipboard").setPrimaryClip(clip)
     end)
-    feedback(ok and S.mcp_copied or S.mcp_failed, not ok)
+    if ok then feedback(S.mcp_copied) else refresh(nil, S.mcp_failed, true) end
   end
   views.primary.setOnClickListener(function()
     if running then copy(false); return end
@@ -348,10 +394,9 @@ function M.show()
     local root, agentRoot = tostring(Bean.Path.app_root_pro_dir), tostring(Bean.Path.agent_root_dir)
     local context = activity.getApplicationContext()
     work(function()
-      -- Revalidate directory membership without changing the lexical scope key.
-      local base, project = File(root).getCanonicalFile(), File(path).getCanonicalFile()
-      if not project.isDirectory() or not project.canRead() or not base.equals(project.getParentFile()) then return nil end
-      return tostring(runtime().start(context, path, agentRoot, allowWrite, authenticate))
+      local verified = verifiedProjectPath(root, path)
+      if not verified then return nil end
+      return tostring(runtime().start(context, verified, agentRoot, allowWrite, authenticate))
     end, function(raw)
       if raw then refresh(raw) else refresh(nil, S.home_invalid_project, true) end
     end)
@@ -359,9 +404,10 @@ function M.show()
   views.token.setOnClickListener(function() copy(true) end)
   views.rotate.setOnClickListener(function()
     if busy or not valid or not running or revoked or not requireToken then return end
+    local expected = activation
     showChild(dialog, Dialog(activity).setTitle(S.mcp_rotate).setMessage(S.mcp_rotate_hint)
       .setPositiveButton(S.mcp_rotate, function()
-        work(function() return tostring(runtime().rotateToken()) end, refresh)
+        work(function() return tostring(runtime().rotateTokenIfCurrent(expected)) end, refresh)
       end).setNegativeButton(android.R.string.cancel, nil).create())
   end)
   views.refresh.setOnClickListener(function() refresh() end)
@@ -373,19 +419,15 @@ function M.show()
     stopButton = dialog.getButton(-3) -- BUTTON_NEUTRAL; stop keeps the panel open.
     stopButton.setOnClickListener(function()
       if busy or not valid or not running then return end
-      work(function()
-        local service = runtime()
-        local before = JSONObject(tostring(service.status()))
-        service.stop()
-        return { raw = tostring(service.status()), revoked = before.optBoolean("authorizationRevoked", false) }
-      end, function(result)
-        revoked = revoked or result.revoked
-        refresh(result.raw)
+      local expected = activation
+      work(function() return runtime().stopIfCurrent(expected) end, function(wasRevoked)
+        revoked = revoked or wasRevoked == true
+        refresh()
       end)
     end)
     controls()
   end)
-  activeRefresh = function() if alive(dialog) then refresh() end end
+  activeRefresh = function() if alive(dialog) and not busy then refresh() end end
   dialog.setOnDismissListener(function()
     if active == dialog then active, activeRefresh = nil, nil; closeChild() end
   end)

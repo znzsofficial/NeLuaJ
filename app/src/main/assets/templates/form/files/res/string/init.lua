@@ -1,0 +1,8 @@
+form_title = "Make a greeting"
+form_description = "Enter your name, then create a greeting. Nothing is sent or saved."
+name_hint = "Your name"
+name_required = "Enter a name to continue."
+name_too_long = "Use 40 characters or fewer."
+greet_action = "Create greeting"
+clear_action = "Clear name and greeting"
+greeting_prefix = "Hello, "

@@ -3,6 +3,12 @@ local RunWindowConfig = require "mods.utils.RunWindowConfig"
 
 local _M = {}
 
+local function fileUri(path)
+  local Uri = luajava.bindClass "android.net.Uri"
+  local File = luajava.bindClass "java.io.File"
+  return Uri.fromFile(File(path))
+end
+
 local function supportsFreeformWindow(ctx)
   local ok, supported = pcall(function()
     local Build = luajava.bindClass "android.os.Build"
@@ -39,12 +45,11 @@ local function launchFreeform(ctx, path)
     return false
   end
   local Intent = luajava.bindClass "android.content.Intent"
-  local Uri = luajava.bindClass "android.net.Uri"
   local ActivityOptions = luajava.bindClass "android.app.ActivityOptions"
   local LuaActivityX = luajava.bindClass "com.androlua.LuaActivityX"
 
   local intent = Intent(ctx, LuaActivityX)
-  intent.setData(Uri.parse("file://" .. path))
+  intent.setData(fileUri(path))
   intent.putExtra("name", path)
   intent.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
   intent.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
@@ -70,11 +75,10 @@ local function launchAdjacent(ctx, path)
     return false
   end
   local Intent = luajava.bindClass "android.content.Intent"
-  local Uri = luajava.bindClass "android.net.Uri"
   local LuaActivityX = luajava.bindClass "com.androlua.LuaActivityX"
 
   local intent = Intent(ctx, LuaActivityX)
-  intent.setData(Uri.parse("file://" .. path))
+  intent.setData(fileUri(path))
   intent.putExtra("name", path)
   intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
   intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -118,10 +122,9 @@ end
 function _M.launchDebugApp(ctx, packageName, mainPath)
   local Intent = luajava.bindClass "android.content.Intent"
   local ComponentName = luajava.bindClass "android.content.ComponentName"
-  local Uri = luajava.bindClass "android.net.Uri"
   local intent = Intent()
   intent.setComponent(ComponentName(packageName, "com.androlua.LuaActivity"))
-  intent.setData(Uri.parse("file://" .. mainPath))
+  intent.setData(fileUri(mainPath))
   local mode = RunWindowConfig.getMode(ctx)
   if mode == RunWindowConfig.MODE_FREEFORM and supportsFreeformWindow(ctx) then
     local launched = false

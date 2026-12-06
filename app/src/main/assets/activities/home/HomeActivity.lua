@@ -103,7 +103,7 @@ navigation = require("activities.home.HomeNavigation").new {
   hasPermission = function() return this.checkStoragePermission() end,
   isDirectory = function(path) return File(path).isDirectory() end,
   isFile = function(path) return File(path).isFile() end,
-  open = function(path) return ActivityUtil.open("editor", path) end,
+  open = function(path, entry) return ActivityUtil.open("editor", path, entry) end,
   refresh = refreshVisiblePage,
   failure = showNavigationFailure,
 }

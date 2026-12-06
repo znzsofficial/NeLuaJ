@@ -75,6 +75,7 @@ app/src/main/java/com/androlua/layout/
   LayoutSchema.kt                  -- 布局工具的属性描述与适用条件
   LayoutSource.kt                  -- 有限静态布局表读取，不执行源码
   LayoutEditorSource.kt            -- 布局助手 树节点与源码范围、字面量局部修改
+  LayoutStringSource.kt            -- 按预览语言静态定位项目字符串声明
   LayoutTools.kt                   -- Agent 查询与检查入口
 ```
 
@@ -122,6 +123,10 @@ Android `MarginLayoutParams` 字段是 **`leftMargin`**，不是 `marginLeft`。
 | 通用反射 | `typeface`、`textIsSelectable`、多数 setXxx | 优先调用 Java setter，必要时经 JavaInstance 写入 |
 
 `textSize`：裸数字按 **sp→px**；带 `sp`/`dp` 走 `toValue`；调用 `setTextSize(PX, px)`。
+
+`contentDescription` 和 `tooltipText` 按原样传给控件，例如 `"debug | release"`、`"Progress 100%"`，也可直接传 Java `CharSequence`。
+
+多行输入框用 `inputType = "textMultiLine"`（可与其他输入标志组合）。若模式切换会重置行数上下限，在 `loadlayout` 返回后设置 `setMinLines` / `setMaxLines`；聊天输入区由此最多显示四行，仍可继续输入。
 
 `android:fontFamily` 是 XML 属性，`TextView` 没有 `setFontFamily`。Lua 布局表可用 `typeface = Typeface.MONOSPACE`（先绑定 `android.graphics.Typeface`），由 `setTypeface(Typeface)` 应用。
 
@@ -250,7 +255,7 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 
 ### 7.0.1 布局助手复用生产加载器
 
-从编辑器打开「布局助手」后，先静态识别布局；点「运行工程预览」才执行项目 Lua 和资源脚本。编辑时可从画布或可搜索、折叠的控件树选择控件。属性表支持文本、尺寸、图片源、ID、部分父容器规则和组合枚举；可以定位到同一版本的源码行。
+从编辑器打开「布局助手」后，先静态识别布局；点「运行工程预览」才执行项目 Lua 和资源脚本。首次加载成功且有安全匹配的可编辑节点时直接进入编辑。可以从画布或可搜索、折叠的控件树选择控件。属性表支持文本、尺寸、图片源、ID、部分父容器规则和组合枚举；可以定位到同一版本的源码行。
 
 直接返回的布局表、LuaJ++ 裸表、`local layout = {...}; return layout` 和内置模板的 `Screen.wrap(...)` 支持局部编辑。局部变量写法允许在前面声明简单局部量或 `luajava.bindClass` 类名别名；布局表须在声明后直接返回同一变量。重新赋值、修改表、经其他变量返回或更复杂的控制流程保持只读。静态识别只编译、读取源码；类名别名须与实际 View 类一致。
 
@@ -264,9 +269,21 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 
 `LayoutDraftStore.lua` 将未提交草稿原子写入应用私有目录，按文件与启动票据记录。重建或重新打开文件时可在版本一致的前提下恢复操作、附近历史和输入。源文件已变化可复制草稿后合并。提交前先保留草稿，父编辑器确认落盘后才清理对应票据；回传或写入失败不会提前清除它。
 
-「兼容编辑」直连旧 Lua 加载器和旧资源表，保留特殊构造次序、属性容错及不在新版支持范围的操作；剪贴板导出不写文件。待旧主题、同名资源、旧适配器及真机手势通过对照，再退役旧入口。MCP 的 `layout_check` 仍只做静态检查。
+「兼容编辑」每次先确认，再用旧 Lua 加载器和资源表运行当前文件。剪贴板导出不写文件。待旧主题、同名资源、旧适配器及真机手势通过对照，再退役旧入口。MCP 的 `layout_check` 仍只做静态检查。
 
 `TestLayoutPreview` 覆盖预览适配和节点映射；`LayoutPreviewTest` 执行真实 Kotlin 加载方法并用平台替身验证属性和钩子。属性的源码范围和版本发布有单独行为回归。主题、图片、触摸选择／拖动和实际视觉仍需真机验收。
+
+### 7.0.2 首次编辑与草稿恢复
+
+自动进入编辑取决于是否存在能安全重建的源码修改。有可编辑的当前选区就保留，否则优先选有可写属性的控件。点画布或控件树的控件，属性面板先显示宽高、文字等常用项和已有值，再按需展开「更多属性」。纯预览或直接复用已有 View 实例的布局默认留在预览，可手动进入控件树检查。编辑和交互预览共用当前画布；「查看差异」「兼容编辑」在右上角菜单。
+
+- 窄窗口可拖动画布和属性栏之间的分隔柄，短按可在常用比例间切换。两栏均有最小高度，调整后记忆比例；键盘打开时优先留空间给属性栏，过矮时暂时只显示属性，收键盘后恢复默认或手调比例。宽窗口继续左右分栏。调整比例只重新排版，不执行工程 Lua。
+- `res.string.key` 或 `res.string["key"]` 仍以表达式保留。点属性行的「打开文案资源」可定位到当前语言的唯一字面量赋值，语言文件没有该键时查初始化文件 `res/string/init.lua`。找不到明确来源时保留当前工作区；跳转前保留未保存的布局草稿，父编辑器核对原标签、源码和目标文件版本。
+- 「更多属性」可编辑行距、无障碍描述、提示、布局阅读方向、滚动区填充、卡片阴影和可勾选状态。它们仍按控件、值类型和源码范围开放；其他未知键在原文件中保留。
+
+成功恢复的草稿优先使用原模式与选区。未提交的属性输入和候选历史一起恢复；预览或字段恢复失败时仍可复制原草稿。另一票据的草稿只在新草稿成功落盘或用户明确弃置后按原记录清理。试改失败保持当前画布；普通加载与预览同样跳过含非法值的整组边距。「保存到源文件」是主动作，「查看差异」按需使用；保存时会保留标签，已落盘却未刷新的文件还可选择载入较新的磁盘版本，未保存的编辑器输入先留作草稿。`TestLayoutWorkspace`、`TestLayoutPreview` 验证首次编辑和草稿保护，设备操作见[联验清单](./HOME_VALIDATION.md#本批候选包联验)。
+
+当前首次预览和确认属性后的画布重建均同步执行。先用实际布局记录首次预览、连续改值、键盘出现时选区与保存的表现；有可复现的卡顿再定位并优化相应阶段。旧构造顺序、同名资源、适配器和手势对照通过前，保留兼容入口与旧资源加载路径。
 
 下面各节为后续候选方案，不表示已经实现。
 
@@ -274,7 +291,7 @@ LayoutReflection.canSetJavaProperty(viewClass, key) → 否则 LuaError → send
 
 | 项 | 说明 |
 |----|------|
-| 专用键继续收口 | `tooltipText` / `contentDescription`；更多 Text 属性走 LayoutTextSupport |
+| 专用键继续收口 | 更多 Text 属性走 LayoutTextSupport |
 | 未知 `\|` flag | 已有 sendMsg；可改为 debug_mode 才提示，或收集到一次汇总 |
 | 单测 | `toValue` 分表、`toLayoutSize`、`applyPadding` 单边不互清、MaterialTextField 代理 |
 

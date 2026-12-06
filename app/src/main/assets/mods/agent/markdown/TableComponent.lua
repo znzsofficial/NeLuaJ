@@ -3,7 +3,6 @@
 local _M = {}
 local Markdown = require("mods.agent.Markdown")
 
-local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local HorizontalScrollView = luajava.bindClass("android.widget.HorizontalScrollView")
 local TableLayout = luajava.bindClass("android.widget.TableLayout")
 local TableRow = luajava.bindClass("android.widget.TableRow")
@@ -11,7 +10,6 @@ local MaterialCardView = luajava.bindClass("com.google.android.material.card.Mat
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
 local MaterialButton = luajava.bindClass("com.google.android.material.button.MaterialButton")
 local LinkMovementMethod = luajava.bindClass("android.text.method.LinkMovementMethod")
-local Gravity = luajava.bindClass("android.view.Gravity")
 
 import "androidx.core.graphics.ColorUtils"
 
@@ -26,7 +24,7 @@ local ColorSurfaceContainerLow = ColorUtil.surface.containerLow
 local ColorSurfaceContainerHigh = ColorUtil.surface.containerHigh
 local ColorOutline = ColorUtil.outline.variant
 
-local dp = function(n) return this.dpToPx(n) end
+local cellGravity = { center = "center", right = "right" }
 
 --- 创建自适应原生表格 View
 --- @param tableNode table 包含 headers, alignments, rows 的 AST 节点
@@ -46,22 +44,15 @@ function _M.createTableView(tableNode, isUser)
   local borderColor = isUser and ColorUtils.blendARGB(ColorPrimaryContainer, ColorOnPrimaryContainer, 0.20) or ColorOutline
   local textColor = isUser and ColorOnPrimaryContainer or ColorOnSurface
   local headerTextColor = isUser and ColorOnPrimaryContainer or ColorPrimary
-  local function setCellText(tv, text)
-    tv.setText(Markdown.renderInline(text, {
-      codeColor = textColor, linkColor = headerTextColor,
-    }))
-    tv.setMovementMethod(LinkMovementMethod.getInstance())
-    tv.setLinksClickable(true)
-  end
 
   local views = {}
   local tableCard = loadlayout({
     MaterialCardView,
     radius = "10dp",
-    CardElevation = 0,
+    cardElevation = 0,
     strokeWidth = "1dp",
     strokeColor = borderColor,
-    CardBackgroundColor = tableBg,
+    cardBackgroundColor = tableBg,
     layout_width = "match",
     layout_height = "wrap",
     {
@@ -82,49 +73,43 @@ function _M.createTableView(tableNode, isUser)
   local tableRoot = views.tableRoot
   if not tableRoot then return tableCard end
 
-  local function gravityFor(align)
-    if align == "center" then return Gravity.CENTER
-    elseif align == "right" then return Gravity.RIGHT or Gravity.END
+  local movement = LinkMovementMethod.getInstance()
+  local inlineColors = { codeColor = textColor, linkColor = headerTextColor }
+  local function rowLayout(heading, background)
+    -- Build the array part first so loadlayout visits cells in column order.
+    local row = { TableRow }
+    local verticalPadding = heading and "8dp" or "7dp"
+    for index = 1, #headers do
+      row[index + 1] = { MaterialTextView, textSize = "12sp",
+        textColor = heading and headerTextColor or textColor, textStyle = heading and "bold" or nil,
+        gravity = cellGravity[alignments[index]] or "left", layout_width = "wrap", layout_height = "wrap",
+        paddingLeft = "12dp", paddingRight = "12dp", paddingTop = verticalPadding, paddingBottom = verticalPadding,
+      }
     end
-    return Gravity.LEFT or Gravity.START
+    row.layout_width, row.layout_height, row.backgroundColor = "match", "wrap", background
+    return row
   end
 
-  -- 1. 渲染表头行
-  local headerRow = TableRow(activity)
-  headerRow.setBackgroundColor(headerBg)
-  for colIdx, headerText in ipairs(headers) do
-    local tv = MaterialTextView(activity)
-    setCellText(tv, headerText)
-    tv.setTextSize(12)
-    tv.setTypeface(tv.getTypeface(), 1) -- Bold
-    tv.setTextColor(headerTextColor)
-    tv.setGravity(gravityFor(alignments[colIdx]))
-    tv.setPadding(dp(12), dp(8), dp(12), dp(8))
-    headerRow.addView(tv)
+  local function addRow(cells, layout)
+    local view = loadlayout(layout, {}, TableLayout.LayoutParams)
+    for index = 1, #headers do
+      local cell = view.getChildAt(index - 1)
+      -- Bind the actual Spannable after inflation so links keep their spans.
+      cell.setText(Markdown.renderInline(cells[index] or "", inlineColors))
+      cell.setMovementMethod(movement)
+      cell.setLinksClickable(true)
+    end
+    tableRoot.addView(view)
   end
-  tableRoot.addView(headerRow)
+  addRow(headers, rowLayout(true, headerBg))
 
   -- Render in batches so every row remains accessible without a huge initial bind.
+  local regularRow, stripedRow = rowLayout(false), rowLayout(false, zebraBg)
   local renderedRows = 0
   local function appendRows()
     local maxRows = math.min(#rows, renderedRows + 30)
     for rowIdx = renderedRows + 1, maxRows do
-      local rowData = rows[rowIdx]
-      local row = TableRow(activity)
-      if rowIdx % 2 == 0 then
-        row.setBackgroundColor(zebraBg)
-      end
-      for colIdx = 1, #headers do
-        local cellText = rowData[colIdx] or ""
-        local tv = MaterialTextView(activity)
-        setCellText(tv, cellText)
-        tv.setTextSize(12)
-        tv.setTextColor(textColor)
-        tv.setGravity(gravityFor(alignments[colIdx]))
-        tv.setPadding(dp(12), dp(7), dp(12), dp(7))
-        row.addView(tv)
-      end
-      tableRoot.addView(row)
+      addRow(rows[rowIdx], rowIdx % 2 == 0 and stripedRow or regularRow)
     end
     renderedRows = maxRows
   end
@@ -132,18 +117,18 @@ function _M.createTableView(tableNode, isUser)
 
   -- 超出保护提示
   if #rows > renderedRows then
-    local tipRow = TableRow(activity)
-    local tipTv = MaterialButton(activity)
+    local binding = {}
+    local tipRow = loadlayout({ TableRow, layout_width = "match", layout_height = "wrap",
+      { MaterialButton, id = "more", layout_width = "wrap", layout_height = "wrap", layout_span = #headers,
+        textSize = "11sp", textColor = ColorText, paddingLeft = "12dp", paddingRight = "12dp",
+        paddingTop = "6dp", paddingBottom = "6dp",
+      },
+    }, binding, TableLayout.LayoutParams)
+    local tipTv = binding.more
     local function updateLabel()
       tipTv.setText(string.format(res.string.ai_table_more or "Show more (%d rows remaining)", #rows - renderedRows))
     end
     updateLabel()
-    tipTv.setTextSize(11)
-    tipTv.setTextColor(ColorText)
-    tipTv.setPadding(dp(12), dp(6), dp(12), dp(6))
-    local tipLp = TableRow.LayoutParams(-2, -2)
-    tipLp.span = math.max(1, #headers)
-    tipRow.addView(tipTv, tipLp)
     tableRoot.addView(tipRow)
     tipTv.setOnClickListener(function()
       tableRoot.removeView(tipRow)

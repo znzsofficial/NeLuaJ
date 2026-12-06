@@ -1,5 +1,7 @@
 package com.nekolaska.io
 
+import com.nekolaska.ktx.io.InitConfigBusyException
+import com.nekolaska.ktx.io.InitConfigLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -1348,14 +1350,22 @@ object FileMutationEngine {
                     val b = ByteBuffer.wrap(bytes); while (b.hasRemaining()) c.write(b); c.force(true)
                 }
                 hit("save-staged")
-                directory?.requireActive()
-                checkVersion(p, before)
-                directory?.requireActive()
-                Files.move(temp, p, ATOMIC_MOVE, REPLACE_EXISTING)
-                published = true; synced = syncDir(p.parent)
-                hit("save-published")
-                directory?.requireCurrentDirectory()
-                checkVersion(p, written)
+                fun publish() {
+                    directory?.requireActive()
+                    checkVersion(p, before)
+                    directory?.requireActive()
+                    Files.move(temp, p, ATOMIC_MOVE, REPLACE_EXISTING)
+                    published = true
+                    synced = syncDir(p.parent)
+                    hit("save-published")
+                    directory?.requireCurrentDirectory()
+                    checkVersion(p, written)
+                }
+                if (p.fileName.toString() == "init.lua") {
+                    InitConfigLock.withLock(p, ::publish)
+                } else {
+                    publish()
+                }
             } finally { if (directory?.isCurrentDirectory() != false) Files.deleteIfExists(temp) }
             result("", "", "committed", "COMMITTED").apply {
                 put("version", version(written))
@@ -1363,7 +1373,8 @@ object FileMutationEngine {
                 getJSONArray("changes").put(obj("kind" to "write", "path" to p.toString(), "beforeVersion" to expectedVersion, "afterVersion" to version(written), "beforeKind" to before.getString("kind"), "afterKind" to "file"))
             }.toString()
         } catch (e: Exception) {
-            val r = result("", "", if (published) "partial" else "rejected", if (published) "COMMITTED" else "REJECTED", e)
+            val error = if (e is InitConfigBusyException) Failure("BUSY", e.message.orEmpty()) else e
+            val r = result("", "", if (published) "partial" else "rejected", if (published) "COMMITTED" else "REJECTED", error)
             if (published) {
                 try {
                     directory?.requireCurrentDirectory()

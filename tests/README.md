@@ -83,7 +83,7 @@ local TM = assert(loadfile(ASSETS .. "mods/agent/TodoManager.lua"))()
 测试里按需注入最小假实现：
 
 ```lua
--- TestStoreIndex.lua：给 InitReader 依赖的 file.readall 打桩
+-- TestStoreIndex.lua：给 InitReader 使用的静态配置桥提供测试替身
 file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 -- ConversationStore 未 configure 时自动回退 this.getSharedData —— JSE 里 this 为 nil，
 -- 恰好覆盖了「无宿主环境」分支
@@ -103,8 +103,8 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestParallel | `mods/agent/ToolExecutor.lua` | 只读工具白名单并行批、非法/越界/坏 JSON 拦截 |
 | TestMarkdown | `mods/agent/Markdown.lua` | 代码块切分、表格行解析、分隔符识别、边界情况 |
 | TestTextUtil | `mods/utils/TextUtil.lua` | utf8Cap 截断、fmtTokens 格式化 |
-| TestStoreIndex | `mods/agent/ConversationStore.lua`、`mods/project/InitReader.lua` | 会话增删改、loadIndex 轻量索引与深隔离、未 configure 回退、readFields 批量直读 |
-| TestToolCancellation | `mods/agent/ToolExecutor.lua` | 后台工具取消、文件写锁、排队取消不落盘、已提交写入取消后仍同步一次 |
+| TestStoreIndex | `mods/agent/ConversationStore.lua`、`mods/project/InitReader.lua` | 会话增删改、loadIndex 轻量索引与深隔离、未 configure 回退、readFields 单次静态读取 |
+| TestToolCancellation | `mods/agent/ToolExecutor.lua` | 后台工具取消、文件写锁、已提交写入取消后仍同步一次、确认打包后切标签不串工程 |
 | TestMarkdownAST | `mods/agent/markdown/MarkdownAST.lua` | 块级解析、表格、未闭合代码块 |
 | TestMarkdownRendering | `mods/agent/markdown/MarkdownInline.lua`、`mods/agent/markdown/TableComponent.lua` | 行内文本与表格组件的宿主替身验证 |
 | TestAgentUi | `mods/agent/ChatUI.lua`、`mods/agent/ConvUi.lua` | UI 装配、确认/设置对话框、会话切换（非 Android 渲染） |
@@ -115,7 +115,7 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestTaskRuntime | `mods/agent/TaskRuntime.lua` | 主线程定时器代理身份、取消、主线程投递和诊断日志字段白名单 |
 | TestTaskProtocolMetadata | `mods/agent/OpenAIProtocol.lua` | legacy/现代混合历史与 Responses 请求中不泄露内部任务元数据 |
 | TestMcpEditorBridge | `mods/mcp/EditorBridge.lua` | 真实桥接模块的宿主替身测试：快照隔离、重建后用提交事实重新捕获、过期/重复完成拦截、草稿失败待同步 |
-| TestMcpServerUi | `mods/mcp/ServerUi.lua`、`mods/mcp/ProjectPickerUi.lua` | 同名项目搜索与回显、表单锁定、令牌复制、停止与迟到回调（非 Android 渲染） |
+| TestMcpServerUi | `mods/mcp/ServerUi.lua`、`mods/mcp/ProjectPickerUi.lua`、`activities/main/Actions.lua` | 首页选工程、编辑器预选工程根、运行中授权锁定、显式启停、令牌与迟到回调（非 Android 渲染） |
 | TestOpenAIClientCancellation | `mods/agent/OpenAIClient.lua` | 请求级取消、兄弟调用隔离、重试等待取消和迟到回调 |
 | TestModelRequests | `mods/agent/ModelProtocol.lua`、`mods/agent/OpenAIClient.lua` | 四种协议的模型请求、工具回传、连接验证、厂商续接作用域和不完整结果 |
 | TestAnthropicProtocol | `mods/agent/AnthropicProtocol.lua` | Claude 地址及模型发现、工具 schema、签名块与 `tool_result` 回放 |
@@ -134,24 +134,24 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestProjectContext | `mods/project/ProjectContext.lua`、`mods/utils/PathManager.lua` | 项目快照、路径与工程边界、过期归属；平台依赖用替身 |
 | TestLayoutPreview | `activities/layouthelper/LayoutEditSession.lua`、`activities/layouthelper/LayoutDocument.lua`、`activities/layouthelper/LayoutPreviewTree.lua` | 正式与旧版预览、模板包装器和别名、控件选择与增删重排、绝对布局双轴拖动的单次撤销、基线诊断、同版本草稿与历史；不证明 Android 渲染 |
 | TestLayoutPreviewPosition | `activities/layouthelper/LayoutPreviewPosition.lua` | 滚动、分页及页内位置的捕获和恢复；首次布局与连续重建；不证明 Android 手势 |
-| TestLayoutWorkspace | `activities/layouthelper/LayoutHelperActivity.lua` | 宿主生命周期、草稿恢复及动态预览；一键回传版本化源码、差异复核与独立入口复制 |
-| TestHomeShell | `activities/home/HomeActivity.lua`、`res/layout/home_layout.lua` | 首页命名宿主、生命周期分发、帮助回收列表的恒定壳加载、页面销毁重建；Android 依赖用替身 |
+| TestLayoutWorkspace | `activities/layouthelper/LayoutHelperActivity.lua` | 显式运行预览、首次编辑模式和选区、草稿优先及写入保护；一键回传版本化源码、差异复核与独立入口复制 |
+| TestHomeShell | `activities/home/HomeActivity.lua`、`mods/help/DocList.lua`、`activities/help/HelpActivity.lua` | 首页宿主与页面重建；共用帮助搜索、分类、返回和文章直达；Android 依赖用替身 |
 | TestHomeRows | `activities/home/HomeRows.lua` | 不变快照跳过绑定、行复用、连续区间通知与随机增删改重排回放；不代表帧率实测 |
 | TestHomeNavigation | `activities/home/HomeNavigation.lua` | 独立创建页结果与 pending 去重、保存确认失败重试、请求归属与销毁抑制 |
 | TestHomeProjects | `activities/home/ProjectsPage.lua` | 工程搜索、后台归属、权限/错误、未变刷新零额外绑定/最近卡片创建 |
 | TestHomeConversations | `activities/home/ConversationsPage.lua` | 会话元信息、错误恢复、新建/打开、大列表未变跳过及单行更新 |
-| TestCreateProject | `activities/main/CreateProject.lua` | 独立创建页控制器及真实 Activity/布局宿主替身流程、六模板选择、行内预览、异步生命周期与结果回传 |
+| TestCreateProject | `activities/projectcreate/CreateProjectActivity.lua` | 独立创建页控制器及真实 Activity/布局宿主替身流程、模板选择／配置／确认、异步生命周期与结果回传 |
 | TestTemplateGenerator | `mods/project/templates/Generator.lua` | 参数与主题兼容、生成产物语法、模块复制、发布竞争、失败清理及真实 JVM 文件系统；不替代 Android 运行/打包验收 |
-| TestTemplateScreen | `templates/shared/screen.lua.tpl` | 生成页面对运行时主题与 ActionBar 配置的响应；Android 依赖使用替身 |
-| TestTemplateBehavior | `templates/` 生成产物 | 表单校验、清单回滚/重开/删除、存储写入校验、详情导航、WebView 资源与生命周期 |
+| TestTemplateScreen | `templates/shared/screen.lua.tpl` | 原始布局与已包装布局、运行时主题和 ActionBar、默认标题、正文 `toolbar` 不与外壳混用；Android 依赖使用替身 |
+| TestTemplateBehavior | `templates/` 生成产物 | Blank 的纯布局及可编辑提示、Form 的正文布局/输入校验/含 `%` 的清空标签、清单恢复、详情导航、WebView 资源与生命周期 |
 | TestTemplateModules | `templates/shared/modules/TimeMeter.lua`、`templates/shared/modules/Strings.lua` | 可选计时模块的回调/单位与字符串限次拆分的数据保留 |
 | TestTemplateArray | `templates/shared/modules/Array.lua` | Java 类型数组、null 槽位、边界检查与类绑定缓存 |
 | TestTemplateTimeMeter | `templates/shared/modules/TimeMeter.lua` | 独立计时状态、检查点、重置及多返回值/异常 |
 | TestTemplateStrings | `templates/shared/modules/Strings.lua` | Unicode 索引、字面量/pattern 分离、空字段保留与无全局副作用 |
 | TestTemplateAnimator | `templates/shared/modules/ObjectAnimator.lua` | 动画类型分派、配置校验与启动顺序；不替代 Android 动画渲染验收 |
-| TestHomeTranslations | `res/string/zh.lua`、`res/string/en.lua` | 双语键、格式参数与首页/编辑器资源引用 |
+| TestHomeTranslations | `res/string/zh.lua`、`res/string/en.lua`、`res/string/ja.lua`、`res/string/zh-rTW.lua`、`res/string/zh-rHK.lua` | 五份语言的创建和 MCP 面板资源；连接命令字面值、格式参数，及实际构建和选择六张模板卡片 |
 | TestEditorLeave | `mods/editor/LeaveGuard.lua`、`activities/main/MainActivity.lua` | 保存失败阻止离开、重试、取消、明确放弃与过期确认 |
-| TestPendingNavigation | `mods/utils/ActivityUtil.lua` | 成功确认消费、失败保留、过期与替换请求；布局助手过期回传只提供复制，刷新重试保留已提交版本 |
+| TestPendingNavigation | `mods/utils/ActivityUtil.lua` | 成功确认消费、失败保留、过期与替换请求、新建工程启动入口；布局助手过期回传可复制，刷新失败后可选择载入磁盘新版 |
 | TestConversationRecovery | `mods/agent/ConversationStore.lua` | 迁移失败保源、索引和读取错误；普通保存和改标题只访问目标记录与索引，保留检查点及其他会话 |
 | TestProjectRename | `mods/project/ProjectPersistence.lua` | 工程改名的关联状态与失败恢复 |
 | TestSettingsAccessibility | `mods/settings/SettingsWiring.lua` | 设置开关与排序控件接线；不代替 TalkBack 实测 |

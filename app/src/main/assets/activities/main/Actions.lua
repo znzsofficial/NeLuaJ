@@ -106,8 +106,9 @@ function Actions.backupCurrentProject()
     return
   end
   local projectDir = Bean.Path.app_root_pro_dir .. "/" .. Bean.Project.this_project
-  local init = LuaFileUtil.loadLua(projectDir .. "/init.lua")
-  local zipName = (init.app_name or "Untitled") .. "-" .. os.date("%Y-%m-%d-%H-%M-%S") .. ".zip"
+  local reader = require "mods.project.InitReader"
+  local name = reader.readField(projectDir, "app_name") or Bean.Project.this_project
+  local zipName = name:gsub("[/\\]", "_") .. "-" .. os.date("%Y-%m-%d-%H-%M-%S") .. ".zip"
   LuaFileUtil.compress(projectDir, Bean.Path.app_root_dir .. "/Backup", zipName)
   snack(res.string.backup .. ": " .. zipName)
 end
@@ -263,13 +264,7 @@ function Actions.openBuild()
     return
   end
 
-  if EditorUtil.currentFile() ~= "" then
-    local saveCalled, saved = pcall(EditorUtil.save)
-    if not saveCalled or (saved ~= true and saved ~= "same") then
-      snack(res.string.save_fail)
-      return
-    end
-  end
+  if not savedForUse() then return end
   local projectPath = projectDir
   pcall(function() projectPath = tostring(project.getCanonicalPath()) end)
 
@@ -303,7 +298,17 @@ function Actions.openProjectSettings(projectDir)
     snack(res.string.noProject)
     return
   end
-  ActivityUtil.open("project_settings", dir)
+  local current = EditorUtil.currentFile()
+  if current:match("/init%.lua$") and File(current).getCanonicalPath() == File(dir .. "/init.lua").getCanonicalPath()
+      and not savedForUse() then
+    return
+  end
+  ActivityUtil.open("project_settings", dir, true)
+end
+
+function Actions.openMcpConnection()
+  local projectRoot = ProjectContext.snapshot().projectRoot
+  require("mods.mcp.ServerUi").show({ projectRoot = projectRoot })
 end
 
 function Actions.openLayoutHelper()
@@ -334,7 +339,7 @@ function Actions.openLayoutHelper()
   local ticket = snapshot and tostring(luajava.bindClass("java.util.UUID").randomUUID()) or nil
   local ok, opened = pcall(ActivityUtil.open, "layouthelper", path, projectDir, ticket)
   if ok and opened then
-    layoutLaunch = snapshot and { snapshot = snapshot, ticket = ticket } or nil
+    layoutLaunch = snapshot and { snapshot = snapshot, ticket = ticket, projectDir = projectDir } or nil
   else
     snack(res.string.layout_helper_wrong_format)
   end
@@ -372,17 +377,26 @@ local function showLayoutIssue(text, detail, actionLabel, action)
 end
 
 reloadPublishedLayout = function(pending, text, successMessage)
-  local function reload()
+  local S = res.string
+  local function reload(acceptNewer)
     if pendingLayoutRefresh ~= pending then return end
-    local ok, loaded, reason = pcall(EditorUtil.reloadLayoutEdit, pending.snapshot, pending.version)
+    if not Session.isBinding(pending.snapshot) then
+      pendingLayoutRefresh = nil
+      showLayoutIssue(text, S.layout_helper_source_changed)
+      return
+    end
+    local ok, loaded, reason, code = pcall(EditorUtil.reloadLayoutEdit, pending.snapshot, pending.version, acceptNewer)
     if ok and loaded then
       pendingLayoutRefresh = nil
-      snack(successMessage or res.string.layout_helper_applied)
+      snack(acceptNewer and S.layout_helper_reloaded_latest or successMessage or S.layout_helper_applied)
     else
-      showLayoutIssue(text, tostring(ok and reason or loaded), res.string.layout_helper_reload_editor, reload)
+      local newer = acceptNewer or code == "version_changed"
+      local message = code == "version_changed" and S.layout_helper_disk_changed or tostring(ok and reason or loaded)
+      showLayoutIssue(text, message, newer and S.layout_helper_reload_latest or S.layout_helper_reload_editor,
+        function() reload(newer) end)
     end
   end
-  showLayoutIssue(text, res.string.layout_helper_published_reload, res.string.layout_helper_reload_editor, reload)
+  showLayoutIssue(text, S.layout_helper_published_reload, S.layout_helper_reload_editor, function() reload(false) end)
 end
 
 function Actions.applyLayoutEdit(name, path, ticket, version, text)
@@ -445,6 +459,23 @@ function Actions.openLayoutSource(name, path, ticket, version, line)
     if ok and selected == true then return true end
   end
   snack(res.string.layout_helper_source_location_stale)
+  return true
+end
+
+function Actions.openLayoutString(name, path, ticket, version, key, language, displayed)
+  if name ~= ActivityUtil.path("layouthelper") then return true end
+  local launch = matchingLayoutLaunch(path, ticket)
+  if launch and launch.received then return true end
+  local reason
+  if launch and type(key) == "string" and type(language) == "string" and type(displayed) == "string"
+      and #displayed <= 16 * 1024 then
+    launch.received = true
+    local ok, opened, why = pcall(EditorUtil.openLayoutString, launch.snapshot, version,
+      launch.projectDir, language, key, displayed)
+    if ok and opened then return true end
+    if ok then reason = why end
+  end
+  snack(reason == "missing" and res.string.layout_helper_string_missing or res.string.layout_helper_source_location_stale)
   return true
 end
 

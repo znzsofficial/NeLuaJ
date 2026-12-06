@@ -401,21 +401,43 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
   local started = false
   local taskHandle, taskInfo, placeholder
   local turnScope = AsyncScope.capture(Session.projectPath(), Session.id(), generation or state.generation)
-  local parentMessage, parentBaseContent
-  local childFacts = {}
-  local function applyChildFacts()
-    if not parentMessage or #childFacts == 0 or not isCurrentScope(turnScope) then return end
-    parentBaseContent = parentBaseContent or tostring(parentMessage.content or "")
-    parentMessage.child_file_results = childFacts
+  local parentTaskId, parentBaseContent
+  local earlyChildFacts = {}
+  local function applyChildFacts(message, childFacts)
+    message.child_file_results = childFacts
     local lines = { parentBaseContent, "子任务文件事务最终事实（不代表父任务整体成功）：" }
     for _, fact in ipairs(childFacts) do
       lines[#lines + 1] = tostring(fact.file_result.transactionId or "未知事务") .. " · "
         .. tostring(fact.file_result.outcome or "结果已返回") .. "：" .. tostring(fact.content or "")
     end
-    parentMessage.content = table.concat(lines, "\n")
+    message.content = table.concat(lines, "\n")
+  end
+  local function recordParent(message)
+    if tc.name ~= "run_subtask" then return end
+    parentTaskId = message.task_info and message.task_info.taskId
+    parentBaseContent = tostring(message.content or "")
+    if #earlyChildFacts > 0 then applyChildFacts(message, earlyChildFacts) end
+    earlyChildFacts = nil
   end
   local function onLateFileResult(text, ok, fileResult, childInfo, parentInfo)
     if tc.name ~= "run_subtask" or type(fileResult) ~= "table" or not isCurrentScope(turnScope) then return end
+    local parent, childFacts = nil, earlyChildFacts
+    if parentBaseContent ~= nil then
+      -- Reopening this conversation can reload its messages in the same generation.
+      if not parentTaskId or (parentInfo and parentInfo.taskId ~= parentTaskId) then return end
+      local messages = getMessages()
+      for i = #messages, 1, -1 do
+        local message = messages[i]
+        local info = message.task_info
+        if message.role == "tool" and message.tool_call_id == tc.id
+            and type(info) == "table" and info.taskId == parentTaskId then
+          parent = message
+          break
+        end
+      end
+      if not parent then return end
+      childFacts = parent.child_file_results or {}
+    end
     local id = fileResult.transactionId or (childInfo and childInfo.transactionId)
     local entry = { content = text, tool_ok = ok, file_result = fileResult, task_info = childInfo,
       parent_task_id = parentInfo and parentInfo.taskId }
@@ -428,8 +450,10 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       end
     end
     if not replaced then childFacts[#childFacts + 1] = entry end
-    applyChildFacts()
-    if parentMessage then publishToolHistory() end
+    if parent then
+      applyChildFacts(parent, childFacts)
+      publishToolHistory()
+    end
   end
   local function finish(pendingText)
     if not stopped and not accepted and isCurrentScope(turnScope) then
@@ -448,8 +472,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       end
       placeholder = appendStoppedTools(toolCalls, index, text, taskInfo)
       markToolsStopped()
-      parentMessage = placeholder
-      applyChildFacts()
+      recordParent(placeholder)
       publishToolHistory()
       refreshEditor()
     end
@@ -503,8 +526,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       file_read = readFact,
       task_info = info,
     }
-    parentMessage = messages[#messages]
-    applyChildFacts()
+    recordParent(messages[#messages])
     -- 任务计划状态在主线程提交：update 在工具线程只做规范化，
     -- 此处与下方 saveHistory 合并为一次落盘（携带 tool 结果与新计划）
     if tc.name == "update_todos" then pcall(TodoManager.commitPending) end

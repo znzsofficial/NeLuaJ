@@ -17,6 +17,7 @@ check("unclosed inline code remains literal", Inline.render("before ``after") ==
 local function view()
   local v = { children = {} }
   v.addView = function(child) v.children[#v.children + 1] = child end
+  v.getChildAt = function(index) return v.children[index + 1] end
   v.removeView = function(child)
     for i, c in ipairs(v.children) do if c == child then table.remove(v.children, i); break end end
   end
@@ -57,8 +58,11 @@ end }
 env.loadlayout = function(layout, ids)
   local function inflate(node)
     local v = view()
+    v.layout = node
     if node.id then ids[node.id] = v end
-    for i = 2, #node do v.addView(inflate(node[i])) end
+    for key, child in next, node do
+      if type(key) == "number" and key > 1 then v.addView(inflate(child)) end
+    end
     return v
   end
   return inflate(layout)
@@ -69,9 +73,14 @@ package.loaded["androidx.core.graphics.ColorUtils"] = env.ColorUtils
 local Table = chunk()
 local rows = {}
 for i = 1, 65 do rows[i] = { "**row " .. i .. "**", "[docs](https://example.com)" } end
-local card = Table.createTableView({ headers = { "A", "B" }, rows = rows }, false)
+local card = Table.createTableView({ headers = { "A", "B" }, alignments = { "center", "right" }, rows = rows }, false)
 local root = card.children[1].children[1]
 check("initial table contains header, 30 rows and more button", #root.children == 32)
+for _, row in ipairs({ root.children[1], root.children[2], root.children[3] }) do
+  assert(row.children[1].layout.gravity == "center" and row.children[2].layout.gravity == "right",
+    "headers and both row styles must preserve column order under next() traversal")
+end
+check("more button spans both columns", root.children[32].children[1].layout.layout_span == 2)
 check("table cells render inline Markdown", root.children[2].children[1].text == "<b>row 1</b>")
 check("table links are interactive", root.children[2].children[2].movement == "links")
 root.children[#root.children].children[1].click()

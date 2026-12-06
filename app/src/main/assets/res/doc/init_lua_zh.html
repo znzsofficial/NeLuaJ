@@ -10,8 +10,8 @@
   <body>
     <main class="markdown-export">
 <h1><code>init.lua</code> 配置说明</h1>
-<p><code>init.lua</code> 放在工程根目录，用来描述应用名称、包名、版本、主题、权限等环境信息。Activity 启动时会读取这些字段。也可以用官方打包器生成，再按需微调。</p>
-<p>下面按字段说明类型、含义与示例。</p>
+<p><code>init.lua</code> 与 <code>main.lua</code> 同在工程根目录。应用名、包名、版本、SDK、主题和权限以这份文件为准，可以从「项目设置」编辑，也可直接修改源码。</p>
+<p>项目设置只写回改过的值，保留其他源码、注释和旧字段名。若磁盘上的文件已经变更，保存会被拦截；可以取消并保留输入，或明确选择从磁盘重新读取。Builder 确认页核对的是本次预检取到的工程副本。</p>
 <hr>
 <h2>1. <code>app_name</code></h2>
 <ul>
@@ -103,7 +103,7 @@
 <h2>9. <code>theme</code>（旧字段）</h2>
 <ul>
 <li><strong>类型</strong>：整数或字符串</li>
-<li><strong>含义</strong>：较早版本用来指定主题的字段。现在更常见的是写 <code>NeLuaJ_Theme</code>（应用 <code>R.style</code> 中的 NeLuaJ / Material 主题）。若仍使用本字段：数字表示主题资源 ID；字符串会从 <strong><code>android.R.style</code></strong> 按字段名查找——只有平台自带主题（如 <code>Theme_DeviceDefault_DayNight</code>、<code>Theme_Material_Light</code>），没有 Material 3 名称。</li>
+<li><strong>含义</strong>：未设置 <code>NeLuaJ_Theme</code> 时，仍可用旧字段 <code>theme</code>。可写整数资源 ID、<code>Theme_Material_Light</code> 等 <code>android.R.style</code> 字段名，或旧工程使用的 <code>Theme_NeLuaJ_*</code> 名称。</li>
 </ul>
 <pre><code class="language-lua">theme = "Theme_DeviceDefault_DayNight"
 -- theme = "Theme_Material_Light"
@@ -112,10 +112,10 @@
 <h2>10. <code>user_permission</code></h2>
 <ul>
 <li><strong>类型</strong>：表（字符串数组）</li>
-<li><strong>含义</strong>：声明应用可能用到的 Android 权限名列表。打包与运行时会按此列表处理权限相关逻辑。名称与 Android 官方权限字符串一致，例如 <code>android.permission.INTERNET</code>。</li>
+<li><strong>含义</strong>：Builder 会将列表中的权限写入 APK 清单。可用 <code>INTERNET</code> 或 <code>android.permission.INTERNET</code>，同一权限只声明一次。自定义权限应写完整名称，例如 <code>com.example.service.permission.SYNC</code>。直接在 IDE 运行时仍由 IDE 自身的清单与系统授权决定权限。</li>
 </ul>
 <pre><code class="language-lua">user_permission = {
-  "android.permission.INTERNET",
+  "INTERNET",
   "android.permission.CAMERA",
 }
 </code></pre>
@@ -136,10 +136,18 @@ user_permission = {
 </code></pre>
 <hr>
 <h2>补充说明</h2>
+<p>也可以用返回表；两种写法择一：</p>
+<pre><code class="language-lua">return {
+  app_name = "示例应用",
+  package_name = "com.example.myapp",
+  ver_name = "1.0.0", -- 保留行尾注释
+  user_permission = { "INTERNET", "android.permission.CAMERA" },
+}
+</code></pre>
 <ul>
-<li><code>init.lua</code> 与 <code>main.lua</code> 一般同级，都在工程根目录；运行时按工程根查找配置。</li>
-<li>文件是普通 Lua 赋值脚本，语法错误会导致配置加载失败，可从日志中查看提示。</li>
-<li>权限名拼写与系统不一致时，对应权限可能无法按预期申请或打包。</li>
+<li>兼容旧字段 <code>appname</code>、<code>version_name</code>、<code>version_code</code>、<code>debugmode</code>；新字段有值时优先。版本码和 SDK 可写成整数或旧式的十进制数字字符串。目标 SDK 不得低于最低 SDK。</li>
+<li>包名需要明确填写。旧工程缺省时，应用名取目录名，版本取 <code>1.0</code>（版本码 <code>100</code>），最低与目标 SDK 分别为 <code>21</code>、<code>29</code>，调试默认关闭。新建模板会明确写入自己的 SDK 和调试设置。</li>
+<li>列表、设置和 Builder 预检只读取配置。受管字段应使用字面量；计算表达式、无法识别的结构和语法错误要从源码处理，设置页会显示对应位置。手动运行旧工程时仍可执行原来的配置脚本。</li>
 <li>启动页不是 <code>init.lua</code> 的字段。打包时的窗口背景放在工程根目录的 <a class="doc-link" href="welcome_zh.html"><code>welcome.lua</code></a>。</li>
 </ul>
     </main>
