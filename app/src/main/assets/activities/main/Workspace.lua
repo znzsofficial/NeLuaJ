@@ -1,9 +1,9 @@
---- 工程工作区持久化：每个工程单独保存打开的文件标签、活动文件与光标位置。
+--- 工程工作区持久化：每个工程单独保存文件标签、活动文件、光标位置与文件树展开状态。
 --- 存储走 LuaKV（ns = "workspace"，key = 工程目录绝对路径）。
 --- 保存时机：编辑器 onPause、切换工程（PathManager.updateDir 前）、关闭文件标签。
 --- 恢复时机：带工程参数打开编辑器时（onCreate 装配完成后）。
 ---
---- 注意：非编辑器环境（首页等）mLuaEditor 不存在，本模块所有入口自动跳过。
+--- 注意：非编辑器环境（首页等）mLuaEditor 不存在，工作区保存和恢复自动跳过。
 local File = luajava.bindClass "java.io.File"
 local LuaKV = require "mods.utils.LuaKV"
 local TabUtil = require "mods.utils.TabUtil"
@@ -21,6 +21,17 @@ end
 
 local function editorContext()
     return mLuaEditor ~= nil
+end
+
+--- 读取同一工作区记录里的相对展开路径；文件树负责校验和限制数量。
+function _M.readFileTree(projectRoot)
+    local key = normalize(projectRoot)
+    if key == "" then return nil end
+    local ws = LuaKV.get("workspace", key)
+    if type(ws) == "table" and type(ws.fileTree) == "table" then
+        return ws.fileTree
+    end
+    return nil
 end
 
 --- 收集当前工作区：只收该工程目录下的标签，避免切工程时把别的工程文件写进这份记录
@@ -51,11 +62,22 @@ local function collect(key)
         path = normalize(path)
         if underProject(path, key) then cursors[path] = position end
     end
+    local browser = MainActivity and MainActivity.RecyclerView
+    local fileTree
+    if browser and browser.treeExpansion then
+        fileTree = browser.treeExpansion(key)
+    end
+    -- nil 表示没有加载过该工程的文件树；空数组表示所有子目录都已折叠。
+    if fileTree == nil then
+        local previous = LuaKV.get("workspace", key)
+        if type(previous) == "table" then fileTree = previous.fileTree end
+    end
     return {
         tabs = tabs,
         active = active ~= "" and active or nil,
         select = select,
         cursors = cursors,
+        fileTree = fileTree,
     }
 end
 
@@ -101,9 +123,10 @@ function _M.restoreCurrent()
     -- 活动文件最后载入并选中其标签，恢复光标
     if active ~= "" and File(active).isFile() then
         EditorUtil.fromRecy = true
-        EditorUtil.load(active)
-        if ws.select then EditorUtil.setSelection(tonumber(ws.select) or 0) end
-        restored = true
+        if EditorUtil.load(active) and EditorUtil.currentFile() == active then
+            if ws.select then EditorUtil.setSelection(tonumber(ws.select) or 0) end
+            restored = true
+        end
     end
     return restored
 end

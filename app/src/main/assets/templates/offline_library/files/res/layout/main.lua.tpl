@@ -1,0 +1,61 @@
+local bindClass = luajava.bindClass
+local LinearLayout = bindClass "android.widget.LinearLayout"
+local ScrollView = bindClass "android.widget.ScrollView"
+local TextView = bindClass "com.google.android.material.textview.MaterialTextView"
+local Button = bindClass "com.google.android.material.button.MaterialButton"
+local InputLayout = bindClass "com.google.android.material.textfield.TextInputLayout"
+local Input = bindClass "com.google.android.material.textfield.TextInputEditText"
+local strings = res.string
+
+return {
+  ScrollView, id = "page", layout_width = "match", layout_height = "match", fillViewport = true,
+  { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    paddingStart = "20dp", paddingEnd = "20dp", paddingTop = "16dp", paddingBottom = "24dp",
+    focusableInTouchMode = true,
+    { TextView, id = "editorTitle", text = strings.add_heading, textSize = "22sp",
+      textColor = "?attr/colorOnSurface", layout_width = "match", layout_height = "wrap" },
+    { TextView, text = strings.offline_hint, textSize = "14sp", textColor = "?attr/colorOnSurfaceVariant",
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "4dp" },
+    { InputLayout, id = "titleBox", hint = strings.title_hint,
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "16dp",
+      { Input, id = "title", layout_width = "match", layout_height = "wrap", minHeight = "56dp",
+        inputType = "textCapSentences", singleLine = true, imeOptions = "actionNext" },
+    },
+    { InputLayout, id = "categoryBox", hint = strings.category_hint,
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+      { Input, id = "category", layout_width = "match", layout_height = "wrap", minHeight = "56dp",
+        inputType = "textCapSentences", singleLine = true, imeOptions = "actionNext" },
+    },
+    { InputLayout, id = "notesBox", hint = strings.notes_hint,
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+      { Input, id = "notes", layout_width = "match", layout_height = "wrap", minHeight = "72dp",
+        inputType = "textCapSentences|textMultiLine", maxLines = 4, gravity = "top|start" },
+    },
+    { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+      { Button, id = "cancel", text = strings.clear_action, styleAttr = "?attr/borderlessButtonStyle",
+        layout_width = 0, layout_weight = 1, layout_height = "wrap", minHeight = "48dp", maxLines = 2 },
+      { Button, id = "save", text = strings.add_action, enabled = false, layout_marginStart = "8dp",
+        layout_width = 0, layout_weight = 1, layout_height = "wrap", minHeight = "48dp", maxLines = 2 },
+    },
+    { TextView, id = "editorStatus", visibility = "gone", accessibilityLiveRegion = 1, textSize = "14sp",
+      textColor = "?attr/colorOnSurfaceVariant", layout_width = "match", layout_height = "wrap",
+      layout_marginTop = "8dp" },
+    { TextView, id = "collectionTitle", text = strings.collection_heading, textSize = "22sp",
+      textColor = "?attr/colorOnSurface",
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "24dp" },
+    { InputLayout, hint = strings.search_hint,
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+      { Input, id = "search", layout_width = "match", layout_height = "wrap", minHeight = "56dp",
+        inputType = "text", singleLine = true, imeOptions = "actionDone" },
+    },
+    { TextView, id = "resultsStatus", text = strings.empty_collection, accessibilityLiveRegion = 1,
+      textSize = "14sp", textColor = "?attr/colorOnSurfaceVariant",
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "12dp" },
+    { Button, id = "retry", text = strings.retry_action, visibility = "gone",
+      styleAttr = "?attr/materialButtonOutlinedStyle", minHeight = "48dp",
+      layout_width = "wrap", layout_height = "wrap", layout_marginTop = "8dp" },
+    { LinearLayout, id = "rows", orientation = "vertical", layout_width = "match", layout_height = "wrap",
+      layout_marginTop = "16dp" },
+  },
+}

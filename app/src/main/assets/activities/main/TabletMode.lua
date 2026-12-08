@@ -2,24 +2,28 @@
 local GravityCompat = luajava.bindClass "androidx.core.view.GravityCompat"
 local DrawerLayout = luajava.bindClass "androidx.drawerlayout.widget.DrawerLayout"
 local LinearLayoutCls = luajava.bindClass "android.widget.LinearLayout"
-local DrawerLayoutCls = luajava.bindClass "androidx.drawerlayout.widget.DrawerLayout"
+local Minimap = require "mods.editor.EditorMinimap"
 
 local VISIBLE = 0
 local INVISIBLE = 4
 local GONE = 8
 local MATCH_PARENT = -1
+local FrameLayoutParams = luajava.bindClass "android.widget.FrameLayout$LayoutParams"
 
-local TABLET_DRAWER_DP = 320
+local TABLET_DRAWER_MIN_DP = 264
 local PHONE_DRAWER_DP = 280
-local TABLET_DRAWER_MAX_DP = 380
+local TABLET_DRAWER_MAX_DP = 360
 local TABLET_MINIMAP_DP = 72
 local PHONE_MINIMAP_DP = 52
+local TABLET_CODE_DP = 480
+local PHONE_CODE_DP = 320
 
 local lastTabletEnabled = nil
 local drawerToggle
 local observedDrawer, layoutListener
 local pendingApply = false
 local lastAppliedWidth = nil
+local stackedSearch
 
 local function isSharedTruthy(value)
   return value == true or value == "true" or value == 1
@@ -61,16 +65,13 @@ local function isLargeScreen()
   return screenWidthDp() >= 600
 end
 
-local function isTabletModeOn()
-  return isTabletModePreferred() and isLargeScreen()
+local function isTabletModeOn(width)
+  return isTabletModePreferred() and (width or screenWidthDp()) >= TABLET_DRAWER_MIN_DP + TABLET_CODE_DP
 end
 
-local function tabletDrawerWidthDp()
-  local sw = screenWidthDp()
-  local w = math.floor(sw * 0.28 + 0.5)
-  if w < TABLET_DRAWER_DP then w = TABLET_DRAWER_DP end
-  if w > TABLET_DRAWER_MAX_DP then w = TABLET_DRAWER_MAX_DP end
-  return w
+local function tabletDrawerWidthDp(width)
+  local preferred = math.max(TABLET_DRAWER_MIN_DP, math.floor(width * 0.31 + 0.5))
+  return math.min(preferred, TABLET_DRAWER_MAX_DP, math.floor(width - TABLET_CODE_DP))
 end
 
 local function setViewWidth(view, px)
@@ -80,114 +81,42 @@ local function setViewWidth(view, px)
   view.setLayoutParams(lp)
 end
 
-local function setRightMargin(view, px)
-  if not view then return end
-  local lp = view.getLayoutParams()
-  pcall(function() lp.rightMargin = px end)
-  pcall(function()
-    if lp.setMarginEnd then lp.setMarginEnd(px) end
-  end)
-  view.setLayoutParams(lp)
-end
-
-local function headParentIs(view)
-  local ok, p = pcall(function() return head.getParent() end)
-  return ok and p == view
-end
-
-local function removeHeadFromParent()
-  local ok, parent = pcall(function() return head.getParent() end)
-  if ok and parent then
-    pcall(function() parent.removeView(head) end)
+local function fitSearchRows(width)
+  if not search_query_row then return end
+  local stack = width < 320
+  if stackedSearch == stack then return end
+  stackedSearch = stack
+  for _, pair in ipairs({ { search_query_row, search_query_entry }, { search_replace_row, mReplaceEdit } }) do
+    local row, field = pair[1], pair[2]
+    local lp = field.getLayoutParams()
+    lp.width = stack and MATCH_PARENT or 0
+    lp.weight = stack and 0 or 1
+    row.setOrientation(stack and LinearLayoutCls.VERTICAL or LinearLayoutCls.HORIZONTAL)
+    field.setLayoutParams(lp)
   end
 end
 
-local function hideSideHostPlaceholder()
-  if not side_host then return end
-  pcall(function()
-    side_host.setVisibility(GONE)
-    local lp = side_host.getLayoutParams()
-    lp.width = 0
-    pcall(function() lp.weight = 0 end)
-    side_host.setLayoutParams(lp)
-  end)
-end
+local function attachFilePane(pinned, width)
+  if not head or not file_drawer_host or not workspace then return end
+  local target = pinned and workspace or file_drawer_host
+  local parent = head.getParent()
 
-local function attachHeadToWorkspace(drawerW)
-  if not head or not workspace or not drawer then return end
-  hideSideHostPlaceholder()
-  pcall(function()
-    drawer.closeDrawer(GravityCompat.START)
-    drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.START)
-    drawer.setScrimColor(0)
-  end)
-
-  if headParentIs(workspace) then
-    pcall(function()
-      local lp = head.getLayoutParams()
-      lp.width = drawerW
-      lp.height = MATCH_PARENT
-      pcall(function() lp.weight = 0 end)
-      head.setLayoutParams(lp)
-      head.setVisibility(VISIBLE)
-    end)
-    return
+  -- DrawerLayout may still be settling open/closed during a resize. Its direct
+  -- drawer child keeps DrawerLayout.LayoutParams for the whole animation.
+  if parent ~= target then drawer.closeDrawer(file_drawer_host, false) end
+  if parent ~= target then
+    if parent then parent.removeView(head) end
+    if pinned then
+      workspace.addView(head, 0, LinearLayoutCls.LayoutParams(width, MATCH_PARENT, 0))
+    else
+      file_drawer_host.addView(head, 0, FrameLayoutParams(MATCH_PARENT, MATCH_PARENT))
+    end
   end
-
-  removeHeadFromParent()
-
-  local ok = pcall(function()
-    local lp = LinearLayoutCls.LayoutParams(drawerW, MATCH_PARENT, 0)
-    workspace.addView(head, 0, lp)
-    head.setVisibility(VISIBLE)
-    head.requestLayout()
-    workspace.requestLayout()
-  end)
-  if not ok then
-    pcall(function()
-      local lp = LinearLayoutCls.LayoutParams(drawerW, MATCH_PARENT)
-      pcall(function() lp.weight = 0 end)
-      workspace.addView(head, 0, lp)
-      head.setVisibility(VISIBLE)
-    end)
-  end
-
-  pcall(function()
-    drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.START)
-    drawer.setScrimColor(0)
-  end)
-end
-
-local function attachHeadToDrawer(drawerW)
-  if not head or not drawer then return end
-  hideSideHostPlaceholder()
-  pcall(function()
-    drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.START)
-    drawer.setScrimColor(0x99000000)
-  end)
-
-  if headParentIs(drawer) then
-    pcall(function()
-      local lp = head.getLayoutParams()
-      lp.width = drawerW
-      lp.height = MATCH_PARENT
-      pcall(function() lp.gravity = GravityCompat.START end)
-      head.setLayoutParams(lp)
-      head.setVisibility(VISIBLE)
-    end)
-    return
-  end
-
-  removeHeadFromParent()
-
-  pcall(function()
-    local lp = DrawerLayoutCls.LayoutParams(drawerW, MATCH_PARENT)
-    lp.gravity = GravityCompat.START
-    drawer.addView(head, lp)
-    head.setVisibility(VISIBLE)
-    drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED, GravityCompat.START)
-    drawer.setScrimColor(0x99000000)
-  end)
+  setViewWidth(target == workspace and head or file_drawer_host, width)
+  if side_divider then side_divider.setVisibility(pinned and VISIBLE or GONE) end
+  drawer.setDrawerLockMode(pinned and DrawerLayout.LOCK_MODE_LOCKED_CLOSED or DrawerLayout.LOCK_MODE_UNLOCKED,
+    GravityCompat.START)
+  drawer.setScrimColor(pinned and 0 or 0x99000000)
 end
 
 local _M = {}
@@ -209,6 +138,7 @@ function _M.isLargeScreen()
 end
 
 function _M.syncEditorEmptyState()
+  Minimap.syncVisibility()
   if not editor_empty_state then return end
   local EditorUtil = package.loaded["mods.utils.EditorUtil"]
   local shown = EditorUtil and EditorUtil.currentFile and EditorUtil.currentFile() or ""
@@ -255,60 +185,33 @@ function _M.apply()
     })
     root.addOnLayoutChangeListener(layoutListener)
   end
-  local enabled = isTabletModeOn()
+  local width = screenWidthDp()
+  local enabled = isTabletModeOn(width)
   local changed = lastTabletEnabled ~= enabled
-  local drawerDp = enabled and tabletDrawerWidthDp()
-    or math.max(1, math.min(PHONE_DRAWER_DP, math.floor(screenWidthDp() - 56)))
+  local drawerDp = enabled and tabletDrawerWidthDp(width)
+    or math.max(1, math.min(PHONE_DRAWER_DP, math.floor(width - 56)))
   local drawerW = math.floor(this.dpToPx(drawerDp) + 0.5)
-  local minimapW = math.floor(this.dpToPx(enabled and TABLET_MINIMAP_DP or PHONE_MINIMAP_DP) + 0.5)
+  local minimapDp = enabled and TABLET_MINIMAP_DP or PHONE_MINIMAP_DP
+  local editorDp = width - (enabled and drawerDp or 0)
+  local fontScale = math.max(1, tonumber(this.getResources().getConfiguration().fontScale) or 1)
+  local readableCodeDp = (enabled and TABLET_CODE_DP or PHONE_CODE_DP) * fontScale
+  local minimapFits = editorDp - minimapDp - 1 >= readableCodeDp
 
-  if enabled then
-    attachHeadToWorkspace(drawerW)
-    pcall(function()
-      if side_divider then side_divider.setVisibility(VISIBLE) end
-    end)
-  else
-    attachHeadToDrawer(drawerW)
-    pcall(function()
-      if side_divider then side_divider.setVisibility(GONE) end
-    end)
-    pcall(function()
-      if lastTabletEnabled == true then
-        drawer.closeDrawer(GravityCompat.START)
-      end
-    end)
-  end
+  attachFilePane(enabled, drawerW)
 
-  pcall(function()
-    setViewWidth(mCodeMinimap, minimapW)
-    setRightMargin(minimap_divider, minimapW)
-  end)
-
-  pcall(function()
-    if mSearch then
-      local left = math.floor(this.dpToPx(enabled and 14 or 10) + 0.5)
-      local right = left
-      local mlp = mSearch.getLayoutParams()
-      pcall(function()
-        mlp.leftMargin = left
-        mlp.rightMargin = right
-      end)
-      mSearch.setLayoutParams(mlp)
-    end
-  end)
+  setViewWidth(mCodeMinimap, math.floor(this.dpToPx(minimapDp) + 0.5))
+  Minimap.setSpaceAvailable(minimapFits)
+  fitSearchRows(width)
 
   pcall(function()
     if drawerToggle then
       drawerToggle.setDrawerIndicatorEnabled(not enabled)
       drawerToggle.syncState()
     end
-    if activity.getSupportActionBar then
-      activity.getSupportActionBar().setDisplayHomeAsUpEnabled(true)
-    end
+    activity.getSupportActionBar().setDisplayHomeAsUpEnabled(not enabled)
   end)
 
   pcall(function()
-    if mCodeMinimap then mCodeMinimap.bringToFront() end
     if head then
       head.setVisibility(VISIBLE)
       head.requestLayout()
@@ -320,20 +223,10 @@ function _M.apply()
     drawer.requestLayout()
   end)
 
-  if enabled and changed then
-    pcall(function()
-      head.post(function()
-        pcall(function()
-          if MainActivity and MainActivity.RecyclerView and MainActivity.RecyclerView.update then
-            MainActivity.RecyclerView.update()
-          end
-        end)
-      end)
-    end)
-  end
-
   lastTabletEnabled = enabled
-  lastAppliedWidth = screenWidthDp()
+  lastAppliedWidth = width
+  local files = MainActivity and MainActivity.RecyclerView
+  if files and files.setWidePane then files.setWidePane(enabled, drawerDp) end
   _M.syncEditorEmptyState()
   if changed then pcall(function() activity.invalidateOptionsMenu() end) end
 end

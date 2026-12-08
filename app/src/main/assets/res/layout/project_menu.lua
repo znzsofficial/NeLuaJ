@@ -5,7 +5,6 @@ local MaterialDivider = bindClass "com.google.android.material.divider.MaterialD
 local MaterialCardView = bindClass "com.google.android.material.card.MaterialCardView"
 local LinearLayout = bindClass "android.widget.LinearLayout"
 local ImageView = bindClass "android.widget.ImageView"
-local HorizontalScrollView = bindClass "android.widget.HorizontalScrollView"
 local ScrollView = bindClass "android.widget.ScrollView"
 
 local ColorUtil = this.themeUtil
@@ -24,6 +23,7 @@ local function actionBtn(id, text, iconName)
     MaterialButton,
     layout_width = "match",
     layout_height = "wrap",
+    minHeight = "48dp",
     BackgroundTintList = ColorStateList.valueOf(0),
     id = id,
     text = text,
@@ -120,6 +120,18 @@ return {
     },
 
     {
+      MaterialDivider,
+      layout_marginTop = "12dp",
+      layout_marginBottom = "6dp",
+      dividerColor = ColorOutline,
+    },
+
+    actionBtn("button_open", res.string.project_open, "folder"),
+    actionBtn("button_settings", res.string.project_settings, "settings"),
+    actionBtn("button_run", res.string.run_project, "play"),
+    actionBtn("button_open_init", res.string.project_open_init, "code"),
+
+    {
       MaterialTextView,
       id = "permLabel",
       textSize = "12sp",
@@ -130,30 +142,22 @@ return {
       visibility = 8,
     },
     {
-      HorizontalScrollView,
+      MaterialTextView,
+      id = "permText",
       layout_width = "match",
       layout_height = "wrap",
-      horizontalScrollBarEnabled = false,
-      {
-        MaterialTextView,
-        id = "permText",
-        textSize = "12sp",
-        textColor = ColorText,
-        layout_marginTop = "4dp",
-      },
+      textSize = "12sp",
+      textColor = ColorText,
+      layout_marginTop = "4dp",
     },
 
     {
       MaterialDivider,
       layout_marginTop = "12dp",
       layout_marginBottom = "6dp",
-      dividerColor = ColorText,
+      dividerColor = ColorOutline,
     },
 
-    actionBtn("button_open", res.string.project_open, "folder"),
-    actionBtn("button_settings", res.string.project_settings, "settings"),
-    actionBtn("button_open_init", res.string.project_open_init, "code"),
-    actionBtn("button_run", res.string.run_project, "play"),
     actionBtn("button_backup", res.string.backup, "backup"),
     actionBtn("button_rename", res.string.rename, "rename"),
     actionBtn("button_cdir", res.string.new_dir, "new_folder"),

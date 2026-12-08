@@ -15,10 +15,12 @@ import com.nekolaska.ktx.toLuaInstance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.luaj.Globals
+import org.luaj.LuaError
 import org.luaj.LuaTable
 import org.luaj.LuaValue
 import org.luaj.lib.OneArgFunction
@@ -86,7 +88,7 @@ class ProjectResourcesTest {
         val project = temporary.newFolder("images")
         val activity = activity(globals)
         val imageView = ImageFixture(activity)
-        val icon = ColorDrawable(1)
+        val icon = CopyableDrawable("icon")
         val backdrop = ColorDrawable(2)
         globals.set("projectIcon", icon.toLuaInstance())
         globals.set("projectBackdrop", backdrop.toLuaInstance())
@@ -100,10 +102,21 @@ class ProjectResourcesTest {
 
         val resources = res.forProject(activity, project.absolutePath)
 
+        val direct = resources["drawable"]["icon"].touserdata() as CopyableDrawable
+        assertEquals("icon", direct.label)
+        val namedLookups = listOf("resources.test:drawable/icon", "resources.test:drawable/ic_icon")
+        assertEquals(namedLookups, activity.identifierLookups)
+        activity.identifierLookups.clear()
         assertSame(imageView, resources["view"]["image"].touserdata())
-        assertSame(icon, imageView.recordedImage)
+        val inflated = imageView.recordedImage as CopyableDrawable
+        assertEquals("icon", inflated.label)
+        assertNotSame(icon, inflated)
+        assertNotSame(direct, inflated)
         assertSame(backdrop, imageView.recordedBackground)
+        assertEquals(namedLookups, activity.identifierLookups)
+        project.resource("drawable/vector.lua", "return projectIcon")
         assertEquals(project.resolve("res/drawable/vector.svg"), res.findDrawableFile(project.resolve("res/drawable/vector").path))
+        assertEquals(project.resolve("res/drawable/vector.lua"), res.findDrawableFile(project.resolve("res/drawable/vector.lua").path))
     }
 
     @Test
@@ -139,16 +152,59 @@ class ProjectResourcesTest {
     }
 
     @Test
+    fun projectDrawableLookupsCopySharedScriptResults() {
+        val globals = JsePlatform.standardGlobals()
+        val project = temporary.newFolder("drawables")
+        val source = CopyableDrawable()
+        globals.set("sharedIcon", source.toLuaInstance())
+        project.resource("drawable/icon.lua", "return sharedIcon")
+
+        val drawables = res.forProject(activity(globals), project.absolutePath)["drawable"]
+        val name = LuaValue.valueOf("icon")
+        val tint = LuaValue.valueOf(0xff112233.toInt())
+        val seen = IdentityHashMap<Drawable, Boolean>()
+        seen[source] = true
+        var callbackDrawable: Drawable? = null
+        val callback = object : OneArgFunction() {
+            override fun call(arg: LuaValue): LuaValue {
+                callbackDrawable = arg.touserdata() as Drawable
+                return LuaValue.NIL
+            }
+        }
+
+        repeat(2) {
+            callbackDrawable = null
+            val processed = drawables.call(name, callback)
+            assertSame(processed.touserdata(), callbackDrawable)
+            for (value in listOf(drawables["icon"], drawables.call(name), drawables.call(name, tint), processed)) {
+                val instance = value.touserdata() as Drawable
+                assertSame("Expected a fresh Drawable for each lookup", null, seen.put(instance, true))
+            }
+        }
+
+        val singleton = object : ColorDrawable(0) {
+            override fun getConstantState(): ConstantState? = null
+        }
+        globals.set("singleIcon", singleton.toLuaInstance())
+        project.resource("drawable/single.lua", "return singleIcon")
+        assertSame(singleton, drawables["single"].touserdata())
+        assertThrows(LuaError::class.java) { drawables["single"] }
+    }
+
+    @Test
     fun projectLanguageAndPluralsUseRegionalThenLanguageThenDefaultFallbacks() {
+        val globals = JsePlatform.standardGlobals()
         val project = temporary.newFolder("localized")
-        val activity = activity(JsePlatform.standardGlobals())
-        project.resource("string/init.lua", "shared = 'base'")
+        val activity = activity(globals)
+        project.resource("string/init.lua", "shared = 'base'; label = 'init'")
         project.resource("string/default.lua", "return 'fr'")
-        project.resource("plurals/init.lua", "common = {other = '%d common'}")
+        project.resource("plurals/init.lua", "common = {other = '%d common'}; items = {other = '%d init items'}")
         for (tag in listOf("zh-rTW", "zh-rHK", "zh", "fr", "en")) {
-            project.resource("string/$tag.lua", "label = '$tag'")
+            val languageOnly = if (tag == "zh") "; languageOnly = true" else ""
+            project.resource("string/$tag.lua", "label = '$tag'$languageOnly")
             project.resource("plurals/$tag.lua", "items = {one = '%d item $tag', other = '%d items $tag'}")
         }
+        project.resource("plurals/zh-rCN.lua", "items = {one = '%d item zh-rCN'}")
 
         val previousLocale = Locale.getDefault()
         try {
@@ -158,20 +214,31 @@ class ProjectResourcesTest {
                 Locale.CHINA to "zh",
                 Locale.GERMAN to "fr",
             )
+            Locale.setDefault(Locale.TAIWAN)
+            val preview = res.forProject(activity, project.absolutePath)
+            val strings = preview["string"]
+            val plurals = preview["plurals"]
+            val rawLanguage = globals.load("local resources = ...; return rawget(resources, 'language')")
             for ((locale, tag) in locales) {
                 Locale.setDefault(locale)
-                val preview = res.forProject(activity, project.absolutePath)
+                assertEquals(tag, strings["label"].tojstring())
+                assertEquals("base", strings["shared"].tojstring())
+                assertEquals(tag != "zh", strings["languageOnly"].isnil())
+                assertEquals("1 item $tag", plurals["items"].call(LuaValue.ONE).tojstring())
+                assertEquals("3 common", plurals["common"].call(LuaValue.valueOf(3)).tojstring())
                 assertEquals(tag, preview["language"].tojstring())
-                assertEquals(tag, preview["string"]["label"].tojstring())
-                assertEquals("base", preview["string"]["shared"].tojstring())
-                assertEquals("1 item $tag", preview["plurals"]["items"].call(LuaValue.ONE).tojstring())
-                assertEquals("3 common", preview["plurals"]["common"].call(LuaValue.valueOf(3)).tojstring())
             }
+            Locale.setDefault(Locale.CHINA)
+            assertEquals("zh", rawLanguage.call(preview).tojstring())
+            Locale.setDefault(Locale.TAIWAN)
+            assertEquals("1 item zh-rTW", plurals["items"].call(LuaValue.ONE).tojstring())
+
             val englishOnly = temporary.newFolder("english-only")
             englishOnly.resource("string/en.lua", "label = 'en'")
-            val preview = res.forProject(activity, englishOnly.absolutePath)
-            assertEquals("en", preview["language"].tojstring())
-            assertEquals("en", preview["string"]["label"].tojstring())
+            Locale.setDefault(Locale.GERMAN)
+            val englishPreview = res.forProject(activity, englishOnly.absolutePath)
+            assertEquals("en", englishPreview["language"].tojstring())
+            assertEquals("en", englishPreview["string"]["label"].tojstring())
         } finally {
             Locale.setDefault(previousLocale)
         }
@@ -181,31 +248,58 @@ class ProjectResourcesTest {
     fun projectColorsAndDimensionsFollowTheActivityConfiguration() {
         val project = temporary.newFolder("configured")
         val activity = activity(JsePlatform.standardGlobals())
-        project.resource("color/init.lua", "base = 1; accent = 2")
-        project.resource("color/day.lua", "accent = 3")
+        // Table identities reveal a script reload even when the scalar values stay the same.
+        project.resource("color/init.lua", "base = 1; accent = 2; initToken = {}")
+        project.resource("color/day.lua", "accent = 3; dayOnly = {}")
         project.resource("color/night.lua", "accent = 4")
-        project.resource("dimen/init.lua", "base = 10; width = 20")
-        project.resource("dimen/port.lua", "width = 30")
-        project.resource("dimen/land.lua", "width = 40")
+        project.resource("dimen/init.lua", "base = 10; width = 20; initToken = {}")
+        project.resource("dimen/port.lua", "width = 30; portraitOnly = {}")
+        project.resource("dimen/land.lua", "unpublished = {}; missing()")
 
-        activity.resourceConfiguration.uiMode = Configuration.UI_MODE_NIGHT_NO
-        activity.resourceConfiguration.orientation = Configuration.ORIENTATION_PORTRAIT
-        val day = res.forProject(activity, project.absolutePath)
-        assertEquals(1, day["color"]["base"].toint())
-        assertEquals(3, day["color"]["accent"].toint())
-        assertEquals(10, day["dimen"]["base"].toint())
-        assertEquals(30, day["dimen"]["width"].toint())
+        val configuration = activity.resourceConfiguration
+        configuration.uiMode = Configuration.UI_MODE_NIGHT_NO
+        configuration.orientation = Configuration.ORIENTATION_PORTRAIT
+        val preview = res.forProject(activity, project.absolutePath)
+        val colors = preview["color"]
+        val dimensions = preview["dimen"]
+        val dayInit = colors["initToken"].checktable()
+        val dayOnly = colors["dayOnly"].checktable()
+        val portraitInit = dimensions["initToken"].checktable()
+        val portraitOnly = dimensions["portraitOnly"].checktable()
+        assertEquals(1, colors["base"].toint())
+        assertEquals(3, colors["accent"].toint())
+        assertEquals(10, dimensions["base"].toint())
+        assertEquals(30, dimensions["width"].toint())
+        assertSame(portraitInit, dimensions.checktable()["initToken"])
+        assertSame(portraitOnly, dimensions.checktable()["portraitOnly"])
 
-        activity.resourceConfiguration.uiMode = Configuration.UI_MODE_NIGHT_YES
-        activity.resourceConfiguration.orientation = Configuration.ORIENTATION_LANDSCAPE
-        val night = res.forProject(activity, project.absolutePath)
-        assertEquals(4, night["color"]["accent"].toint())
-        assertEquals(40, night["dimen"]["width"].toint())
+        val landscape = Configuration().apply {
+            orientation = Configuration.ORIENTATION_LANDSCAPE
+            uiMode = Configuration.UI_MODE_NIGHT_NO
+        }
+        activity.resourceConfiguration = landscape
+        assertThrows(LuaError::class.java) { dimensions["width"] }
+        project.resource("dimen/land.lua", "width = 40; landscapeOnly = {}")
+        val landscapeInit = dimensions["initToken"].checktable()
+        val landscapeOnly = dimensions["landscapeOnly"].checktable()
+        assertEquals(10, dimensions["base"].toint())
+        assertEquals(40, dimensions["width"].toint())
+        assertSame(LuaValue.NIL, dimensions["unpublished"])
+        assertSame(LuaValue.NIL, dimensions["portraitOnly"])
+        assertSame(dayInit, colors["initToken"])
+        assertSame(dayOnly, colors.checktable()["dayOnly"])
+
+        landscape.uiMode = Configuration.UI_MODE_NIGHT_YES
+        assertEquals(1, colors["base"].toint())
+        assertEquals(4, colors["accent"].toint())
+        assertSame(LuaValue.NIL, colors["dayOnly"])
+        assertSame(landscapeInit, dimensions["initToken"])
+        assertSame(landscapeOnly, dimensions.checktable()["landscapeOnly"])
     }
 
     private fun File.resource(path: String, content: String) {
         val file = resolve("res/$path")
-        file.parentFile.mkdirs()
+        requireNotNull(file.parentFile).mkdirs()
         file.writeText(content)
     }
 
@@ -216,9 +310,9 @@ class ProjectResourcesTest {
         override fun setBackground(background: Drawable?) { recordedBackground = background }
     }
 
-    private class CopyableDrawable : ColorDrawable(0) {
+    private class CopyableDrawable(val label: String = "") : ColorDrawable(0) {
         override fun getConstantState(): ConstantState = object : ConstantState() {
-            override fun newDrawable() = CopyableDrawable()
+            override fun newDrawable() = CopyableDrawable(label)
             override fun newDrawable(res: Resources?) = newDrawable()
             override fun getChangingConfigurations() = 0
         }
@@ -242,11 +336,15 @@ class ProjectResourcesTest {
 
     @Suppress("DEPRECATION")
     private class ResourceActivity(delegate: LuaContext) : Activity(), LuaContext by delegate {
-        val resourceConfiguration = Configuration()
+        var resourceConfiguration = Configuration()
+        val identifierLookups = mutableListOf<String>()
         private val fixtureResources = object : Resources(null, null, null) {
             override fun getConfiguration() = resourceConfiguration
             override fun getDisplayMetrics() = DisplayMetrics()
-            override fun getIdentifier(name: String, defType: String?, defPackage: String?): Int = 0
+            override fun getIdentifier(name: String, defType: String?, defPackage: String?): Int {
+                if (defType == "drawable") identifierLookups.add("$defPackage:$defType/$name")
+                return 0
+            }
         }
 
         override fun getResources(): Resources = fixtureResources

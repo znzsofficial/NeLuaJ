@@ -1,7 +1,10 @@
 package com.nekolaska.mcp.server
 
 internal data class McpDocSection(val title: String, val level: Int, val text: String, val parents: List<String> = emptyList())
-internal data class McpDocText(val title: String, val language: String, val sections: List<McpDocSection>)
+internal data class McpDocText(
+    val title: String, val language: String, val sections: List<McpDocSection>,
+    val linkTargets: List<String> = emptyList()
+)
 
 private data class Heading(val title: String, val level: Int, val start: Int, val end: Int)
 
@@ -13,10 +16,11 @@ private val markdownHeading = Regex("""^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ 
 private val markdownFence = Regex("""^ {0,3}(`{3,}|~{3,})(.*)$""")
 
 // The bundled HTML is a static export with main, headings, lists, tables and pre/code.
-// Interpret only its text structure. Attributes, scripts and page navigation aren't read content.
+// Page navigation contributes links, while section text stays focused on prose and code.
 private const val ATTRIBUTES = """(?:[^"'<>]++|"[^"]*"|'[^']*')*+"""
 private const val TAG_END = """(?=[\s/>])$ATTRIBUTES>"""
-private val hiddenHtml = Regex("""(?is)<!--.*?-->|<(script|style|nav|template|noscript)$TAG_END.*?</\1\s*>""")
+private val hiddenHtml = Regex("""(?is)<!--.*?(?:-->|\z)|<(script|style|template|noscript)$TAG_END.*?(?:</\1\s*>|\z)""")
+private val navHtml = Regex("""(?is)<nav$TAG_END.*?</nav\s*>""")
 private val mainHtml = Regex("""(?is)<main$TAG_END(.*?)</main\s*>""")
 private val bodyHtml = Regex("""(?is)<body$TAG_END(.*?)</body\s*>""")
 private val titleHtml = Regex("""(?is)<title$TAG_END(.*?)</title\s*>""")
@@ -24,6 +28,7 @@ private val headingHtml = Regex("""(?is)<h([1-6])$TAG_END(.*?)</h\1\s*>""")
 private val preHtml = Regex("""(?is)<pre$TAG_END(.*?)</pre\s*>""")
 private val inlineCodeHtml = Regex("""(?is)<code$TAG_END.*?</code\s*>""")
 private val tagHtml = Regex("""(?i)<(/?)([a-z][a-z0-9:-]*)$TAG_END""")
+private val attributeHtml = Regex("""\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
 private val codeLanguage = Regex("""\blanguage-([A-Za-z0-9_+-]+)""")
 private val htmlEntity = Regex("""&(#(?:[xX][0-9a-fA-F]+|[0-9]+)|[a-zA-Z][a-zA-Z0-9]*);""")
 private val namedEntities = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00a0")
@@ -31,16 +36,18 @@ private val namedEntities = mapOf("amp" to "&", "lt" to "<", "gt" to ">", "quot"
 internal fun prefersChineseDocs(query: String): Boolean = han.containsMatchIn(query)
 
 internal fun parseMcpDocHtml(source: String, fallbackTitle: String): McpDocText {
-    val html = hiddenHtml.replace(source, "")
+    val page = hiddenHtml.replace(source, "")
+    val body = bodyHtml.find(page)?.groupValues?.get(1) ?: page
+    val html = navHtml.replace(page, "")
     val main = mainHtml.find(html)?.groupValues?.get(1) ?: bodyHtml.find(html)?.groupValues?.get(1) ?: html
     val headings = headingHtml.findAll(main).map { match ->
         Heading(htmlLabel(match.groupValues[2]), match.groupValues[1].toInt(), match.range.first, match.range.last + 1)
     }.toList()
     val pageTitle = titleHtml.find(html)?.groupValues?.get(1)?.let(::htmlLabel)
     val title = pageTitle?.takeIf { it.isNotEmpty() } ?: headings.firstOrNull()?.title ?: fallbackTitle
-    // Some older Chinese exports declare lang=en. Compare prose, excluding code and markup.
+    // Exported lang attributes may be stale. Compare prose, excluding code and markup.
     val prose = htmlLabel(inlineCodeHtml.replace(preHtml.replace(main, " "), " "))
-    return splitSections(main, title, prose, headings, ::renderHtml)
+    return splitSections(main, title, prose, headings, ::renderHtml).copy(linkTargets = htmlLinkTargets(body))
 }
 
 internal fun parseMcpDocMarkdown(source: String, fallbackTitle: String): McpDocText {
@@ -87,6 +94,17 @@ private fun splitSections(source: String, title: String, prose: String, headings
 }
 
 private fun htmlLabel(html: String): String = spaces.replace(decodeEntities(tagHtml.replace(html, "")), " ").trim()
+
+private fun htmlLinkTargets(body: String): List<String> = tagHtml.findAll(body)
+    .filter { it.groupValues[1].isEmpty() && it.groupValues[2].equals("a", ignoreCase = true) }
+    .mapNotNull { anchor ->
+        val href = attributeHtml.findAll(anchor.value).firstOrNull { it.groupValues[1].equals("href", ignoreCase = true) }
+            ?: return@mapNotNull null
+        (href.groups[2] ?: href.groups[3] ?: href.groups[4])?.value
+    }
+    .map { decodeEntities(it).substringBefore('#') }
+    .distinct()
+    .toList()
 
 private fun renderHtml(html: String): String = buildList {
     var start = 0

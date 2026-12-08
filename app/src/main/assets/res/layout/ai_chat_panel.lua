@@ -1,344 +1,116 @@
+local UI = require("mods.ui.Components")
 local ColorStateList = bindClass "android.content.res.ColorStateList"
 local MaterialTextView = bindClass "com.google.android.material.textview.MaterialTextView"
-local MaterialButton = bindClass "com.google.android.material.button.MaterialButton"
 local MaterialCardView = bindClass "com.google.android.material.card.MaterialCardView"
 local MaterialDivider = bindClass "com.google.android.material.divider.MaterialDivider"
 local LinearLayout = bindClass "android.widget.LinearLayout"
-local ScrollView = bindClass "android.widget.ScrollView"
 local RecyclerView = bindClass "androidx.recyclerview.widget.RecyclerView"
 local EditText = bindClass "android.widget.EditText"
 local FrameLayout = bindClass "android.widget.FrameLayout"
 local ProgressBar = bindClass "android.widget.ProgressBar"
+local ImageView = bindClass "androidx.appcompat.widget.AppCompatImageView"
 
-local ColorUtil = this.themeUtil
-local ColorPrimary = ColorUtil.primary.main
-local ColorOnPrimary = ColorUtil.primary.on
-local ColorPrimaryContainer = ColorUtil.primary.container
-local ColorOnPrimaryContainer = ColorUtil.primary.onContainer
-local ColorSurface = ColorUtil.surface.container
-local ColorSurfaceContainerLow = ColorUtil.surface.containerLow
-local ColorSurfaceContainerHigh = ColorUtil.surface.containerHigh
-local ColorOnSurface = ColorUtil.surface.on
-local ColorText = ColorUtil.surface.onVariant
-local ColorOutline = ColorUtil.outline.variant
-local ColorBg = ColorUtil.surface.main
-local ColorError = ColorUtil.error.main
-local ColorErrorContainer = ColorUtil.error.container
-local ColorOnErrorContainer = ColorUtil.error.onContainer
+local colors, S = this.themeUtil, res.string
+local primary, ink, muted = colors.primary.main, colors.surface.on, colors.surface.onVariant
+local GONE = 8
 
-import "androidx.core.graphics.ColorUtils"
-local ColorRipple = ColorUtils.blendARGB(ColorPrimary, 0x00ffffff, 0.4)
-local res = res
+local function iconButton(id, icon, description, variant, props)
+  props = props or {}
+  props.minWidth, props.minHeight = "48dp", "48dp"
+  return UI.iconButton { id = id, icon = res.drawable(icon), description = description, variant = variant, props = props }
+end
+
+local function chevron(size)
+  return { ImageView, src = res.drawable("s_down", muted), layout_width = size, layout_height = size,
+    layout_marginStart = "8dp", importantForAccessibility = 2 }
+end
 
 return {
-  LinearLayout,
-  layout_width = "match",
-  layout_height = "match",
-  orientation = "vertical",
-  backgroundColor = ColorBg,
-  -- 标题栏
+  LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "match",
+  backgroundColor = colors.surface.main,
   {
-    LinearLayout,
-    layout_width = "match",
-    layout_height = "wrap",
-    orientation = "horizontal",
-    gravity = "center_vertical",
-    padding = "8dp",
-    paddingLeft = "8dp",
-    paddingRight = "8dp",
+    LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+    layout_width = "match", layout_height = "wrap", padding = "8dp",
+    iconButton("btnClose", "s_down", S.ai_close),
     {
-      MaterialButton,
-      id = "btnClose",
-      contentDescription = res.string.ai_close,
-      styleAttr = "?attr/materialIconButtonStyle",
-      layout_width = "wrap",
-      layout_height = "wrap",
-      BackgroundTintList = ColorStateList.valueOf(0),
-      icon = res.drawable("s_down"),
-      iconTint = ColorStateList.valueOf(ColorText),
-      RippleColor = ColorStateList.valueOf(ColorRipple),
-      layout_marginRight = "2dp",
-    },
-    {
-      LinearLayout,
-      orientation = "vertical",
-      layout_width = "0dp",
-      layout_weight = 1,
-      layout_height = "wrap",
-      layout_marginRight = "6dp",
+      LinearLayout, id = "sessionHeader", orientation = "horizontal", gravity = "center_vertical",
+      layout_width = "0dp", layout_weight = 1, layout_height = "wrap", minHeight = "48dp",
+      layout_marginStart = "8dp", layout_marginEnd = "8dp", clickable = true, focusable = true,
       {
-        LinearLayout,
-        orientation = "horizontal",
-        gravity = "center_vertical",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        {
-          MaterialTextView,
-          id = "aiTitle",
-          text = res.string.ai_chat,
-          textSize = "17sp", textStyle = "bold", textColor = ColorOnSurface,
-          maxLines = 1, ellipsize = "end",
-        },
-        {
-          MaterialTextView,
-          text = "  ⌄",
-          textSize = "13sp", textStyle = "bold", textColor = ColorText,
-        },
+        LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1,
+        layout_height = "wrap", importantForAccessibility = 4,
+        { MaterialTextView, id = "aiTitle", text = S.ai_chat, textSize = "17sp", textStyle = "bold",
+          textColor = ink, layout_width = "match", layout_height = "wrap", maxLines = 1, ellipsize = "end" },
+        { MaterialTextView, id = "aiProject", text = S.ai_project_unknown, textSize = "12sp", textColor = muted,
+          layout_width = "match", layout_height = "wrap", maxLines = 1, ellipsize = "end" },
       },
-      {
-        MaterialTextView,
-        id = "aiProject",
-        text = res.string.ai_project_unknown,
-        textSize = "11sp", textColor = ColorText,
-        maxLines = 1, ellipsize = "end",
-        layout_marginTop = "1dp",
-      },
+      chevron("18dp"),
     },
-    {
-      MaterialCardView,
-      id = "modelChip",
-      contentDescription = res.string.ai_cd_switch_model,
-      layout_width = "wrap",
-      layout_height = "wrap",
-      radius = "8dp", CardElevation = 0,
-      strokeWidth = "1dp", strokeColor = ColorOutline,
-      CardBackgroundColor = ColorSurfaceContainerLow,
-      layout_marginRight = "6dp",
-      {
-        MaterialTextView,
-        id = "modelLabel", text = res.string.ai_add_model,
-        textSize = "11sp", textColor = ColorPrimary,
-        padding = "6dp", paddingLeft = "10dp", paddingRight = "10dp",
-        maxLines = 1, ellipsize = "end", maxWidth = "104dp",
-      },
-    },
-    {
-      MaterialButton,
-      id = "btnSettings",
-      contentDescription = res.string.ai_cd_settings,
-      styleAttr = "?attr/materialIconButtonStyle",
-      layout_width = "wrap", layout_height = "wrap",
-      BackgroundTintList = ColorStateList.valueOf(0),
-      icon = res.drawable("ic_settings"),
-      iconTint = ColorStateList.valueOf(ColorText),
-      RippleColor = ColorStateList.valueOf(ColorRipple),
-      layout_marginRight = "2dp",
-    },
-    {
-      MaterialButton,
-      id = "btnClear",
-      contentDescription = res.string.ai_cd_new_conv,
-      styleAttr = "?attr/materialIconButtonStyle",
-      layout_width = "wrap", layout_height = "wrap",
-      BackgroundTintList = ColorStateList.valueOf(0),
-      icon = res.drawable("add"),
-      iconTint = ColorStateList.valueOf(ColorText),
-      RippleColor = ColorStateList.valueOf(ColorRipple),
-    },
+    iconButton("btnCommands", "ic_command", S.ai_cd_commands),
   },
-  { MaterialDivider, dividerColor = ColorOutline },
-  -- 任务计划置顶条（有计划时显示，点击展开完整清单）
+  { MaterialDivider, dividerColor = colors.outline.variant },
   {
-    MaterialCardView,
-    id = "planStrip",
-    visibility = 8,
-    radius = "10dp",
-    CardElevation = 0,
-    CardBackgroundColor = ColorSurface,
-    clickable = true,
-    focusable = true,
-    layout_marginLeft = "12dp",
-    layout_marginRight = "12dp",
+    MaterialCardView, id = "planStrip", visibility = GONE, radius = "12dp", cardElevation = 0, strokeWidth = 0,
+    cardBackgroundColor = colors.surface.container, clickable = true, focusable = true,
+    layout_width = "match", layout_height = "wrap", layout_marginStart = "12dp", layout_marginEnd = "12dp",
     layout_marginTop = "6dp",
     {
-      LinearLayout,
-      orientation = "horizontal",
-      gravity = "center_vertical",
-      padding = "10dp",
-      paddingLeft = "12dp",
-      paddingRight = "12dp",
-      {
-        MaterialTextView,
-        id = "planLabel",
-        text = res.string.ai_todo or res.string.ai_tool_todo or "任务计划",
-        textSize = "12sp", textStyle = "bold", textColor = ColorPrimary,
-      },
-      {
-        MaterialTextView,
-        id = "planProgress",
-        text = "",
-        textSize = "12sp", textColor = ColorText,
-        layout_marginLeft = "8dp",
-        layout_width = "0dp", layout_weight = 1,
-      },
-      {
-        MaterialTextView,
-        text = "▾",
-        textSize = "12sp", textColor = ColorText,
-      },
+      LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+      layout_width = "match", layout_height = "wrap", minHeight = "48dp", paddingStart = "12dp", paddingEnd = "12dp",
+      { MaterialTextView, id = "planLabel", textSize = "13sp", textStyle = "bold", textColor = ink },
+      { MaterialTextView, id = "planProgress", textSize = "12sp", textColor = muted,
+        layout_marginStart = "8dp", layout_width = "0dp", layout_weight = 1 },
+      chevron("16dp"),
     },
   },
-  -- 消息列表（FrameLayout 包裹以承载“跳到最新”悬浮按钮）
   {
-    FrameLayout,
-    layout_width = "match",
-    layout_height = "0dp",
-    layout_weight = 1,
-    {
-      RecyclerView,
-      id = "msgRecycler",
-      layout_width = "match",
-      layout_height = "match",
-      padding = "12dp",
-      paddingBottom = "4dp",
-      clipToPadding = false,
-    },
-    {
-      MaterialButton,
-      id = "btnJumpLatest",
-      contentDescription = res.string.ai_jump_latest,
-      styleAttr = "?attr/materialIconButtonStyle",
-      layout_width = "wrap",
-      layout_height = "wrap",
-      layout_gravity = "bottom|end",
-      layout_marginEnd = "16dp",
-      layout_marginBottom = "16dp",
-      visibility = 8,
-      BackgroundTintList = ColorStateList.valueOf(ColorPrimaryContainer),
-      icon = res.drawable("s_down"),
-      iconTint = ColorStateList.valueOf(ColorOnPrimaryContainer),
-      RippleColor = ColorStateList.valueOf(ColorRipple),
-    },
+    FrameLayout, layout_width = "match", layout_height = "0dp", layout_weight = 1,
+    { RecyclerView, id = "msgRecycler", layout_width = "match", layout_height = "match",
+      padding = "12dp", paddingBottom = "4dp", clipToPadding = false },
+    iconButton("btnJumpLatest", "s_down", S.ai_jump_latest, "tonal", {
+      layout_gravity = "bottom|end", layout_marginEnd = "16dp", layout_marginBottom = "12dp", visibility = GONE,
+    }),
   },
-  { MaterialDivider, dividerColor = ColorOutline },
-  -- 输入区域
+  { MaterialDivider, dividerColor = colors.outline.variant },
   {
-    LinearLayout,
-    layout_width = "match",
-    layout_height = "wrap",
-    orientation = "vertical",
-    padding = "12dp",
-    paddingTop = "8dp",
+    LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    paddingStart = "12dp", paddingEnd = "12dp", paddingTop = "4dp", paddingBottom = "8dp",
     {
-      -- 编辑器上下文指示：点击预览 / 本次跳过
-      MaterialTextView,
-      id = "ctxChip",
-      visibility = 8,
-      textSize = "11sp",
-      textColor = ColorText,
-      padding = "4dp",
-      paddingLeft = "8dp",
-      paddingRight = "8dp",
-      clickable = true,
-      focusable = true,
+      LinearLayout, id = "loadingBar", orientation = "horizontal", gravity = "center_vertical",
+      layout_width = "match", layout_height = "wrap", visibility = GONE, paddingTop = "4dp",
+      { ProgressBar, id = "statusProgress", layout_width = "16dp", layout_height = "16dp",
+        indeterminate = true, indeterminateTintList = ColorStateList.valueOf(primary),
+        layout_marginEnd = "8dp", importantForAccessibility = 2 },
+      { MaterialTextView, id = "loadingText", textSize = "13sp", textColor = muted,
+        accessibilityLiveRegion = 1, layout_width = "0dp", layout_weight = 1, layout_height = "wrap" },
     },
     {
-      LinearLayout,
-      layout_width = "match",
-      layout_height = "wrap",
-      orientation = "horizontal",
-      gravity = "center_vertical",
-      {
-        MaterialCardView,
-        radius = "24dp",
-        CardElevation = 0,
-        strokeWidth = "0dp",
-        CardBackgroundColor = ColorSurfaceContainerHigh,
-        layout_width = "0dp",
-        layout_weight = 1,
-        layout_height = "wrap",
-        {
-          EditText,
-          id = "msgInput",
-          layout_width = "match",
-          layout_height = "wrap",
-          minHeight = "46dp",
-          hint = res.string.ai_input_hint,
-          textSize = "14sp",
-          textColor = ColorOnSurface,
-          hintTextColor = ColorText,
-          background = 0,
-          padding = "12dp",
-          paddingLeft = "16dp",
-          paddingRight = "16dp",
-          inputType = "textCapWords|textMultiLine",
-        },
-      },
-      {
-        MaterialButton,
-        id = "btnCommands",
-        contentDescription = res.string.ai_cd_commands,
-        styleAttr = "?attr/materialIconButtonStyle",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        layout_marginLeft = "6dp",
-        BackgroundTintList = ColorStateList.valueOf(0),
-        icon = res.drawable("ic_command"),
-        iconTint = ColorStateList.valueOf(ColorText),
-        RippleColor = ColorStateList.valueOf(ColorRipple),
-      },
-      {
-        MaterialButton,
-        id = "btnSend",
-        contentDescription = res.string.ai_cd_send,
-        styleAttr = "?attr/materialIconButtonStyle",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        layout_marginLeft = "6dp",
-        BackgroundTintList = ColorStateList.valueOf(ColorPrimary),
-        icon = res.drawable("ic_send"),
-        iconTint = ColorStateList.valueOf(ColorOnPrimary),
-        RippleColor = ColorStateList.valueOf(ColorRipple),
-      },
-      {
-        MaterialButton,
-        id = "btnStop",
-        contentDescription = res.string.ai_cd_stop,
-        styleAttr = "?attr/materialIconButtonStyle",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        layout_marginLeft = "6dp",
-        visibility = 8,
-        BackgroundTintList = ColorStateList.valueOf(ColorErrorContainer),
-        icon = res.drawable("ic_stop"),
-        iconTint = ColorStateList.valueOf(ColorOnErrorContainer),
-        strokeWidth = "0dp",
-      },
+      LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+      layout_width = "match", layout_height = "wrap",
+      UI.button { id = "modelChip", text = S.ai_add_model, variant = "tonal", props = {
+        textSize = "12sp", maxLines = 1, ellipsize = "end", layout_width = "0dp", layout_weight = 1,
+      } },
+      UI.button { id = "ctxChip", variant = "tonal", props = {
+        visibility = GONE, textSize = "12sp", maxLines = 1, ellipsize = "end",
+        layout_width = "0dp", layout_weight = 1, layout_marginStart = "8dp",
+      } },
     },
     {
-      LinearLayout,
-      id = "loadingBar",
-      layout_width = "match",
-      layout_height = "wrap",
-      orientation = "horizontal",
-      gravity = "center_vertical",
-      paddingTop = "6dp",
-      visibility = 8,
+      LinearLayout, orientation = "horizontal", gravity = "bottom",
+      layout_width = "match", layout_height = "wrap",
       {
-        ProgressBar,
-        layout_width = "14dp",
-        layout_height = "14dp",
-        indeterminate = true,
-        indeterminateTintList = ColorStateList.valueOf(ColorPrimary),
+        MaterialCardView, radius = "16dp", cardElevation = 0, strokeWidth = 0,
+        cardBackgroundColor = colors.surface.containerHigh, layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+        { EditText, id = "msgInput", layout_width = "match", layout_height = "wrap", minHeight = "48dp",
+          hint = S.ai_input_hint, textSize = "14sp", textColor = ink, hintTextColor = muted, background = 0,
+          padding = "12dp", paddingStart = "16dp", paddingEnd = "16dp", inputType = "textCapWords|textMultiLine" },
       },
-      {
-        MaterialTextView,
-        id = "loadingText",
-        text = res.string.ai_generating,
-        textSize = "12sp",
-        textColor = ColorText,
-        layout_marginLeft = "6dp",
-        layout_width = "0dp",
-        layout_weight = 1,
-      },
-      {
-        MaterialTextView,
-        id = "ctxUsage",
-        text = "",
-        textSize = "11sp",
-        textColor = ColorText,
-        layout_marginLeft = "8dp",
-      },
+      iconButton("btnSend", "ic_send", S.ai_cd_send, "filled", { layout_marginStart = "8dp" }),
+      iconButton("btnStop", "ic_stop", S.ai_cd_stop, "tonal", {
+        layout_marginStart = "8dp", visibility = GONE,
+        backgroundTintList = ColorStateList.valueOf(colors.error.container),
+        iconTint = ColorStateList.valueOf(colors.error.onContainer),
+      }),
     },
   },
 }

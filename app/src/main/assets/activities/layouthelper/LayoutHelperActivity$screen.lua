@@ -21,6 +21,7 @@ local Adapter = bind "com.androlua.adapter.LuaRecyclerAdapter"
 local WindowParams = bind "android.view.WindowManager$LayoutParams"
 local UI = require "mods.ui.Components"
 local Rows = require "activities.home.HomeRows"
+local Copy = require "activities.layouthelper.LayoutHelperStrings"
 local appRes = res -- the preview may replace the global res with the project's resources
 local S = appRes.string
 local VISIBLE, INVISIBLE, GONE = 0, 4, 8
@@ -36,9 +37,9 @@ local function column(...)
   return { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap", ... }
 end
 
-local function text(value, color, title)
-  return { Text, text = value, textColor = color, textSize = title and "16sp" or "14sp",
-    textStyle = title and "bold" or "normal", layout_width = "match", layout_height = "wrap" }
+local function text(value, color, emphasis)
+  return { Text, text = value, textColor = color, textSize = "14sp",
+    textStyle = emphasis and "bold" or "normal", layout_width = "match", layout_height = "wrap" }
 end
 
 local function notice(value, color)
@@ -73,6 +74,11 @@ local advancedLabels = {
   checkable = S.layout_helper_prop_checkable,
 }
 
+local commonGroups = {
+  text = "content", hint = "content", src = "content",
+  layout_width = "sizing", layout_height = "sizing", padding = "sizing", layout_margin = "sizing",
+}
+
 local function propertyLabel(property)
   return propertyLabels[property.name] or advancedLabels[property.name] or property.name
 end
@@ -97,7 +103,7 @@ end
 
 local propertyFields = { "name", "kind", "value", "enabled", "unit", "flags", "readOnly", "stringResource" }
 local nodeFields = {
-  "path", "label", "id", "depth", "editable", "canAdd", "canRemove", "canMoveUp", "canMoveDown", "canCopy", "line", "absolute",
+  "path", "label", "id", "depth", "editable", "canEdit", "canAdd", "canRemove", "canMoveUp", "canMoveDown", "canCopy", "line", "absolute",
 }
 local treeFields = { "label", "id", "depth", "editable", "picked", "branch", "collapsed" }
 local inputTypes = { integer = 0x1002, number = 0x3002, text = 0x20001 }
@@ -176,17 +182,18 @@ function Screen.new(handlers)
   local density = activity.getResources().getDisplayMetrics().density
   local dp = function(value) return math.floor(value * density + 0.5) end
   local state = { nodes = {}, properties = {} }
-  local canvas, dynamicConfirm, modal, field, submitting, reviewAction
+  local canvas, dynamicConfirm, modal, field, submitting, reviewAction, draftAction
+  local draftIssue
   local treeOpen, extraProperties, geometry = false, false, nil
   local treeSearch = ui.treeSearch.getEditText()
   local keyboard = activity.getSystemService(activity.INPUT_METHOD_SERVICE)
   local pendingPropertyScroll, transformControls
   local propertyAnchors = {}
-  local renderProperties, finishValue
+  local renderProperties
   local splitKey = "layout_helper_canvas_ratio"
-  local savedRatio = tonumber(tostring(this.getSharedData(splitKey, "0.55")))
-  local ratio = savedRatio and savedRatio >= 0 and savedRatio <= 1 and savedRatio or 0.55
-  local splitterHeight, minCanvas, minInspector = dp(48), dp(112), dp(148)
+  local savedRatio = tonumber(tostring(this.getSharedData(splitKey, "0.64")))
+  local ratio = savedRatio and savedRatio >= 0 and savedRatio <= 1 and savedRatio or 0.64
+  local splitterHeight, minCanvas, minInspector = dp(48), dp(128), dp(168)
   local splitSpace, canvasHeight, splitterDrag = nil, nil, nil
   local touchSlop = ViewConfiguration.get(activity).getScaledTouchSlop()
   local ime = InsetType.ime()
@@ -195,9 +202,12 @@ function Screen.new(handlers)
     return state.selected and state.selected.path
   end
 
-  local function selectNode(path)
-    if selectedPath() ~= path then handlers.select(path) end
-    return selectedPath() == path
+  local function hasPendingInput()
+    return field ~= nil and (field.failed or tostring(field.input.getText()) ~= field.original)
+  end
+
+  local function canEditPreview()
+    return not state.draftLocked and state.canRebuild ~= false
   end
 
   local function clampSplit(pixels, space)
@@ -207,22 +217,27 @@ function Screen.new(handlers)
   local function syncGeometry()
     local width, height = root.getWidth(), root.getHeight()
     local insets = ViewCompat.getRootWindowInsets(root)
-    local keyboardVisible = insets and insets.isVisible(ime)
-    local hideBars = state.editing and keyboardVisible and height > 0 and height < dp(250)
-    local wide = state.editing and not hideBars and width >= dp(640)
+    local keyboardVisible = insets and insets.isVisible(ime) == true
+    local propertiesNeeded = treeOpen or field ~= nil
+    local panelOnly = state.editing and keyboardVisible and propertiesNeeded and height > 0 and height < dp(360)
+    local wide = state.editing and not panelOnly and width >= dp(640)
     local splitSize = ui.workspace.getHeight() - (keyboardVisible and 0 or splitterHeight)
-    local stacked = state.editing and not wide and splitSize >= minCanvas + minInspector
+    local stacked = state.editing and not wide and not panelOnly and splitSize >= minCanvas + minInspector
     splitSpace = stacked and not keyboardVisible and splitSize or nil
     if splitterDrag and splitSpace ~= splitterDrag.space then
       ratio, splitterDrag = splitterDrag.original, nil
     end
 
-    local showCanvas = not state.editing or wide or stacked
-    show(ui.modeBar, canvas ~= nil and not hideBars)
-    show(ui.paneBar, not hideBars)
-    show(ui.actions, not hideBars and (state.editing or state.dirty))
-    show(ui.canvas, showCanvas)
+    local onlyInspector = state.editing and not wide and not stacked and propertiesNeeded
+    show(ui.modeBar, canvas ~= nil and not panelOnly)
+    show(ui.modeHint, canvas ~= nil and not state.editing and not keyboardVisible and height >= dp(300))
+    show(ui.paneBar, not panelOnly)
+    local history = state.editing or state.canUndo == true or state.canRedo == true
+    show(ui.actionButtons, canvas ~= nil and (history or state.dirty == true))
+    show(ui.actions, not panelOnly and (draftIssue ~= nil or (canvas ~= nil and (history or state.dirty == true))))
+    show(ui.canvas, not onlyInspector)
     show(ui.splitter, splitSpace ~= nil and canvas ~= nil)
+    show(ui.wideDivider, wide)
     show(ui.inspector, state.editing)
 
     local mode, size = "single", 0
@@ -231,6 +246,8 @@ function Screen.new(handlers)
     elseif stacked then
       local preferred = keyboardVisible and math.min(ratio, 0.35) or ratio
       mode, size = "stacked", clampSplit(math.floor(splitSize * preferred + 0.5), splitSize)
+    elseif state.editing and not onlyInspector then
+      mode, size = "compact", math.floor(ui.workspace.getHeight() * 0.60)
     end
     canvasHeight = mode == "stacked" and size or nil
     if geometry and geometry.mode == mode and geometry.size == size then return end
@@ -242,7 +259,7 @@ function Screen.new(handlers)
       ui.canvas.setLayoutParams(Linear.LayoutParams(0, MATCH, 1))
       ui.inspector.setLayoutParams(Linear.LayoutParams(size, MATCH))
     else
-      ui.canvas.setLayoutParams(stacked and Linear.LayoutParams(MATCH, size) or Linear.LayoutParams(MATCH, 0, 1))
+      ui.canvas.setLayoutParams(mode == "single" and Linear.LayoutParams(MATCH, 0, 1) or Linear.LayoutParams(MATCH, size))
       ui.inspector.setLayoutParams(Linear.LayoutParams(MATCH, 0, 1))
     end
   end
@@ -254,9 +271,9 @@ function Screen.new(handlers)
   ui.splitter.onClick = function()
     if not splitSpace then return end
     -- Keyboard and accessibility clicks can cycle through the same split without dragging.
-    if ratio > 0.66 then ratio = 0.38
-    elseif ratio < 0.48 then ratio = 0.55
-    else ratio = 0.72 end
+    if ratio > 0.68 then ratio = 0.45
+    elseif ratio < 0.54 then ratio = 0.64
+    else ratio = 0.74 end
     syncGeometry()
     persistSplit()
   end
@@ -289,6 +306,7 @@ function Screen.new(handlers)
   end)
 
   local function styleTab(button, selected)
+    if button.isSelected() ~= selected then button.setIcon(selected and appRes.drawable("check") or nil) end
     button.setSelected(selected)
     button.setBackgroundTintList(selected and activeTone or idleTone)
     button.setTextColor(selected and onSecondaryTone or ink)
@@ -300,15 +318,20 @@ function Screen.new(handlers)
     local hasLayout = state.editing or canvas ~= nil or #state.nodes > 0
     ui.edit.setEnabled(hasLayout)
     ui.edit.setAlpha(hasLayout and 1 or 0.38)
-    ui.undo.setEnabled(state.canUndo == true)
-    ui.redo.setEnabled(state.canRedo == true)
-    local hasChanges = state.dirty == true or field ~= nil
-    ui.save.setEnabled(hasChanges)
-    if reviewAction then reviewAction.setVisible(hasChanges) end
+    local canChange, hasChanges = not state.draftLocked, state.dirty == true
+    ui.undo.setEnabled(canChange and state.canUndo == true)
+    ui.redo.setEnabled(canChange and state.canRedo == true)
+    local hasCandidate = canChange and hasChanges
+    show(ui.save, handlers.canSave == true and hasCandidate)
+    show(ui.copySource, handlers.canSave ~= true and hasCandidate)
+    local status = hasCandidate and (handlers.canSave and Copy.sourcePending or Copy.copyPending) or draftIssue
+    ui.sourceStatus.setText(status or "")
+    show(ui.sourceStatus, status ~= nil)
+    if reviewAction then reviewAction.setVisible(hasCandidate) end
+    if draftAction then draftAction.setVisible(draftIssue ~= nil) end
     local showDynamic = not canvas and dynamicConfirm ~= nil
     show(ui.dynamicPreview, showDynamic)
-    show(ui.notice, not state.editing and not showDynamic and (not canvas or state.canEdit == false)
-      and state.note and state.note ~= "")
+    show(ui.notice, not showDynamic and not canvas and state.note ~= nil and state.note ~= "")
     syncGeometry()
   end
 
@@ -358,26 +381,64 @@ function Screen.new(handlers)
     syncToolbar()
   end
 
-  finishValue = function(explicit)
-    local pending = field
-    if not pending then return true end
-    local raw = tostring(pending.input.getText())
-    if not explicit and raw == pending.original then
-      closeField()
-      return true
+  local function revealField(pending)
+    ui.propertyScroll.post(function()
+      if field == pending and pending.view.getParent() == ui.properties then
+        local top = pending.view.getTop()
+        if pending.failed and pending.error.getHeight() > 0 then
+          local errorTop = top + pending.error.getTop()
+          local bottom = errorTop + pending.error.getHeight()
+          top = math.max(top, math.min(errorTop, bottom - ui.propertyScroll.getHeight() + dp(8)))
+        end
+        ui.propertyScroll.scrollTo(0, top)
+      end
+    end)
+  end
+
+  local function showFieldError(pending, message)
+    pending.failed = true
+    pending.error.setText(message)
+    show(pending.error, true)
+    if treeOpen then setPane(false) end
+    revealField(pending)
+  end
+
+  local function leaveField()
+    if hasPendingInput() then
+      if field.failed then revealField(field) else showFieldError(field, Copy.resolveInput) end
+      return false
     end
-    -- A canvas tap can change the selection while a value is open. Keep the
-    -- field and select its original widget before passing a change to the host.
-    if not selectNode(pending.path) then return false end
-    show(pending.error, false)
+    closeField()
+    return true
+  end
+
+  local function selectTarget(path)
+    if not leaveField() then return false end
+    if selectedPath() ~= path then handlers.select(path) end
+    return selectedPath() == path
+  end
+
+  function screen.selectWidget(path)
+    if not state.editing or not selectTarget(path) then return false end
+    setPane(false)
+    return true
+  end
+
+  local function applyField()
+    local pending = field
+    if not pending or submitting then return end
+    local raw = tostring(pending.input.getText())
+    if selectedPath() ~= pending.path or not state.editing then
+      showFieldError(pending, Copy.applyPreviewFailed)
+      return
+    end
     pending.failed = false
     submitting = pending
     local value = pending.numeric and (tonumber(raw) or raw) or raw
     local accepted = handlers.change(pending.name, value)
     submitting = nil
-    if pending.failed or accepted == false then return false end
-    closeField()
-    return true
+    if pending.failed then return end
+    if accepted then closeField() else showFieldError(pending, Copy.applyPreviewFailed) end
   end
 
   local function showField(path, property, draft)
@@ -400,8 +461,13 @@ function Screen.new(handlers)
       { Text, id = "error", visibility = GONE, textColor = errorColor, textSize = "14sp",
         layout_width = "match", layout_height = "wrap", accessibilityLiveRegion = 1, paddingTop = "4dp" },
       { Linear, orientation = "horizontal", gravity = "end", layout_width = "match", layout_height = "wrap",
-        UI.button { id = "cancel", text = S.layout_helper_cancel_value, variant = "text" },
-        UI.button { id = "set", text = S.layout_helper_set_value, variant = "tonal", props = { layout_marginStart = "8dp" } },
+        UI.button { id = "cancel", text = S.layout_helper_cancel_value, variant = "text", props = {
+          layout_width = "0dp", layout_weight = 1, paddingStart = "8dp", paddingEnd = "8dp", singleLine = false,
+        } },
+        UI.button { id = "set", text = Copy.applyPreview, variant = "tonal", props = {
+          layout_width = "0dp", layout_weight = 2, layout_marginStart = "8dp",
+          paddingStart = "8dp", paddingEnd = "8dp", singleLine = false,
+        } },
       })
     form.paddingTop, form.paddingBottom = "8dp", "8dp"
     local content = loadlayout(form, binding)
@@ -419,13 +485,23 @@ function Screen.new(handlers)
     end
     local pending = { path = path, name = property.name, original = initial, numeric = numeric,
       view = content, input = binding.input, error = binding.error }
+    binding.error.addOnLayoutChangeListener(luajava.createProxy("android.view.View$OnLayoutChangeListener", {
+      onLayoutChange = function()
+        if field == pending and pending.failed then revealField(pending) end
+      end,
+    }))
     field = pending
+    if draft and type(draft.error) == "string" and draft.error ~= "" then
+      pending.failed = true
+      pending.error.setText(draft.error)
+      show(pending.error, true)
+    end
     binding.cancel.onClick = closeField
-    binding.set.onClick = function() finishValue(true) end
+    binding.set.onClick = applyField
     if not multiline then
       binding.input.setOnEditorActionListener(function(_, action)
         if action ~= 6 then return false end
-        finishValue(true)
+        applyField()
         return true
       end)
     end
@@ -434,6 +510,7 @@ function Screen.new(handlers)
     syncToolbar()
     if not draft then
       binding.input.requestFocus()
+      revealField(pending)
       binding.input.post(function()
         if field == pending and keyboard and binding.input.hasFocus() then keyboard.showSoftInput(binding.input, 0) end
       end)
@@ -442,11 +519,11 @@ function Screen.new(handlers)
   end
 
   local function openField(path, property)
-    if finishValue() and selectNode(path) then showField(path, property) end
+    if selectTarget(path) then showField(path, property) end
   end
 
   local function chooseValue(path, property)
-    if not finishValue() or not selectNode(path) then return end
+    if not selectTarget(path) then return end
     local anchor = propertyAnchors[property.name]
     if not anchor then return end
     local menu = PopupMenu(activity, anchor)
@@ -456,7 +533,7 @@ function Screen.new(handlers)
       item.setChecked(value == property.value)
       item.onMenuItemClick = function()
         anchor.post(function()
-          if selectedPath() == path then handlers.change(property.name, value) end
+          if state.editing and selectedPath() == path and leaveField() then handlers.change(property.name, value) end
         end)
         return true
       end
@@ -473,7 +550,7 @@ function Screen.new(handlers)
   end
 
   local function chooseFlags(path, property)
-    if not finishValue() or not selectNode(path) then return end
+    if not selectTarget(path) then return end
     local choices = property.choices
     local tokens, initial, checked = {}, {}, {}
     if type(property.value) == "string" then
@@ -500,8 +577,8 @@ function Screen.new(handlers)
           end
         end
       end)
-      .setPositiveButton(S.layout_helper_set_value, function()
-        if not state.editing or selectedPath() ~= path then return end
+      .setPositiveButton(Copy.applyPreview, function()
+        if not state.editing or selectedPath() ~= path or not leaveField() then return end
         local values, changed = {}, false
         for index, choice in ipairs(choices) do
           changed = changed or checked[index] ~= initial[index]
@@ -520,7 +597,7 @@ function Screen.new(handlers)
 
   local function propertyRow(property, node)
     local hasChoices = property.flags == true or property.kind == "enum"
-    local available = node.editable and property.enabled
+    local available = canEditPreview() and node.editable and property.enabled
       and (not hasChoices or #(property.choices or {}) > 0)
     local canSwitch = available and property.kind == "boolean" and type(property.value) == "boolean"
     local linked = not available and property.stringResource and type(handlers.openString) == "function"
@@ -565,7 +642,7 @@ function Screen.new(handlers)
     local view = loadlayout(body, binding)
     if canSwitch then
       local function onToggle(_, checked)
-        if finishValue() and selectNode(node.path) then
+        if selectTarget(node.path) then
           local previous = state
           handlers.change(name, checked)
           if state ~= previous then return end
@@ -577,7 +654,7 @@ function Screen.new(handlers)
       binding.toggle.setOnCheckedChangeListener(onToggle)
     elseif linked then
       binding.editValue.onClick = function()
-        if finishValue() and selectNode(node.path) then handlers.openString(name) end
+        if selectTarget(node.path) then handlers.openString(name) end
       end
     elseif available then
       propertyAnchors[name] = binding.editValue
@@ -589,7 +666,7 @@ function Screen.new(handlers)
     end
     if binding.reset then
       binding.reset.onClick = function()
-        if finishValue() and selectNode(node.path) then handlers.reset(name) end
+        if selectTarget(node.path) then handlers.reset(name) end
       end
     end
     return view
@@ -597,7 +674,7 @@ function Screen.new(handlers)
 
   local function structureReady(path, action)
     return state.editing and selectedPath() == path and type(handlers.structure) == "function"
-      and finishValue() and selectNode(path) and allowed(state.selected, action)
+      and selectTarget(path) and allowed(state.selected, action)
   end
 
   local function chooseChild(path)
@@ -653,11 +730,11 @@ function Screen.new(handlers)
   local function structureTools(node)
     if type(handlers.structure) ~= "function" then return end
     local row, actions, binding = toolRow(), {}, {}
-    local canAdd = allowed(node, "add")
+    local canAdd = canEditPreview() and allowed(node, "add")
     if canAdd then row[#row + 1] = toolButton("add", S.layout_helper_add_child, "tonal") end
     for _, entry in ipairs(nodeActions) do
       local action, label = entry[1], S[entry[2]]
-      if allowed(node, action) then
+      if allowed(node, action) and (canEditPreview() or action == "copy" or action == "source") then
         actions[#actions + 1] = { action, action == "source" and label:format(node.line) or label }
       end
     end
@@ -705,7 +782,7 @@ function Screen.new(handlers)
   end
 
   local function transformTools(node)
-    if node.absolute ~= true or type(handlers.transform) ~= "function" then return end
+    if not canEditPreview() or node.absolute ~= true or type(handlers.transform) ~= "function" then return end
     local row, binding = toolRow(), {}
     row[2] = toolButton("move", S.layout_helper_transform_move, "tonal")
     if canResize() then row[3] = toolButton("resize", S.layout_helper_transform_resize, "tonal", true) end
@@ -713,7 +790,7 @@ function Screen.new(handlers)
     hint.id = "hint"
     local view = loadlayout(column(row, hint), binding)
     local function toggle(mode)
-      if not state.editing or selectedPath() ~= node.path or not finishValue() or not selectNode(node.path)
+      if not state.editing or selectedPath() ~= node.path or not selectTarget(node.path)
           or state.selected.absolute ~= true then return end
       local nextMode
       if state.transform ~= mode then
@@ -735,54 +812,67 @@ function Screen.new(handlers)
     ui.properties.removeAllViews()
     local node = state.selected
     if not node then
-      if state.note then ui.properties.addView(loadlayout(notice(state.note, muted), {})) end
+      ui.properties.addView(loadlayout(notice(state.note or S.layout_helper_select, muted), {}))
       return
     end
 
-    local id = nodeId(node)
-    local title = text(node.label, ink, true)
-    title.textSize = "18sp"
-    if not id then title.paddingBottom = "12dp" end
-    local heading = loadlayout(title, {})
-    ViewCompat.setAccessibilityHeading(heading, true)
-    ui.properties.addView(heading)
-    if id then ui.properties.addView(loadlayout(notice(id, muted), {})) end
-    local structure = structureTools(node)
-    if structure then ui.properties.addView(structure) end
-    local transform = transformTools(node)
-    if transform then ui.properties.addView(transform) end
-    if state.note then
-      ui.properties.addView(loadlayout(notice(state.note, muted), {}))
-    elseif #state.properties == 0 then
-      ui.properties.addView(loadlayout(notice(S.layout_helper_no_properties, muted), {}))
+    local function heading(label, size, spacing)
+      local title = text(label, ink, true)
+      title.textSize, title.paddingTop = size, spacing
+      local view = loadlayout(title, {})
+      ViewCompat.setAccessibilityHeading(view, true)
+      ui.properties.addView(view)
     end
 
-    local extra = {}
+    heading(node.label, "18sp")
+    local capability = node.canCopy and Copy.inspectCopy or Copy.inspect
+    if canEditPreview() and node.canEdit then
+      capability = handlers.canSave and Copy.writable or Copy.previewOnly
+    end
+    ui.properties.addView(loadlayout(text(nodeId(node) or S.layout_helper_no_id, muted), {}))
+    ui.properties.addView(loadlayout(text(capability, muted), {}))
+    if state.note or #state.properties == 0 then
+      ui.properties.addView(loadlayout(notice(state.note or S.layout_helper_no_properties, muted), {}))
+    end
+
     local function addProperty(property)
       local editing = field and field.path == node.path and field.name == property.name
       ui.properties.addView(editing and field.view or propertyRow(property, node))
     end
+    local groups = { content = {}, sizing = {}, advanced = {} }
     for _, property in ipairs(state.properties) do
-      if propertyLabels[property.name] or property.value ~= nil then addProperty(property)
-      else extra[#extra + 1] = property end
+      local group = groups[commonGroups[property.name] or "advanced"]
+      group[#group + 1] = property
     end
-    if #extra == 0 then return end
-    local binding = {}
-    local toggle = loadlayout(UI.button {
-      id = "toggle", variant = "text",
-      text = extraProperties and S.layout_helper_fewer_properties or S.layout_helper_more_properties,
-      props = { layout_marginTop = "4dp" },
-    }, binding)
-    binding.toggle.onClick = function()
-      if finishValue() then
-        extraProperties = not extraProperties
-        renderProperties()
+    for _, name in ipairs({ "content", "sizing" }) do
+      local properties = groups[name]
+      if #properties > 0 then
+        heading(Copy[name], "14sp", "12dp")
+        for _, property in ipairs(properties) do addProperty(property) end
       end
     end
-    ui.properties.addView(toggle)
-    for _, property in ipairs(extra) do
-      if extraProperties or (field and field.path == node.path and field.name == property.name) then addProperty(property) end
+    if #groups.advanced > 0 then
+      local binding = {}
+      local toggle = loadlayout(UI.button {
+        id = "toggle", variant = "text", text = extraProperties and Copy.hideAdvanced or Copy.advanced,
+        props = { layout_width = "match", gravity = "start|center_vertical", singleLine = false },
+      }, binding)
+      binding.toggle.onClick = function()
+        if leaveField() then
+          extraProperties = not extraProperties
+          renderProperties()
+        end
+      end
+      ui.properties.addView(toggle)
+      for _, property in ipairs(groups.advanced) do
+        if extraProperties or (field and field.path == node.path and field.name == property.name) then addProperty(property) end
+      end
     end
+
+    local structure = structureTools(node)
+    if structure then ui.properties.addView(structure) end
+    local transform = transformTools(node)
+    if transform then ui.properties.addView(transform) end
   end
 
   local treeData, collapsedNodes, query = {}, {}, ""
@@ -838,10 +928,7 @@ function Screen.new(handlers)
       show(row.meta, meta ~= "")
       if depth <= 6 then details[#details + 1] = level end
       row.row.setContentDescription(item.label .. ", " .. table.concat(details, ", "))
-      row.row.setOnClickListener(function()
-        if not finishValue() then return end
-        if selectNode(item.path) then setPane(false) end
-      end)
+      row.row.setOnClickListener(function() screen.selectWidget(item.path) end)
     else
       row.row.setContentDescription(nil)
       row.row.setOnClickListener(nil)
@@ -880,7 +967,8 @@ function Screen.new(handlers)
         local branch = not searching and nextNode ~= nil and (nextNode.depth or 0) > depth
         local folded = branch and collapsedNodes[node.path] == true
         items[#items + 1] = { path = node.path, label = node.label, id = node.id, depth = depth,
-          editable = node.canEdit, picked = node.path == selectedPath(), branch = branch, collapsed = folded }
+          editable = node.canEdit and not state.draftLocked,
+          picked = node.path == selectedPath(), branch = branch, collapsed = folded }
         if folded then hiddenDepth = depth end
       end
     end
@@ -909,29 +997,41 @@ function Screen.new(handlers)
     syncToolbar()
   end
 
+  function screen.canTransformCanvas()
+    return canEditPreview() and leaveField()
+  end
+
   function screen.ensureMounted()
     if not root.getParent() then activity.setContentView(root) end
   end
 
-  function screen.showDynamicPreview(message, confirm)
+  function screen.showDynamicPreview(message, confirm, retry)
     dynamicConfirm = type(confirm) == "function" and confirm or nil
     local detail = message and tostring(message) or ""
     if detail == S.layout_helper_dynamic_warning then detail = "" end
+    ui.runDynamic.setText(retry and Copy.retryPreview or S.layout_helper_run_dynamic)
     ui.dynamicDetail.setText(detail)
     show(ui.dynamicDetail, detail ~= "")
+    syncToolbar()
+  end
+
+  function screen.setDraftIssue(message)
+    draftIssue = message
     syncToolbar()
   end
 
   function screen.update(nextState)
     local last = state
     state = nextState
+    draftIssue = state.draftIssue
     if last.editing and not state.editing and treeOpen then closeTreeKeyboard() end
     local lastPath = last.selected and last.selected.path
     local changedPath = lastPath ~= selectedPath()
     if changedPath then pendingPropertyScroll, extraProperties = nil, false end
     local changedNode = last.selected ~= state.selected
       and (not last.selected or not state.selected or not Rows.same(last.selected, state.selected, nodeFields))
-    if state.editing and (not last.editing or changedNode or last.note ~= state.note
+    if state.editing and not submitting and (not last.editing or changedNode or last.note ~= state.note
+        or last.draftLocked ~= state.draftLocked or last.canRebuild ~= state.canRebuild
         or not sameProperties(last.properties, state.properties)) then
       if changedPath then ui.propertyScroll.scrollTo(0, 0) end
       renderProperties()
@@ -946,11 +1046,12 @@ function Screen.new(handlers)
   function screen.getDraft()
     local draft = { treeOpen = treeOpen, extraProperties = extraProperties,
       propertyScrollY = pendingPropertyScroll or math.max(0, ui.propertyScroll.getScrollY()) }
-    if field then
+    if hasPendingInput() then
       local start, stop = field.input.getSelectionStart(), field.input.getSelectionEnd()
       draft.field = {
         path = field.path, name = field.name, text = tostring(field.input.getText()), original = field.original,
         selectionStart = start >= 0 and start or nil, selectionEnd = stop >= 0 and stop or nil,
+        error = field.failed and tostring(field.error.getText()) or nil,
       }
     end
     return draft
@@ -981,19 +1082,19 @@ function Screen.new(handlers)
         if state.editing then renderProperties() end
       end
       pendingPropertyScroll = isOffset(record.propertyScrollY) and record.propertyScrollY or nil
-      setPane(record.treeOpen == true)
+      setPane(record.treeOpen == true and not field)
       return true
     end)
     if not ok then field, pendingPropertyScroll = nil, nil end
     return ok and restored
   end
 
-  function screen.hasUnappliedChanges()
-    return state.dirty == true or (field ~= nil and tostring(field.input.getText()) ~= field.original)
+  function screen.hasUnsavedChanges()
+    return state.dirty == true or hasPendingInput()
   end
 
-  function screen.review(changes, confirm)
-    local body = column(notice(S.layout_helper_review_count:format(#changes), muted))
+  function screen.review(changes)
+    local body = column(notice(Copy.reviewCount:format(#changes), muted))
     body.paddingStart, body.paddingEnd = "24dp", "24dp"
     body.paddingTop, body.paddingBottom = "8dp", "8dp"
     for _, change in ipairs(changes) do
@@ -1012,23 +1113,14 @@ function Screen.new(handlers)
       body[#body + 1] = section
     end
     local content = loadlayout({ Scroll, layout_width = "match", layout_height = "wrap", body }, {})
-    local builder = Dialog(activity).setTitle(S.layout_helper_review).setView(content)
-      .setNegativeButton(S.layout_helper_keep_editing, nil)
-    if #changes > 0 then
-      builder.setPositiveButton(handlers.saveText, function(dialog)
-        dialog.dismiss()
-        confirm()
-      end)
-    end
-    present(builder)
+    present(Dialog(activity).setTitle(S.layout_helper_review).setView(content)
+      .setPositiveButton(android.R.string.ok, nil))
   end
 
   function screen.error(message)
     message = tostring(message)
     if submitting then
-      submitting.failed = true
-      submitting.error.setText(message)
-      show(submitting.error, true)
+      showFieldError(submitting, message)
       return
     end
     present(Dialog(activity).setTitle(S.layout_helper).setMessage(message).setPositiveButton(android.R.string.ok, nil))
@@ -1036,26 +1128,38 @@ function Screen.new(handlers)
 
   function screen.addMenu(menu)
     reviewAction = menu.add(S.layout_helper_review)
-    reviewAction.setVisible(state.dirty == true or field ~= nil)
+    reviewAction.setVisible(state.dirty == true and not state.draftLocked)
     reviewAction.onMenuItemClick = function()
-      if finishValue() and state.dirty then handlers.review() end
+      if state.dirty and not state.draftLocked and leaveField() then handlers.review() end
       return true
+    end
+    if handlers.recoverDraft then
+      draftAction = menu.add(Copy.recoverDraft)
+      draftAction.setVisible(draftIssue ~= nil)
+      draftAction.onMenuItemClick = function()
+        if leaveField() then handlers.recoverDraft() end
+        return true
+      end
     end
     local legacy = menu.add(S.layout_helper_legacy)
     legacy.onMenuItemClick = function()
-      if finishValue() then handlers.legacy() end
+      if leaveField() then handlers.legacy() end
       return true
     end
   end
 
-  ui.preview.onClick = function() if state.editing and finishValue() then handlers.mode(false) end end
-  ui.edit.onClick = function() if not state.editing then handlers.mode(true) end end
-  ui.propertiesTab.onClick = function() setPane(false) end
-  ui.treeTab.onClick = function() if not treeOpen and finishValue() then setPane(true) end end
-  ui.undo.onClick = function() if finishValue() then handlers.undo() end end
-  ui.redo.onClick = function() if finishValue() then handlers.redo() end end
-  ui.save.setText(handlers.saveText)
-  ui.save.onClick = function() if finishValue() and state.dirty then handlers.save() end end
+  ui.preview.onClick = function() if state.editing and leaveField() then handlers.mode(false) end end
+  ui.edit.onClick = function() if not state.editing and leaveField() then handlers.mode(true) end end
+  ui.propertiesTab.onClick = function() if treeOpen and leaveField() then setPane(false) end end
+  ui.treeTab.onClick = function() if not treeOpen and leaveField() then setPane(true) end end
+  ui.undo.onClick = function() if state.canUndo and not state.draftLocked and leaveField() then handlers.undo() end end
+  ui.redo.onClick = function() if state.canRedo and not state.draftLocked and leaveField() then handlers.redo() end end
+  ui.save.onClick = function()
+    if handlers.canSave and state.dirty and not state.draftLocked and leaveField() then handlers.save() end
+  end
+  ui.copySource.onClick = function()
+    if not handlers.canSave and state.dirty and not state.draftLocked and leaveField() then handlers.copy() end
+  end
   ui.runDynamic.onClick = function() if not canvas and dynamicConfirm then dynamicConfirm() end end
 
   local layoutListener = luajava.createProxy("android.view.View$OnLayoutChangeListener", {

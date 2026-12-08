@@ -21,7 +21,7 @@ class McpDocumentationTest {
         val english = search(backend, "MIGRATION", "en").getJSONObject(0)
         assertEquals("migration", chinese.getString("docId"))
         assertEquals(chinese.getString("docId"), english.getString("docId"))
-        assertEquals("zh", chinese.getString("language")) // migration_zh.html declares lang=en.
+        assertEquals("zh", chinese.getString("language"))
         assertEquals("en", english.getString("language"))
         assertEquals("res/doc/migration_zh.html", chinese.getJSONObject("source").getString("asset"))
         assertEquals("res/doc/migration_en.html", english.getJSONObject("source").getString("asset"))
@@ -45,6 +45,14 @@ class McpDocumentationTest {
         val parent = search(backend, "2. 通用属性").objects().first { it.getString("docId") == "layout_reference" }
         assertTrue("2. 通用属性" in parent.getJSONObject("section").getJSONArray("parents").strings())
         assertTrue(parent.getString("snippet").isNotBlank())
+
+        val development = search(backend, "工程开发约定 setContentView").objects()
+            .first { it.getString("docId") == "project_development" }
+        val developmentArgs = JSONObject().put("docId", development.getString("docId"))
+            .put("section", development.getJSONObject("section").getInt("id"))
+        val developmentText = call(backend, "read_doc", developmentArgs).getString("text")
+        assertTrue(developmentText.contains("activity.setContentView(res.layout.main)"))
+        assertTrue(developmentText.contains("app/screen.lua"))
     }
 
     @Test fun browsePagesCoverAllInstalledHtmlAndMarkdownVariantsByStableId() {
@@ -58,7 +66,15 @@ class McpDocumentationTest {
                 val matches = page.getJSONArray("matches").objects()
                 assertTrue(matches.size <= 6)
                 ids.addAll(matches.map { it.getString("docId") })
-                sources.addAll(matches.map { it.getJSONObject("source").getString("asset") })
+                for (hit in matches) {
+                    val source = hit.getJSONObject("source").getString("asset")
+                    if (sources.add(source)) {
+                        val article = call(backend, "read_doc", JSONObject().put("docId", hit.getString("docId"))
+                            .put("language", hit.getString("language")))
+                        assertEquals(source, article.getJSONObject("source").getString("asset"))
+                        assertTrue(article.getInt("sectionCount") > 0)
+                    }
+                }
                 assertEquals(!page.isNull("nextOffset"), page.getBoolean("truncated"))
                 offset = page.optInt("nextOffset", -1)
                 if (offset < 0) assertEquals(page.getInt("totalMatches"), ids.size)
@@ -73,23 +89,44 @@ class McpDocumentationTest {
         assertEquals(expected, sources)
     }
 
-    @Test fun htmlSectionsArePlainTextWithCodeAndDecodedEntities() {
+    @Test fun htmlSectionsKeepReadableTextAndReturnCatalogLinksSeparately() {
         val files = mapOf(
-            MCP_AGENT_DOC_CATALOG to "# Catalog\n\n## Guides\n\n- `res/doc/arrays.html`: Arrays and lists.",
+            MCP_AGENT_DOC_CATALOG to """
+                # Catalog
+                ## Guides
+                - `res/doc/arrays.html`: Arrays and lists.
+                - `res/doc/Guide_zh.html`: Chinese guide.
+                - `res/doc/guide_en.html`: English guide.
+                - `res/doc/details.md`: Markdown guide.
+                - `res/doc/ignored.html`: A guide targeted only by ignored links.
+            """.trimIndent(),
             "res/doc/arrays.html" to """
-                <html lang="en"><head><title>Lists &amp; arrays</title></head><main>
-                <nav><a href="other.html">Navigation caption</a></nav>
-                <h2>Quick example</h2><p>Read <code>List&lt;String&gt;</code> &quot;as is&quot;.</p>
+                <html lang="en"><head><title>Lists &amp; arrays</title></head><body>
+                <nav>
+                  <a HREF="Guide_zh.html#章节">Navigation caption</a>
+                  <a href="arrays.html#self">Current page</a><a href="#ignored.html">Same-page anchor</a>
+                  <a href="https://example.invalid/ignored.html">External</a><a href="./ignored.html">Relative path</a>
+                  <a href="Ignored.html">Wrong case</a><a href="ignored.html?query">Query</a>
+                  <a href="other.html">Unlisted</a><a href="doc.css">Stylesheet</a><a href="doc.js">Script</a>
+                </nav><main>
+                <h2>Quick example</h2><p>以下是数组与列表的快速示例，读取时请保留字符串内容与原始格式。 <code>List&lt;String&gt;</code> &quot;as is&quot;.</p>
+                <p><a href='Guide_zh.html#other'>Chinese guide</a>
+                  <a title='href="ignored.html"' href=guide_en.html>English guide</a>
+                  <a data-href="ignored.html" href="details&#46;md">Details</a>.</p>
                 <pre><code class="language-lua">if x &lt; 2 then
                   print(&quot;&#x1F642;&amp;lt;&quot;)
                 end</code></pre>
-                <script src="doc.js">/* Page styling */</script><style>/* Theme CSS */</style>
-                <h2>Sequences</h2><ul><li>A</li><li>B</li></ul></main></html>
+                <!-- <a href="ignored.html">Comment</a> -->
+                <script src="doc.js">/* Page styling <a href="ignored.html">Script</a> */</script>
+                <style>/* Theme CSS */</style>
+                <h2>Sequences</h2><ul><li>A</li><li>B</li></ul></main></body></html>
             """.trimIndent()
         )
-        val (_, backend) = fixture(files::getValue)
+        val opened = mutableListOf<String>()
+        val (_, backend) = fixture { path -> opened.add(path); files.getValue(path) }
         val data = call(backend, "read_doc", JSONObject().put("docId", "arrays"))
         assertEquals("Lists & arrays", data.getString("title"))
+        assertEquals("zh", data.getString("language")) // The synthetic HTML deliberately declares lang=en.
         assertEquals("text/plain", data.getString("mimeType"))
         assertEquals("text/html", data.getJSONObject("source").getString("mimeType"))
         assertEquals("UTF-8", data.getJSONObject("source").getString("charset"))
@@ -97,7 +134,31 @@ class McpDocumentationTest {
         val text = data.getString("text")
         assertTrue(text.contains("`List<String>` \"as is\""))
         assertTrue(text.contains("```lua\nif x < 2 then\n  print(\"🙂&lt;\")\nend\n```"))
+        assertTrue(text.contains("English guide"))
         assertFalse(text.contains("Navigation caption") || text.contains("Page styling") || text.contains("Theme CSS"))
+
+        val related = data.getJSONArray("relatedDocs").objects()
+        assertEquals(listOf("guide", "guide", "details"), related.map { it.getString("docId") })
+        assertEquals(listOf("res/doc/Guide_zh.html", "res/doc/guide_en.html", "res/doc/details.md"),
+            related.map { it.getString("asset") })
+        assertEquals(listOf("zh", "en"), related.take(2).map { it.getString("language") })
+        assertFalse(related.last().has("language"))
+        assertEquals(listOf(MCP_AGENT_DOC_CATALOG, "res/doc/arrays.html"), opened)
+    }
+
+    @Test fun realLoadlayoutGuideExposesRelatedDocsWithoutNavigationText() {
+        val (_, backend) = fixture()
+        val guide = call(backend, "read_doc", JSONObject().put("docId", "module_loadlayout").put("section", 1))
+        val related = guide.getJSONArray("relatedDocs").objects().associateBy { it.getString("docId") }
+        val reference = related.getValue("layout_reference")
+        assertEquals("res/doc/layout_reference.html", reference.getString("asset"))
+        assertEquals("res/doc/layout_style.html", related.getValue("layout_style").getString("asset"))
+        assertTrue(guide.getString("text").contains("布局 style / theme"))
+        assertFalse(guide.getString("text").contains("相关文档"))
+
+        val target = call(backend, "read_doc", JSONObject().put("docId", reference.getString("docId")))
+        assertEquals(reference.getString("asset"), target.getJSONObject("source").getString("asset"))
+        assertEquals("zh", target.getString("language"))
     }
 
     @Test fun sectionContinuationPreservesUnicodeAndMarkdownExamples() {
@@ -109,6 +170,7 @@ class McpDocumentationTest {
         val args = JSONObject().put("docId", "sample")
         val first = call(backend, "read_doc", args.put("maxChars", 3))
         assertEquals("text/markdown", first.getString("mimeType"))
+        assertEquals(0, first.getJSONArray("relatedDocs").length())
         assertEquals("ab", first.getString("text"))
         assertTrue(first.getBoolean("truncated"))
         assertEquals(2, first.getInt("nextOffset"))

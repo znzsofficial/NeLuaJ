@@ -71,22 +71,6 @@ local function freezeFileArgs(name, args)
       end
     end
   end
-  -- 沙盒文档前置读取的执行器侧记录：模型读过 res/doc 下的 sandbox_*.html
-  -- 后才允许 run_lua 自动运行（见 requiresConfirmation/shouldAutoApprove）
-  if not sandboxDocRead and (name == "read_file" or name == "read_files") then
-    local isSandboxDocPath = requireConfig().isSandboxDocPath
-    if isSandboxDocPath then
-      pcall(function()
-        if name == "read_file" then
-          sandboxDocRead = sandboxDocRead or isSandboxDocPath(frozen.path)
-        else
-          for _, path in ipairs(frozen.paths or {}) do
-            sandboxDocRead = sandboxDocRead or isSandboxDocPath(path)
-          end
-        end
-      end)
-    end
-  end
   return frozen
 end
 
@@ -140,9 +124,10 @@ local function executePlatformTool(cfg, name, args)
   end
   -- 平台执行器约定：第二个返回值 ok ∈ {true, false, nil}，nil 表示旧式工具未提供结构化状态，
   -- 此时调用方回退到文本嗅探。
-  local called, result, ok, effects, readFact = pcall(cfg.platformExecute, name, args or {})
+  local called, result, ok, effects, readFact, sandboxGuide = pcall(cfg.platformExecute, name, args or {})
   if not called then result, ok = "工具执行异常: " .. tostring(result), false end
-  return result, ok, effects, name == "read_file" and ok == true and readFact or nil
+  return result, ok, effects, name == "read_file" and ok == true and readFact or nil,
+    (name == "read_file" or name == "read_files") and ok == true and sandboxGuide == true
 end
 
 local function finishBuild(cfg, build, text, ok, handoffPath)
@@ -173,7 +158,9 @@ function _M.executeTool(name, args, options)
     if not build then return reason, false end
     return finishBuild(cfg, build, executePlatformTool(cfg, name, { path = build.path }))
   end
-  return executePlatformTool(cfg, name, args)
+  local text, ok, effects, readFact, sandboxGuide = executePlatformTool(cfg, name, args)
+  if sandboxGuide then sandboxDocRead = true end
+  return text, ok, effects, readFact
 end
 
 -- All lifecycle callbacks, cancellation and timer callbacks run on the owner
@@ -224,14 +211,18 @@ function _M.executeToolAsync(name, args, onResult, options)
     if file then pcall(FileMutationService.cancel,job)
     else pcall(function() if job.cancel then job.cancel() end end) end
   end
-  local function finish(text, ok, effects, readFact)
+  local function finish(text, ok, effects, readFact, unconfirmed)
     if completed then return end
     completed=true
     if file and type(effects)=='table' then tasks.transaction(id,effects.transactionId) end
     clearTimer(); unregister(); activeJobs[handle]=nil
     tasks.settle(id,ok)
     if parentInfo then parentSnapshot() end
-    if onResult and (file or not stopped) then pcall(onResult,text,ok,effects,tasks.snapshot(id),readFact) end
+    if onResult and (file or not stopped) then
+      local info = tasks.snapshot(id)
+      if unconfirmed then info.resultUnconfirmed = true end
+      pcall(onResult, text, ok, effects, info, readFact)
+    end
   end
   local function stop(state,reason)
     if completed or stopped then return false end
@@ -277,7 +268,8 @@ function _M.executeToolAsync(name, args, onResult, options)
       local route, invocation = mcpInvocation(cfg, name, options)
       if not route then finish(MCP_UNAVAILABLE, false); return end
       job=cfg.callMcpToolAsync(route.server,route.tool,args,function(ok,text)
-        onOwner(function() finish(ok and text or mcpErrorText(text),ok) end)
+        onOwner(function() finish(ok and text or mcpErrorText(text), ok, nil, nil,
+          not ok and text == "MCP_EXECUTION_UNKNOWN") end)
       end,invocation)
     else
       local frozen, build
@@ -302,14 +294,16 @@ function _M.executeToolAsync(name, args, onResult, options)
       end
       job=xTask(function()
         -- No registry/entry reads or writes from the worker.
-        local ok,result,flag,effects,readFact=pcall(executePlatformTool,cfg,name,frozen)
-        return {ok=ok,result=result,toolOk=flag,effects=effects,readFact=readFact}
+        local ok,result,flag,effects,readFact,sandboxGuide=pcall(executePlatformTool,cfg,name,frozen)
+        return {ok=ok,result=result,toolOk=flag,effects=effects,readFact=readFact,sandboxGuide=sandboxGuide}
       end,function(result)
         onOwner(function()
           if build and (stopped or completed) then return end
           if type(result)~='table' then finish('后台任务异常: '..tostring(result),false)
           elseif build and result.ok then finish(finishBuild(cfg,build,result.result,result.toolOk,result.effects))
-          elseif result.ok then finish(result.result,result.toolOk,result.effects,result.readFact)
+          elseif result.ok then
+            if not completed and not stopped and result.sandboxGuide then sandboxDocRead = true end
+            finish(result.result,result.toolOk,result.effects,result.readFact)
           else finish('工具执行异常: '..tostring(result.result),false) end
         end)
       end,'io')
@@ -329,6 +323,7 @@ end
 
 function _M.getTaskSnapshot(id) return tasks.snapshot(id) end
 function _M.getTaskDiagnostics() return tasks.diagnostics() end
+function _M.hasPendingFileMutation(scope) return tasks.hasPendingMutation(scope) end
 function _M.cancelJob(handle,reason)
   if not handle or not activeJobs[handle] then return false end
   return handle.cancel(reason)
@@ -380,8 +375,10 @@ local function allPathsInProject(name, args)
   args = args or {}
   local entry = ToolRegistry.get(name)
   local function readPathAllowed(path)
+    local cfg = requireConfig()
+    if cfg.resolveReadPath then path = cfg.resolveReadPath(path) end
     if _M.isInProjectDir(path) then return true end
-    local trusted = requireConfig().isTrustedReadPath
+    local trusted = cfg.isTrustedReadPath
     return entry and entry.trustedDocs and trusted and trusted(path) == true or false
   end
   if name == "read_files" then

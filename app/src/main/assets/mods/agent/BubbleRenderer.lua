@@ -6,6 +6,7 @@ local Contracts = require("mods.agent.Contracts")
 local TextUtil = require("mods.utils.TextUtil")
 local AgentChat = require("mods.agent.AgentChat")
 local AgentTurn = require("mods.agent.AgentTurn")
+local MessageItemFlattener = require("mods.agent.MessageItemFlattener")
 
 local TableComponent = nil
 pcall(function()
@@ -19,6 +20,7 @@ local ColorStateList = luajava.bindClass("android.content.res.ColorStateList")
 local MaterialButton = luajava.bindClass("com.google.android.material.button.MaterialButton")
 local MaterialCardView = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
+local MaterialAlertDialogBuilder = luajava.bindClass("com.google.android.material.dialog.MaterialAlertDialogBuilder")
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local HorizontalScrollView = luajava.bindClass("android.widget.HorizontalScrollView")
 local LinkMovementMethod = luajava.bindClass("android.text.method.LinkMovementMethod")
@@ -90,8 +92,8 @@ local insertCode = function(code)
   if hooks.insertCode then hooks.insertCode(code) end
 end
 
-local onRegenerate = function()
-  if hooks.onRegenerate then hooks.onRegenerate() end
+local onRegenerate = function(stateMessage)
+  if hooks.onRegenerate then hooks.onRegenerate(stateMessage) end
 end
 
 local onEditRequest = function(stateMessage)
@@ -475,10 +477,7 @@ function _M.createMessageView(role, content, stateMessage, opts)
         paddingBottom = "0dp",
         insetTop = 0,
         insetBottom = 0,
-        onClick = function(v)
-          v.setEnabled(false)
-          onRegenerate()
-        end,
+        onClick = function() onRegenerate(stateMessage) end,
       })
       actionRow.addView(regenBtn)
     end
@@ -494,17 +493,19 @@ function _M.createMessageView(role, content, stateMessage, opts)
         layout_height = "wrap",
       })
       actionRow.addView(marker)
-      local continueBtn = createContinueButton()
-      continueBtn.setOnClickListener(function()
-        if AgentTurn.isActive() then return end
-        if AgentTurn.hasPendingFileResult() then print(S.ai_file_result_pending) return end
-        local parent = continueBtn.getParent()
-        if parent then parent.removeView(marker); parent.removeView(continueBtn) end
-        AgentTurn.bumpGeneration()
-        AgentTurn.send(true)
-        clearContinuationState(stateMessage)
-      end)
-      actionRow.addView(continueBtn)
+      if opts.canContinue then
+        local continueBtn = createContinueButton()
+        continueBtn.setOnClickListener(function()
+          local messages = getMessages()
+          if AgentTurn.isActive() or messages[#messages] ~= stateMessage then return end
+          if AgentTurn.hasPendingFileResult() then print(S.ai_file_result_pending) return end
+          if not AgentChat.hasApiKey() then print(S.ai_need_config) return end
+          AgentTurn.bumpGeneration()
+          AgentTurn.send(true)
+          clearContinuationState(stateMessage)
+        end)
+        actionRow.addView(continueBtn)
+      end
     end
   end
 
@@ -524,39 +525,44 @@ function _M.renderMessage(role, content, stateMessage, opts)
   return view
 end
 
---- 构建工具调用与结果气泡 View
-function _M.createToolView(toolName, args, result, toolOk, fileResult)
-  local isError
-  if type(toolOk) == "boolean" then
-    isError = not toolOk
-  elseif type(fileResult) == "table" and fileResult.outcome then
-    isError = fileResult.outcome ~= "committed" and fileResult.outcome ~= "unchanged"
-  else
-    isError = isToolError(toolName, result)
-  end
-  local icon = "→"
-  if toolName:match("create") then icon = "+"
-  elseif toolName:match("delete") then icon = "×"
-  elseif toolName == "apply_patch" then icon = "✎"
-  elseif toolName == "append_file" then icon = "+"
-  elseif toolName == "rename_file" then icon = "⇄"
-  elseif toolName == "get_env_info" then icon = "i"
-  elseif toolName == "fetch_url" then icon = "↗"
-  elseif toolName == "run_project" then icon = "▶"
-  elseif toolName == "build_project" then icon = "⚙"
-  elseif toolName == "run_subtask" then icon = "⚑" end
+local OUTCOME_LABELS = {
+  committed = "ai_tool_success", unchanged = "ai_file_unchanged", partial = "ai_file_recovery_required",
+  rolled_back = "ai_file_rolled_back", rejected = "ai_tool_failed", failed = "ai_tool_failed",
+  unconfirmed = "ai_tool_unconfirmed", denied = "ai_tool_denied", not_run = "ai_tool_not_run",
+  pending = "ai_tool_pending", success = "ai_tool_success",
+}
 
-  local resultText = tostring(result or "")
-  local resultLower = resultText:lower()
-  local denied = resultText == tostring(S.ai_user_denied)
-    or resultText:find("用户拒绝", 1, true) ~= nil
-    or resultLower:find("user declined", 1, true) ~= nil
-  local status = result == nil and S.ai_tool_pending
-    or (denied and S.ai_tool_denied or (isError and S.ai_tool_failed or S.ai_tool_success))
-  local summary = icon .. " " .. toolDisplayName(toolName) .. "  ·  " .. status
+local function showFileChanges(facts)
+  local lines = {}
+  local kindLabels = { missing = S.ai_change_missing, file = S.file, dir = S.ai_change_directory }
+  for _, fact in ipairs(facts) do
+    if #lines > 0 then lines[#lines + 1] = "" end
+    lines[#lines + 1] = tostring(fact.transactionId or "") .. " · " .. S[OUTCOME_LABELS[fact.outcome] or "ai_tool_unconfirmed"]
+    for _, change in ipairs(fact.changes or {}) do
+      lines[#lines + 1] = tostring(change.path)
+      lines[#lines + 1] = S.ai_change_kinds:format(kindLabels[change.beforeKind] or tostring(change.beforeKind),
+        kindLabels[change.afterKind] or tostring(change.afterKind))
+    end
+    for _, unknown in ipairs(fact.unknownPaths or {}) do
+      lines[#lines + 1] = S.ai_change_path_unconfirmed:format(tostring(unknown.path))
+    end
+  end
+  MaterialAlertDialogBuilder(activity).setTitle(S.ai_view_file_changes).setMessage(table.concat(lines, "\n"))
+    .setPositiveButton(S.ai_close, nil).show()
+end
+
+--- 构建工具调用与结果气泡 View
+function _M.createToolView(toolName, args, result, toolOk, fileResult, outcome, message)
+  outcome = outcome or MessageItemFlattener.toolOutcome({ toolName = toolName, result = result,
+    toolOk = toolOk, fileResult = fileResult, message = message }, isToolError)
+  local isError = outcome == "failed" or outcome == "rejected" or outcome == "rolled_back"
+    or outcome == "partial" or outcome == "unconfirmed"
+  local denied = outcome == "denied" or outcome == "not_run"
+  local status = S[OUTCOME_LABELS[outcome] or "ai_tool_unconfirmed"]
+  local summary = toolDisplayName(toolName) .. "  ·  " .. status
   local resultPreview = ""
   local detailParts = {}
-  if toolName ~= "apply_patch" and args.path then
+  if args.path then
     detailParts[#detailParts + 1] = tostring(args.path)
   end
   if args.url then detailParts[#detailParts + 1] = tostring(args.url) end
@@ -572,7 +578,7 @@ function _M.createToolView(toolName, args, result, toolOk, fileResult)
   if toolName == "rename_file" and args.new_path then
     detailParts[#detailParts + 1] = "→ " .. tostring(args.new_path)
   end
-  if toolName == "apply_patch" and args.patch then
+  if toolName == "apply_patch" and type(args.patch) == "string" then
     local blockCount = select(2, args.patch:gsub("<<<<<<<%s*SEARCH", ""))
     local hunkCount = select(2, args.patch:gsub("@@", ""))
     if blockCount > 0 then
@@ -582,7 +588,7 @@ function _M.createToolView(toolName, args, result, toolOk, fileResult)
     end
   end
   if result then
-    local display = result
+    local display = tostring(result)
     local firstLine, rest = tostring(result):match("^([^\r\n]*)[\r\n]+(.*)$")
     if not firstLine then
       firstLine = tostring(result)
@@ -647,6 +653,14 @@ function _M.createToolView(toolName, args, result, toolOk, fileResult)
   end
 
   local detail = table.concat(detailParts, "\n")
+  local facts = {}
+  local function addFact(fact)
+    if type(fact) ~= "table" then return end
+    if (type(fact.changes) == "table" and #fact.changes > 0)
+        or (type(fact.unknownPaths) == "table" and #fact.unknownPaths > 0) then facts[#facts + 1] = fact end
+  end
+  addFact(fileResult)
+  for _, child in ipairs(message and message.child_file_results or {}) do addFact(child.file_result) end
   local bubbleViews = {}
   local card = {
     MaterialCardView,
@@ -665,14 +679,21 @@ function _M.createToolView(toolName, args, result, toolOk, fileResult)
       {
         MaterialTextView,
         id = "toolHeader",
-        text = summary .. (detail ~= "" and (isError and "  ⌄" or "  ›") or ""),
+        text = summary,
         contentDescription = summary .. (detail ~= "" and (". " .. (isError and S.ai_tool_tap_collapse or S.ai_tool_tap_expand)) or ""),
         textSize = "12sp",
         textStyle = "bold",
         textColor = isError and ColorOnErrorContainer or ColorOnSurface,
         padding = "10dp",
+        minHeight = "48dp", gravity = "center_vertical",
         clickable = detail ~= "",
         focusable = detail ~= "",
+      },
+      {
+        MaterialButton, text = S.ai_view_file_changes, styleAttr = "?attr/borderlessButtonStyle", allCaps = false,
+        textColor = isError and ColorOnErrorContainer or ColorPrimary, textSize = "13sp", minHeight = "48dp",
+        layout_width = "wrap", layout_height = "wrap", visibility = #facts > 0 and VISIBLE or GONE,
+        onClick = function() showFileChanges(facts) end,
       },
       {
         MaterialTextView,
@@ -711,7 +732,6 @@ function _M.createToolView(toolName, args, result, toolOk, fileResult)
     bubbleViews.toolHeader.onClick = function()
       expanded = not expanded
       bubbleViews.toolDetail.setVisibility(expanded and VISIBLE or GONE)
-      bubbleViews.toolHeader.setText(summary .. (expanded and "  ⌄" or "  ›"))
       bubbleViews.toolHeader.setContentDescription(summary .. ". "
         .. (expanded and S.ai_tool_tap_collapse or S.ai_tool_tap_expand))
     end

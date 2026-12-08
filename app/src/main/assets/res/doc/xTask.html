@@ -13,16 +13,18 @@
       <p><code>xTask</code> 是 NeLuaJ+ 基于 Kotlin 协程封装的异步任务 API，适合在后台做 IO / 计算，再回到主线程更新 UI。</p>
 
       <h2>表参数写法（推荐）</h2>
-      <pre><code class="language-lua">xTask {
-  -- dispatcher = "io", -- 可选：使用 IO 调度器
+       <pre><code class="language-lua">xTask {
+  dispatcher = "io",
   task = function(coroutineContext)
-    -- 后台执行
-    local data = okhttp.get("https://example.com")
-    return data
+    local response = okhttp.get("https://example.com")
+    return response.body().string()
   end,
-  callback = function(result)
-    -- 主线程回调；成功时为返回值，失败时可能是错误信息
-    print(result)
+  callback = function(body)
+    if body == nil then
+      print("没有返回正文；运行异常可查宿主日志")
+      return
+    end
+    print(body)
   end,
 }
 </code></pre>
@@ -44,8 +46,8 @@
         <thead><tr><th>字段 / 参数</th><th>说明</th></tr></thead>
         <tbody>
           <tr><td><code>task</code></td><td>后台执行的函数，可返回结果</td></tr>
-          <tr><td><code>callback</code></td><td>可选；任务结束后的回调</td></tr>
-          <tr><td><code>dispatcher</code></td><td>可选；传入 <code>"io"</code> 时使用 IO 调度器</td></tr>
+          <tr><td><code>callback</code></td><td>可选；在主线程收到任务的返回值。后台执行抛出非取消异常时由宿主报告，回调收到 <code>nil</code></td></tr>
+          <tr><td><code>dispatcher</code></td><td>可选；传入 <code>"io"</code> 时使用 IO 调度器，其余情况使用默认调度器</td></tr>
         </tbody>
       </table></div>
 
@@ -53,8 +55,11 @@
       <ul>
         <li><code>task</code> 里适合做耗时计算或 IO；改 View、弹 Toast 等界面操作放在 <code>callback</code> 中更安全（主线程）。</li>
         <li><code>callback</code> 可以省略，只在后台执行逻辑。</li>
-        <li>返回值是可取消的 job：调用 <code>job.cancel()</code> 可请求取消；Activity 销毁时任务也会自动取消。</li>
+        <li>表参数版本只传递第一个返回值；需要把多个返回值传给回调时用位置参数版本，或在任务中返回一张结果表。</li>
       </ul>
+
+      <h2>取消任务</h2>
+      <p>保存 <code>xTask</code> 返回的 job，调用 <code>job.cancel()</code> 请求取消。Activity 销毁时也会取消任务。取消不会作为普通错误返回给回调，正在阻塞的操作可能仍需等待结束。</p>
 
       <h2>与 task / thread 的区别</h2>
       <ul>

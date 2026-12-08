@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -10,15 +10,15 @@
   <body>
     <main class="markdown-export">
 <h1>LuaActivity 完整文档</h1>
-<p><code>LuaActivity</code> 是 NeLuaJ+ 的核心宿主 Activity，继承自 <code>AppCompatActivity</code>。所有 Lua 脚本都运行在它的上下文中。</p>
-<p>全局变量 <code>this</code> 和 <code>activity</code> 都指向当前 <code>LuaActivity</code> 实例。</p>
+<p><code>LuaActivity</code> 继承自 <code>AppCompatActivity</code>，承载普通 Lua 页面脚本。页面全局变量 <code>this</code> 和 <code>activity</code> 指向同一个宿主实例。</p>
+<p>其他页面全局变量见 <a href="global_env.html">全局环境</a>。<a href="sandbox_zh.html">AI Lua 沙盒</a> 中没有 <code>LuaActivity</code>。</p>
 <hr>
 <h2>1. 生命周期回调</h2>
 <p>在 Lua 脚本中定义以下函数，Activity 会在对应时机自动调用：</p>
-<pre><code class="language-lua">function onCreate()     end  -- Activity 创建完成，布局已加载
+<pre><code class="language-lua">function onCreate()     end  -- 页面脚本执行后调用；可在这里设置布局
 function onStart()      end  -- Activity 可见
-function onResume()     end  -- Activity 获得焦点
-function onPause()      end  -- Activity 失去焦点
+function onResume()     end  -- Activity 恢复运行
+function onPause()      end  -- Activity 暂停
 function onStop()       end  -- Activity 不可见
 function onDestroy()    end  -- Activity 销毁
 </code></pre>
@@ -47,14 +47,14 @@ function onCreateContextMenu(contextMenu, view, contextMenuInfo) end
 function onContextItemSelected(item) end
 </code></pre>
 <h3>Activity 结果</h3>
-<p>Lua 页面之间返回数据推荐使用 <code>newActivity</code> + <code>onResult</code>。系统页面、文件选择、设置页等 Android Intent 推荐使用 <code>resultLauncher</code>。完整示例见“Activity 结果使用”。</p>
-<pre><code class="language-lua">-- 方式一：Lua 页面之间返回结果（推荐）
+<p>Lua 页面之间返回数据使用 <code>newActivity</code> + <code>onResult</code>。用 Android Intent 启动系统页面时可用 <code>resultLauncher</code>；通过系统选择器直接读写文件也可用 <a href="utility_api.html#saf">saf</a>。完整示例见“Activity 结果使用”。</p>
+<pre><code class="language-lua">-- Lua 页面之间返回结果
 this.newActivity(1001, "other.lua", { "参数" })
 
 function onResult(name, ...)
     print("返回自:", name)
     print("返回值:", ...)
-    -- return true 可拦截后续 onActivityResult
+    -- 收到 this.result 返回的数组时，return true 可拦截后续 onActivityResult
 end
 
 -- 兼容旧脚本和需要原始 Android 参数的场景
@@ -69,33 +69,27 @@ function onActivityReenter(resultCode, data)
 end
 </code></pre>
 <h3>错误处理</h3>
-<pre><code class="language-lua">--[[
-  报错时调用，返回值控制输出方式：
-  "trace"   — 完整堆栈
-  "log"     — 仅日志
-  "message" — 仅消息
-  "title"   — 仅标题
-  返回其他非空值可拦截默认报错
-]]
-function onError(error, message)
-    print(error, message)
-    return true
+<pre><code class="language-lua">-- exception 是 Java 异常对象
+function onError(title, exception)
+    return "trace"
 end
 </code></pre>
+<p><code>"trace"</code> 输出标题、消息和堆栈；<code>"log"</code> 或 <code>nil</code> 输出标题和消息；<code>"message"</code>、<code>"title"</code> 分别只输出消息、标题。返回其他非 <code>nil</code> 值（如 <code>true</code>）可抑制默认输出。</p>
 <h3>其他回调</h3>
 <pre><code class="language-lua">function onVersionChanged(newVersion, oldVersion) end  -- 应用版本变化
 function onNightModeChanged(mode)                 end  -- 深色模式切换
 function onStorageRequestResult(isGranted)        end  -- 存储权限结果
 function onConfigurationChanged(newConfig)        end  -- 屏幕旋转等
-function onActivityReenter(resultCode, data)      end  -- 共享元素返回 / reenter
-function onContentChanged()                       end  -- 内容视图变化
 function onReceive(context, intent)               end  -- 广播接收
 function onServiceConnected(componentName, service) end
 function onServiceDisconnected(componentName)       end
 </code></pre>
 <hr>
 <h2>3. 视图与布局</h2>
-<pre><code class="language-lua">-- 用 Lua 布局表设置内容视图（等同于 setContentView(loadlayout(table))）
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "android.widget.TextView"
+
+-- 用 Lua 布局表设置内容视图（等同于 setContentView(loadlayout(table))）
 this.setContentView({
     LinearLayout,
     orientation = "vertical",
@@ -114,11 +108,11 @@ this.getDecorView()  -- 返回 DecorView
 </code></pre>
 <hr>
 <h2>4. Activity 导航</h2>
-<pre><code class="language-lua">-- 基本启动
+<pre><code class="language-lua">-- 启动写法任选一种；相对路径从工程根目录解析
 this.newActivity("other.lua")
 this.newActivity("other.lua", { "参数1", "参数2" })
 
--- 带请求码（用于 onResult 回调）
+-- 请求码传给 onActivityResult；onResult 的首参为启动时的路径
 this.newActivity(1, "other.lua", { "参数" })
 
 -- 带转场动画
@@ -133,59 +127,48 @@ this.result({ "返回数据" })
 
 -- 结束 Activity
 this.finish()
-this.finish(true)  -- 同时结束任务栈
+this.finish(true)  -- 若本页以多文档模式启动，则结束并移除任务；否则只关闭本页
 </code></pre>
 <hr>
 <h2>5. 图片加载 (Coil)</h2>
-<pre><code class="language-lua">-- 异步加载 Bitmap
-this.loadBitmap("https://example.com/image.png", function(bitmap)
+<pre><code class="language-lua">-- data 可为 URL、本地绝对路径、File 或 Uri；imageView 是已有的 ImageView
+this.loadImage(data, imageView)
+-- 如需淡入，用 this.loadImageWithCrossFade(data, imageView)
+
+-- 要处理加载成功的结果，可传 Lua 回调
+this.loadBitmap(data, function(bitmap)
     imageView.setImageBitmap(bitmap)
 end)
-
--- 异步加载 Drawable
-this.loadImage("https://example.com/image.png", function(drawable)
-    view.setBackground(drawable)
-end)
-
--- 直接加载到 ImageView
-this.loadImage("https://example.com/image.png", imageView)
-this.loadImageWithCrossFade(data, imageView)  -- 带淡入效果
-
--- 同步加载（⚠️ 会阻塞主线程，不推荐）
-local bitmap = this.syncLoadBitmap(data)
-local drawable = this.syncLoadDrawable(data)
-
--- 获取 ImageLoader 单例（支持 SVG、GIF）
-local loader = this.getImageLoader()
 </code></pre>
-<p>支持的 data 类型：URL 字符串、File 对象、Uri、Drawable 资源 ID 等。</p>
+<p><code>loadImage(data, callback)</code> 的成功回调接收 <code>Drawable</code>。同步的 <code>syncLoadBitmap(data)</code>、<code>syncLoadDrawable(data)</code> 会阻塞调用线程。用法和 <code>getImageLoader()</code> 的共享加载器见 <a href="Coil.html">Coil 图片加载</a>。</p>
 <hr>
 <h2>6. 文件与路径</h2>
-<pre><code class="language-lua">-- Lua 工作目录
-this.getLuaDir()                -- "/data/.../files"
-this.getLuaDir("res")           -- "/data/.../files/res"
+<pre><code class="language-lua">-- 当前脚本目录
+this.getLuaDir()                -- 当前页面脚本所在目录
+this.getLuaDir("res")           -- 该目录下的 res 路径，不会创建目录
 
--- Lua 文件路径
-this.getLuaPath()               -- 当前 Lua 文件路径
-this.getLuaPath("test.lua")     -- 工作目录下的文件
-this.getLuaPath("sub", "a.lua") -- 子目录下的文件
+-- 当前脚本路径与工程内路径
+this.getLuaPath()               -- 当前页面脚本的路径
+this.getLuaPath("test.lua")     -- 工程根目录下的 test.lua
+this.getLuaPath("sub", "a.lua") -- 工程根目录下的 sub/a.lua
 
 -- 外部存储
 this.getLuaExtDir()             -- "/sdcard/LuaJ"
 this.getLuaExtDir("Projects")   -- "/sdcard/LuaJ/Projects"
 
 -- 媒体目录（无需权限）
-this.getMediaDir()              -- "/Android/media/{包名}"
+this.getMediaDir()              -- Java File，应用的外部媒体目录
 
 -- Uri 转换
-this.getUriForPath("/sdcard/test.apk")  -- 转为 FileProvider Uri
-this.getPathFromUri(uri)                -- Uri 转路径
+this.getUriForPath(path)         -- 将 FileProvider 可共享范围内的路径转为 Uri
+this.getPathFromUri(uri)         -- 尝试取本地路径；并非所有 content:// URI 都可转换
 
 -- 资源查找
-this.findFile("test.lua")       -- 查找文件完整路径
-this.checkResource("icon.png")  -- 检查资源是否存在
-this.findResource("icon.png")   -- 获取资源 InputStream
+this.findFile("test.lua")       -- 脚本目录中的文件优先，否则返回基于工程根目录的路径
+this.checkResource("icon.png")  -- 检查文件是否存在
+this.findResource("icon.png")   -- 获取 InputStream 或 nil；用完关闭流
 </code></pre>
+<p>没有识别到工程根目录时，带参数的 <code>getLuaPath</code> 以页面脚本目录为基准。</p>
 <hr>
 <h2>7. 权限管理</h2>
 <p>权限相关 API 分为三类：单个权限状态检查、批量检查并请求 Manifest 中声明的危险权限、存储权限专用流程。普通危险权限推荐用 <code>permissionLauncher</code> 或 <code>checkAllPermissions</code>；存储权限推荐用 <code>requestStoragePermission</code>。</p>
@@ -207,9 +190,9 @@ end)
 cameraPermission.launch("android.permission.CAMERA")
 </code></pre>
 <h3>检查并请求 Manifest 危险权限</h3>
-<p><code>checkAllPermissions</code> 会扫描应用 Manifest 中声明的危险权限，自动请求尚未授权的部分。返回 <code>true</code> 表示当前已经全部授权或没有需要请求的危险权限；返回 <code>false</code> 表示已经发起系统权限请求，结果会进入 <code>onRequestPermissionsResult</code>。</p>
+<p><code>checkAllPermissions</code> 会扫描应用 Manifest 中声明的危险权限，自动请求尚未授权的部分。返回 <code>true</code> 表示此次没有发起请求；返回 <code>false</code> 表示已经发起系统权限请求，结果会进入 <code>onRequestPermissionsResult</code>。</p>
 <pre><code class="language-lua">if this.checkAllPermissions() then
-    print("所有危险权限都已满足")
+    print("未发起权限请求")
 else
     print("已发起权限请求，等待用户选择")
 end
@@ -219,31 +202,30 @@ function onRequestPermissionsResult(requestCode, permissions, grantResults)
 end
 </code></pre>
 <h3>存储权限</h3>
-<p><code>requestStoragePermission</code> 会根据 Android 版本选择正确流程：Android 11 及以上跳转所有文件访问权限设置页，Android 10 及以下请求传统外部存储读取权限。结果通过 <code>onStorageRequestResult(isGranted)</code> 返回。</p>
-<pre><code class="language-lua">if this.checkStoragePermission() then
+<p>还需授权时，<code>requestStoragePermission</code> 在 Android 11 及以上打开所有文件访问权限设置页；在旧版本发起传统存储权限请求（Android 10 请求读取，Android 9 及以下请求读取和写入）。结果通过 <code>onStorageRequestResult(isGranted)</code> 通知；已授权时会立即回调，所以要先定义回调。</p>
+<pre><code class="language-lua">function onStorageRequestResult(isGranted)
+    print("存储权限结果:", isGranted)
+end
+
+if this.checkStoragePermission() then
     print("已有存储权限")
 else
     this.requestStoragePermission()
-end
-
-function onStorageRequestResult(isGranted)
-    print("存储权限结果:", isGranted)
 end
 </code></pre>
 <hr>
 <h2>8. 主题与颜色</h2>
 <h3>主题设置</h3>
 <p>Activity 启动时会自动读取 <code>init.lua</code> 中的主题配置：</p>
-<pre><code class="language-lua">-- init.lua（启动时读取并应用）
-NeLuaJ_Theme = "Theme_NeLuaJ_Material3"                                    -- MD3 + ActionBar
-NeLuaJ_Theme = "Theme_NeLuaJ_Material3_NoActionBar_ActionOverlay"         -- 无 ActionBar
-NeLuaJ_Theme = "Theme_NeLuaJ_Material3_DynamicColors_NoActionBar_ActionOverlay" -- 动态取色
+<pre><code class="language-lua">-- init.lua：选择一个主题
+NeLuaJ_Theme = "Theme_NeLuaJ_Material3"  -- MD3 + ActionBar
+-- NeLuaJ_Theme = "Theme_NeLuaJ_Material3_NoActionBar_ActionOverlay"
+-- NeLuaJ_Theme = "Theme_NeLuaJ_Material3_DynamicColors_NoActionBar_ActionOverlay"
 
--- 旧字段 theme：仅 android.R.style 平台主题名，或样式资源 ID
--- （Material 3 主题名不在 android.R.style 中，请用上面的 NeLuaJ_Theme）
-theme = "Theme_DeviceDefault_DayNight"
-theme = "Theme_Material_Light"
--- theme = 0x01030237  -- 整数资源 ID
+-- 未设置 NeLuaJ_Theme 时，可用旧字段 theme
+-- theme = "Theme_DeviceDefault_DayNight"  -- android.R.style 中的名称
+-- theme = "Theme_NeLuaJ_Material3"        -- NeLuaJ+ 样式名称
+-- theme = 0x01030237                     -- 整数资源 ID
 </code></pre>
 <p>完整主题名列表见 <a class="doc-link" href="init_lua_zh.html">init.lua 配置说明</a>。</p>
 <p>若要在脚本里改主题，可在创建内容视图之前调用：</p>
@@ -282,7 +264,7 @@ print("耗时:", ms, "ms")
 
 -- 返回键拦截
 this.addOnBackPressedCallback(function()
-    if canGoBack then
+    if webView.canGoBack() then
         webView.goBack()
     else
         activity.finish()
@@ -300,15 +282,15 @@ if not this.startPackage("com.example.app") then
     print("未找到应用")
 end
 
--- 线程策略（允许主线程网络，仅调试用）
-this.setAllowThread(true)
-
 -- 编译 Lua 文件
-this.dumpFile("input.lua", "output.luac")
+local compiled = this.dumpFile(this.getLuaPath("input.lua"), this.getLuaPath("output.luac"))
+if not compiled.ok then print(compiled.error) end
 
 -- 加载编译后的 XML 布局
-local view = this.loadXmlView(File(this.getLuaDir("layout.xml")))
+import "java.io.File"
+local view = this.loadXmlView(File(this.getLuaPath("layout.xml")))
 </code></pre>
+<p><code>setAllowThread(bool)</code> 修改调用线程的 <code>StrictMode</code> 策略。耗时 I/O 放在后台任务中执行。</p>
 <hr>
 <h2>10. 数据存储</h2>
 <pre><code class="language-lua">-- SharedPreferences（跨 Activity 持久化）
@@ -324,20 +306,21 @@ local data = this.getGlobalData()
 <h2>11. 服务与广播</h2>
 <pre><code class="language-lua">-- 启动 Lua 服务
 this.startService("service.lua", { "参数" })
-this.stopService()
+-- 需要停止时调用 this.stopService()
 
--- 绑定服务
-this.bindService(Context.BIND_AUTO_CREATE)
-function onServiceConnected(name, binder)
-    local service = binder.getService()
+-- 绑定默认 service.lua；回调的第二个参数是 LuaService 实例
+import "android.content.Context"
+function onServiceConnected(name, service)
+    print("服务已连接:", name, service)
 end
+this.bindService(Context.BIND_AUTO_CREATE)
 
 -- 注册广播
 import "android.content.IntentFilter"
-this.registerReceiver(IntentFilter("android.intent.action.BATTERY_CHANGED"))
 function onReceive(context, intent)
     print("电量:", intent.getIntExtra("level", 0))
 end
+this.registerReceiver(IntentFilter("android.intent.action.BATTERY_CHANGED"))
 </code></pre>
 <hr>
 <h2>12. Dex 加载</h2>
@@ -352,12 +335,12 @@ local loaders = this.getClassLoaders()
 <h2>13. Activity 结果使用</h2>
 <p>结果回调分三类：Lua 页面之间返回值用 <code>newActivity</code> + <code>this.result</code> + <code>onResult</code>；启动系统页面或第三方 Activity 用 <code>resultLauncher</code>；单个权限请求用 <code>permissionLauncher</code>。旧式 <code>onActivityResult</code> 仍保留为兼容入口，但新代码优先使用前两种方式。</p>
 <h3>13.1 Lua 页面返回结果</h3>
-<p>调用方使用带请求码的 <code>newActivity</code> 打开另一个 Lua 文件，被打开页面调用 <code>this.result</code> 返回数组。返回后会先触发 <code>onResult</code>，如果 <code>onResult</code> 返回 <code>true</code>，则不会继续触发 <code>onActivityResult</code>。</p>
+<p>调用方可以用带请求码的 <code>newActivity</code> 打开另一个 Lua 文件。被打开页面通过 <code>this.result({ ... })</code> 返回数组时，宿主先调用 <code>onResult</code>；回调返回 <code>true</code> 可拦截之后的 <code>onActivityResult</code>。同一页面需等一次 <code>newActivity</code> 的结果返回后，再发起下一次需要结果的跳转。</p>
 <pre><code class="language-lua">-- main.lua：打开 other.lua，并等待返回值
 this.newActivity(1001, "other.lua", { "传给 other 的参数" })
 
 function onResult(name, ...)
-    print("返回页面:", name)       -- 通常是 "other.lua"
+    print("返回页面:", name)       -- newActivity 中传入的 "other.lua"
     print("返回值:", ...)         -- this.result 传回的数组会展开
     return true                  -- 已处理，拦截 onActivityResult
 end
@@ -373,7 +356,7 @@ end
 </code></pre>
 <p><code>this.result</code> 会使用 <code>Activity.RESULT_OK</code> 作为返回码。只需要业务返回值时，直接处理 <code>onResult</code> 即可。</p>
 <h3>13.2 启动系统页面或第三方 Activity</h3>
-<p><code>resultLauncher</code> 是 Android Activity Result API 的封装，用于替代直接调用 <code>startActivityForResult</code>。推荐在 <code>onCreate</code> 或脚本初始化阶段创建 launcher，然后在按钮点击、菜单点击等交互中调用 <code>launch</code>。</p>
+<p><code>resultLauncher</code> 是 Android Activity Result API 的封装。可在脚本初始化时创建 launcher，在按钮点击等交互中调用 <code>launch</code>；结果只交给该 launcher 的回调。</p>
 <pre><code class="language-lua">-- 选择一张图片
 import "android.app.Activity"
 import "android.content.Intent"
@@ -396,7 +379,6 @@ end
 </code></pre>
 <p>启动 Android 设置页、文档选择器、联系人选择器等都可以使用同一个模式：先创建 <code>Intent</code>，再调用 <code>launcher.launch(intent)</code>。</p>
 <pre><code class="language-lua">-- 打开应用详情设置页，返回后重新检查状态
-import "android.app.Activity"
 import "android.content.Intent"
 import "android.net.Uri"
 import "android.provider.Settings"
@@ -423,11 +405,11 @@ end)
 cameraPermission.launch("android.permission.CAMERA")
 </code></pre>
 <pre><code class="language-lua">-- 请求存储权限（推荐使用封装方法）
-this.requestStoragePermission()
-
 function onStorageRequestResult(granted)
     print("存储权限:", granted)
 end
+
+this.requestStoragePermission()
 </code></pre>
 <h3>13.4 旧式 onActivityResult 兼容</h3>
 <p>旧脚本如果直接调用 <code>startActivityForResult</code>，仍可通过 <code>onActivityResult</code> 接收结果。新代码不建议继续依赖这种方式，因为它需要手动维护 <code>requestCode</code>，也不如 launcher 方式清晰。</p>
@@ -449,14 +431,14 @@ end
 <li><code>onResult(name, ...)</code> 适合 Lua 页面之间传业务数据，参数来自被打开页面的 <code>this.result({ ... })</code>。</li>
 <li><code>onActivityResult(requestCode, resultCode, data)</code> 适合兼容旧脚本，或者确实需要原始 Android <code>Intent</code> 数据。</li>
 <li><code>onActivityReenter(resultCode, data)</code> 在共享元素过渡返回本页时调用（API 21+），可在此读取 <code>data</code> 并配合 <code>ActivityOptions</code> 做 reenter 映射；与 <code>onActivityResult</code> 独立，不是替代关系。</li>
-<li><code>onResult</code> 返回 <code>true</code> 表示结果已处理，会阻止继续调用 <code>onActivityResult</code>。</li>
+<li>收到 <code>this.result({ ... })</code> 的数组时，<code>onResult</code> 返回 <code>true</code> 会阻止继续调用 <code>onActivityResult</code>。</li>
 <li><code>this.newActivity("other.lua", true)</code> 是多文档模式，会创建独立任务栈，不会返回 Activity 结果。</li>
-<li><code>resultLauncher</code> 和 <code>permissionLauncher</code> 可以先保存为局部变量或全局变量，再在点击事件中调用 <code>launch</code>。</li>
+<li><code>resultLauncher</code> 请求之间、<code>permissionLauncher</code> 请求之间各自需要等待上一次返回，再调用下一次 <code>launch</code>。</li>
 <li>启动系统页面时要根据 <code>result.getResultCode()</code> 判断用户是否完成操作；文件选择类结果通常从 <code>result.getData().getData()</code> 取 Uri。</li>
 </ul>
 <hr>
 <h2>14. 静态方法</h2>
-<pre><code class="language-lua">-- 获取其他 Activity 实例（按 Lua 文件名，不含扩展名）
+<pre><code class="language-lua">-- 按 Lua 文件名取最后打开的同名 Activity（不含扩展名）；没有则为 nil
 local main = luajava.bindClass("com.androlua.LuaActivity").getActivity("main")
 
 -- 日志列表

@@ -48,7 +48,8 @@
 <h2>5. <code>debug_mode</code></h2>
 <ul>
 <li><strong>类型</strong>：布尔值</li>
-<li><strong>含义</strong>：为 <code>true</code> 时，运行环境会更积极地通过 Toast 等方式展示调试信息。</li>
+<li><strong>运行时</strong>：<code>true</code> 时，日志可额外弹出 Toast。<code>false</code> 只关闭此类提示，<code>print()</code> 等日志仍会被记录。</li>
+<li><strong>打包时</strong>：Builder 将该值写入成品 APK 清单的 <code>android:debuggable</code>。<code>true</code> 允许 Android 调试器附加，即使用正式证书签名也如此。发布安装包前通常设为 <code>false</code>，再重新打包。</li>
 <li><strong>与 vConsole</strong>：悬浮调试窗是独立模块。需要时在脚本中 <code>require "vConsole"</code>；创建项目时若勾选了 vConsole 模块，会把文件放进工程根目录，并在 <code>main.lua</code> 中写上对应 <code>require</code>。</li>
 </ul>
 <pre><code class="language-lua">debug_mode = true

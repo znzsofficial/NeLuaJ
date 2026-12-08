@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -14,7 +14,7 @@
 <hr>
 <h2>核心特性</h2>
 <ul>
-<li><strong>权限持久化</strong>: 自动保存用户授权的目录 URI，重启后无需再次授权。</li>
+<li><strong>目录授权</strong>: 保存用户选择的目录 URI 并尝试持久化系统授权；授权失效时重新选择目录。</li>
 <li><strong>双模式操作</strong>: 支持 <strong>目录树模式 (Tree)</strong>（在授权目录内自由管理文件）和 <strong>选择器模式 (Picker)</strong>（调用系统界面操作单个文件）。</li>
 <li><strong>智能识别</strong>: 自动根据文件后缀识别 MIME 类型（如 <code>.json</code>, <code>.png</code> 等）。</li>
 </ul>
@@ -32,12 +32,12 @@
 </li>
 </ul>
 </li>
-<li><strong>说明</strong>: 授权成功后，模块会自动永久保存权限。</li>
+<li><strong>说明</strong>: 模块保存 URI，并请求系统持久化授权；返回 URI 本身不能证明持久授权仍有效。</li>
 </ul>
 <h4><strong><code>saf.get()</code></strong></h4>
 <ul>
-<li><strong>功能</strong>: 获取当前已保存并授权的目录 URI。</li>
-<li><strong>返回值</strong>: <code>Uri</code> 对象或 <code>nil</code> (如果尚未授权)。</li>
+<li><strong>功能</strong>: 获取当前选定的目录 URI。</li>
+<li><strong>返回值</strong>: <code>Uri</code> 对象，或在没有保存目录时返回 <code>nil</code>。以实际文件操作结果判断访问是否可用。</li>
 </ul>
 <hr>
 <h2>2. 目录树操作 (Tree Mode)</h2>
@@ -71,7 +71,7 @@
 <h4><strong><code>saf.read(filename)</code></strong></h4>
 <ul>
 <li><strong>功能</strong>: 读取当前授权目录下的指定文件内容。</li>
-<li><strong>参数</strong>: <code>filename</code> (string) 文件名（不区分大小写）。</li>
+<li><strong>参数</strong>: <code>filename</code> (string) 显示文件名，按原样匹配，区分大小写。</li>
 <li><strong>返回值</strong>: (String) 文件内容，失败或文件不存在返回 <code>nil</code>。</li>
 </ul>
 <h4><strong><code>saf.save(filename, content)</code></strong></h4>
@@ -85,6 +85,7 @@
 </li>
 <li><strong>返回值</strong>: <code>true</code> 成功，<code>false</code> 失败。</li>
 <li><strong>逻辑</strong>: 文件存在则覆盖，不存在则创建。</li>
+<li><strong>授权</strong>: 尚未选目录时，这次调用返回 <code>false</code> 并启动授权选择器；如果授权成功，模块会继续原保存操作。需要明确判断该次同步保存结果时，先完成目录授权。</li>
 </ul>
 <h3>文件管理</h3>
 <h4><strong><code>saf.exists(filename)</code></strong></h4>
@@ -150,8 +151,11 @@
 </ul>
 </li>
 </ul>
+<h4><strong><code>saf.pickDocument(mimeType, callback)</code></strong></h4>
+<p>按 <code>mimeType</code>（如 <code>"*/*"</code>）打开系统文件选择器。</p>
+<h4><strong><code>saf.createDocument(fileName, mimeType, callback)</code></strong></h4>
+<p>打开系统文件创建界面，使用 <code>mimeType</code> 和建议文件名 <code>fileName</code>。</p>
+<p>这两个方法的 <code>callback(uri)</code> 只接收一个参数：系统授权访问的 Android <code>Uri</code> 对象（<code>content://</code>），或在取消或未返回文档 URI 时接收 <code>nil</code>。模块不会持久化此授权或读写文档内容；实际读写由调用方使用 <code>ContentResolver</code> 完成，取得 URI 不代表读写成功。</p>
     </main>
   </body>
 </html>
-
-

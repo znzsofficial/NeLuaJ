@@ -9,8 +9,6 @@ import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.card.MaterialCardView"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 import "com.google.android.material.snackbar.Snackbar"
-import "android.text.SpannableString"
-import "android.text.style.ForegroundColorSpan"
 import "android.widget.ArrayAdapter"
 
 this.dynamicColor()
@@ -18,14 +16,10 @@ local res = res
 local table = table
 local insert = table.insert
 local string = string
-local utf8 = utf8
-
 local ColorUtil = this.themeUtil
-local primaryColor = ColorUtil.ColorPrimary
-local UI = require "mods.ui.Components"
+local S = res.string
 local views = {}
 local content = loadlayout(res.layout.resource_browser, views)
-local sourceChipGroup, subClassChipGroup = views.sourceChipGroup, views.subClassChipGroup
 local searchEdit, resourceList = views.searchEdit, views.resourceList
 
 this.setContentView(content)
@@ -80,11 +74,9 @@ local knownRClasses = {
 }
 
 local sources = {}
-local currentSource = nil
-local currentSubClassName = nil
-local currentFields = {}
-local initialized = false
-local onSubClassChipChanged
+local kinds, currentFields, displayed = {}, {}, {}
+local sourceIndex, kindIndex, scanFailed, fieldsFailed = 1, 1, false, false
+local scanJob
 
 local function copyText(value)
   local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
@@ -113,73 +105,66 @@ end
 -- 获取某个 R 子类的所有字段
 local function getFieldList(rClass, subClassName)
   local fields = {}
-  try
-    local fullName = rClass.getName() .. "$" .. subClassName
-    local subClass = bindClass(fullName)
-    local declaredFields = subClass.getFields()
-    for i = 0, #declaredFields - 1 do
-      local field = declaredFields[i]
-      insert(fields, {
-        name = field.Name,
-        fullRef = rClass.getName():gsub("%$", ".") .. "." .. subClassName .. "." .. field.Name,
-        value = tostring(field.get(nil)),
-      })
-    end
-    table.sort(fields, function(a, b) return a.name < b.name end)
-   catch
+  local name = rClass.getName()
+  local declaredFields = bindClass(name .. "$" .. subClassName).getFields()
+  for i = 0, #declaredFields - 1 do
+    local field = declaredFields[i]
+    local ok, value = pcall(function() return field.get(nil) end)
+    insert(fields, {
+      name = tostring(field.Name),
+      fullRef = name:gsub("%$", ".") .. "." .. subClassName .. "." .. field.Name,
+      value = ok and tostring(value) or nil,
+      kind = subClassName,
+    })
   end
+  table.sort(fields, function(a, b) return a.name < b.name end)
   return fields
 end
 
--- 渲染字段列表
-local function renderFieldList(fields, searchText)
+local function renderFieldList()
+  local query = tostring(searchEdit.text or ""):lower()
   local adapter = ArrayAdapter(activity, R.layout.item_check)
-  adapter.clear()
-  for _, field in ipairs(fields) do
-    local display = field.name
-    if searchText then
-      local matchStart, matchEnd = display:lower():find(searchText, 1, true)
-      if matchStart then
-        adapter.add(SpannableString(display).setSpan(ForegroundColorSpan(primaryColor), matchStart - 1, matchEnd, 34))
-       else
-        continue
-      end
-     else
-      adapter.add(display)
+  displayed = {}
+  for _, field in ipairs(currentFields) do
+    if query == "" or field.name:lower():find(query, 1, true) then
+      displayed[#displayed + 1] = field
+      adapter.add(field.name)
     end
   end
   resourceList.setAdapter(adapter)
+  local status = #displayed > 0 and S.lookup_item_count:format(#displayed)
+    or query ~= "" and S.search_no_result or S.lookup_empty
+  if scanFailed or fieldsFailed then status = S.lookup_load_failed end
+  if scanJob then status = S.lookup_loading end
+  views.status.setText(status)
+  views.retry.setVisibility((scanFailed or fieldsFailed) and View.VISIBLE or View.GONE)
 end
 
--- 刷新字段列表
 local function refreshFieldList()
-  currentFields = currentSubClassName and getFieldList(currentSource.rClass, currentSubClassName) or {}
-  renderFieldList(currentFields)
-  searchEdit.Hint = #currentFields .. " " .. res.string.resource_items
+  local kind = kinds[kindIndex]
+  local ok, fields = true, {}
+  if kind then ok, fields = pcall(getFieldList, sources[sourceIndex].rClass, kind) end
+  fieldsFailed, currentFields = not ok, ok and fields or {}
+  views.kind.setText(kind and (S.resource_type .. ": " .. kind) or S.resource_type)
+  renderFieldList()
 end
 
-local function addFilterChip(group, label)
-  local chip = loadlayout(UI.choiceChip { text = label, props = { textSize = "12sp", checkedIconVisible = false } }, {})
-  group.addView(chip)
-  return chip
-end
-
--- 刷新子类 ChipGroup
-local function refreshSubClassChips()
-  -- 临时移除监听，避免 addView/setChecked 触发多次回调
-  subClassChipGroup.setOnCheckedStateChangeListener(nil)
-  subClassChipGroup.removeAllViews()
-  currentSubClassName = nil
-  local names = getSubClassNames(currentSource.rClass)
-  for i, name in ipairs(names) do
-    local chip = addFilterChip(subClassChipGroup, name)
-    if i == 1 then
-      chip.setChecked(true)
-      currentSubClassName = name
-    end
+local function selectSource(index)
+  local kind = kinds[kindIndex]
+  sourceIndex, kindIndex = index, 1
+  local source = sources[index]
+  local ok, names = pcall(getSubClassNames, source.rClass)
+  kinds = ok and names or {}
+  for i, name in ipairs(kinds) do
+    if name == kind then kindIndex = i break end
   end
-  -- 恢复监听
-  subClassChipGroup.setOnCheckedStateChangeListener(onSubClassChipChanged)
+  views.source.setText(S.resource_source .. ": " .. source.name)
+  views.kind.setEnabled(#kinds > 0)
+  if not ok then
+    fieldsFailed, currentFields = true, {}
+    renderFieldList()
+    return
+  end
   refreshFieldList()
 end
 
@@ -221,19 +206,20 @@ local function showFieldDetail(fieldInfo)
   dialog.setView(loadlayout(detailLayout, detail))
 
   local valueLabel = "ID"
-  local displayValue = fieldInfo.value
+  local displayValue = fieldInfo.value or S.lookup_load_failed
+  local suffix = ""
 
   -- 根据子类类型做特殊展示
-  if currentSubClassName == "color" then
+  if fieldInfo.kind == "color" and fieldInfo.value then
     try
       local colorValue = activity.getColor(tonumber(fieldInfo.value))
-      displayValue = tostring(colorValue)
+       displayValue = ("#%08X"):format(colorValue % 0x100000000)
       detail.colorPreview.setCardBackgroundColor(colorValue)
       detail.colorPreview.setVisibility(View.VISIBLE)
       valueLabel = res.string.resource_color
      catch
     end
-  elseif currentSubClassName == "drawable" then
+  elseif fieldInfo.kind == "drawable" and fieldInfo.value then
     try
       local drawable = activity.getDrawable(tonumber(fieldInfo.value))
       if drawable then
@@ -244,31 +230,34 @@ local function showFieldDetail(fieldInfo)
       end
      catch
     end
-  elseif currentSubClassName == "string" then
+  elseif fieldInfo.kind == "string" and fieldInfo.value then
     try
       displayValue = tostring(activity.getResources().getString(tonumber(fieldInfo.value)))
       valueLabel = res.string.resource_string
      catch
     end
-  elseif currentSubClassName == "dimen" then
+  elseif fieldInfo.kind == "dimen" and fieldInfo.value then
     try
       displayValue = tostring(activity.getResources().getDimension(tonumber(fieldInfo.value)))
       valueLabel = res.string.resource_dimen
+      suffix = " px"
      catch
     end
   end
 
-  detail.detailText.setText(fieldInfo.fullRef .. "\n\n" .. valueLabel .. ": " .. displayValue)
+  detail.detailText.setText(fieldInfo.fullRef .. "\n\n" .. valueLabel .. ": " .. displayValue .. suffix)
 
   local copied = false
   dialog.setPositiveButton(res.string.copy_field, function()
     copyText(fieldInfo.fullRef)
     copied = true
   end)
-  dialog.setNeutralButton(string.format(res.string.copy_value, valueLabel), function()
-    copyText(displayValue)
-    copied = true
-  end)
+  if fieldInfo.value then
+    dialog.setNeutralButton(string.format(res.string.copy_value, valueLabel), function()
+      copyText(displayValue)
+      copied = true
+    end)
+  end
   dialog.setNegativeButton(android.R.string.cancel, nil)
   dialog.setOnDismissListener(function()
     if copied then showCopied() end
@@ -288,100 +277,63 @@ local function scanRClasses()
      catch
     end
   end
-  if #result == 0 then
-    result = {{ name = "android", rClass = luajava.bindClass "android.R" }}
-  end
   return result
 end
 
--- 子类 ChipGroup 选择回调（提取为变量，供 refreshSubClassChips 恢复监听用）
-onSubClassChipChanged = function(group, checkedIds)
-  if not initialized or checkedIds.size() == 0 then return end
-  local checkedId = checkedIds.get(0)
-  for i = 0, group.getChildCount() - 1 do
-    local child = group.getChildAt(i)
-    if child.getId() == checkedId then
-      currentSubClassName = child.text
-      searchEdit.Text = ""
-      refreshFieldList()
-      break
-    end
-  end
+local function loadSources()
+  if scanJob then return end
+  views.source.setEnabled(false)
+  views.kind.setEnabled(false)
+  views.status.setText(S.lookup_loading)
+  views.retry.setVisibility(View.GONE)
+  scanJob = xTask(scanRClasses, function(scanned)
+    scanJob = nil
+    if activity.isFinishing() or activity.isDestroyed() then return end
+    sources = scanned or {}
+    scanFailed = #sources == 0
+    views.source.setEnabled(not scanFailed)
+    if scanFailed then renderFieldList() else selectSource(1) end
+  end, "default")
 end
 
-local function initSourceChips(scannedSources)
-  sources = scannedSources
-  currentSource = sources[1]
-  initialized = true
-
-  for i, source in ipairs(sources) do
-    local chip = addFilterChip(sourceChipGroup, source.name)
-    if i == 1 then
-      chip.setChecked(true)
-    end
-  end
-
-  -- 初始化完成后再注册来源监听，避免 setChecked 触发多余回调
-  sourceChipGroup.setOnCheckedStateChangeListener(function(group, checkedIds)
-    if not initialized or checkedIds.size() == 0 then return end
-    local checkedId = checkedIds.get(0)
-    for i = 0, group.getChildCount() - 1 do
-      local child = group.getChildAt(i)
-      if child.getId() == checkedId then
-        currentSource = sources[i + 1]
-        searchEdit.Text = ""
-        refreshSubClassChips()
-        break
-      end
-    end
+local function choose(title, labels, selected, changed)
+  MaterialAlertDialogBuilder(activity).setTitle(title)
+    .setSingleChoiceItems(labels, selected - 1, function(dialog, which)
+      dialog.dismiss()
+      if which + 1 ~= selected then changed(which + 1) end
+    end).setNegativeButton(android.R.string.cancel, nil).show()
+end
+views.source.onClick = function()
+  local labels = {}
+  for i, source in ipairs(sources) do labels[i] = source.name end
+  choose(S.resource_source, labels, sourceIndex, selectSource)
+end
+views.kind.onClick = function()
+  choose(S.resource_type, kinds, kindIndex, function(index)
+    kindIndex = index
+    refreshFieldList()
   end)
-
-  -- 注册子类监听并加载首个来源
-  subClassChipGroup.setOnCheckedStateChangeListener(onSubClassChipChanged)
-  refreshSubClassChips()
 end
-
-xTask(scanRClasses, initSourceChips)
-
--- 搜索
-searchEdit.addTextChangedListener {
-  onTextChanged = function(text, start, before, count)
-    local input = tostring(text):lower()
-    if input:len() < 1 then
-      renderFieldList(currentFields)
-     else
-      renderFieldList(currentFields, input)
-    end
-  end
-}
+views.retry.onClick = function()
+  if scanFailed then loadSources() else selectSource(sourceIndex) end
+end
+searchEdit.addTextChangedListener { onTextChanged = renderFieldList }
 
 -- 列表点击
-resourceList.onItemClick = function(listView, itemView, position, id)
-  -- 从当前过滤后的列表中找到对应的 fieldInfo
-  local displayText = itemView.text
-  -- 去掉可能的 Spannable 格式，用纯文本匹配
-  local plainText = tostring(displayText)
-  for _, field in ipairs(currentFields) do
-    if field.name == plainText then
-      showFieldDetail(field)
-      return true
-    end
-  end
+resourceList.onItemClick = function(_, _, position)
+  local field = displayed[position + 1]
+  if field then showFieldDetail(field) end
   return true
 end
 
 -- 长按复制
-resourceList.onItemLongClick = function(listView, itemView)
-  local plainText = tostring(itemView.text)
-  for _, field in ipairs(currentFields) do
-    if field.name == plainText then
-      copyText(field.fullRef)
-      showCopied()
-      return true
-    end
-  end
+resourceList.onItemLongClick = function(_, _, position)
+  local field = displayed[position + 1]
+  if field then copyText(field.fullRef) showCopied() end
   return true
 end
+
+loadSources()
 
 function onOptionsItemSelected(m)
   if m.getItemId() == android.R.id.home

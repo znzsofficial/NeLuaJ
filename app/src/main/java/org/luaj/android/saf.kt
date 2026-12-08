@@ -39,8 +39,8 @@ class saf(private val context: LuaActivity) {
 
     // 回调持有者
     private var onSelectCallback: LuaFunction? = null
-    private var onReadDocCallback: LuaFunction? = null
-    private var onSaveDocCallback: LuaFunction? = null
+    // 打开和创建文档的启动器共用宿主的待处理结果槽。
+    private var pendingDocumentResult: ((Uri?) -> Unit)? = null
 
     // 注册 Launcher (必须在 Activity 初始化阶段完成)
     private val treeLauncher: ActivityResultLauncher<Intent>
@@ -67,23 +67,16 @@ class saf(private val context: LuaActivity) {
             }
         })
 
-        // 3. 注册打开文件的回调
-        docLauncher = context.resultLauncher(object : VarArgFunction() {
+        // 3. 注册打开与创建文件的共用回调
+        val documentResultCallback = object : VarArgFunction() {
             override fun invoke(args: Varargs): Varargs {
                 val result = args.arg1().checkuserdata(ActivityResult::class.java) as ActivityResult
-                handleDocResult(result)
+                handleDocumentResult(result)
                 return NIL
             }
-        })
-
-        // 4. 注册保存文件的回调
-        createLauncher = context.resultLauncher(object : VarArgFunction() {
-            override fun invoke(args: Varargs): Varargs {
-                val result = args.arg1().checkuserdata(ActivityResult::class.java) as ActivityResult
-                handleCreateResult(result)
-                return NIL
-            }
-        })
+        }
+        docLauncher = context.resultLauncher(documentResultCallback)
+        createLauncher = context.resultLauncher(documentResultCallback)
     }
 
     // --- 核心功能实现 ---
@@ -204,26 +197,16 @@ class saf(private val context: LuaActivity) {
      * 调用系统选择器读取文件
      */
     fun read(callback: LuaFunction) {
-        this.onReadDocCallback = callback
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "*/*"
+        launchOpenDocument("*/*") { uri ->
+            callback.safeCall(uri?.let(::readFileFromUri) ?: LuaValue.NIL)
         }
-        docLauncher.launch(intent)
     }
 
-    private fun handleDocResult(result: ActivityResult) {
-        if (result.resultCode == Activity.RESULT_OK) {
-            val uri = result.data?.data
-            if (uri != null) {
-                onReadDocCallback?.safeCall(readFileFromUri(uri))
-            } else {
-                onReadDocCallback?.safeCall(LuaValue.NIL)
-            }
-        } else {
-            onReadDocCallback?.safeCall(LuaValue.NIL)
-        }
-        onReadDocCallback = null
+    /**
+     * 调用系统选择器获取文档 URI，不读取文件内容
+     */
+    fun pickDocument(mimeType: String, callback: LuaFunction) {
+        launchOpenDocument(mimeType, documentUriCallback(callback))
     }
 
     /**
@@ -265,10 +248,7 @@ class saf(private val context: LuaActivity) {
 
             // 3. 写入内容
             if (targetUri != null) {
-                context.contentResolver.openOutputStream(targetUri, "wt")?.use {
-                    it.write(content.bytes, content.offset, content.byteLength)
-                }
-                return LuaValue.TRUE
+                return LuaValue.valueOf(writeFileToUri(targetUri, content))
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -306,24 +286,10 @@ class saf(private val context: LuaActivity) {
      * 调用系统创建文件界面保存
      */
     fun save(fileName: String, content: LuaString, callback: LuaFunction) {
-        this.onSaveDocCallback = callback
-        // 这里 trick 一下，把要保存的内容暂时存在对象里，或者等回调拿到 URI 后再写入
-        // 为了简单，我们只在回调里处理写入。
-        // 由于 Intent 无法直接传大 bytes，这里使用闭包或者成员变量来传递 content 会比较麻烦。
-        // 更好的方式是创建一个一次性的 Listener 内部类持有 content。
-
-        // 为了适应 resultLauncher 这种单例注册模式，我们必须动态设置 Launcher 的 Intent
-        // 但 ActivityResultContracts.CreateDocument 并不接受内容。
-        // 方案：回调拿到 URI -> 写入。
-
-        // 重新定义一个带 Content 的 Handle
-        createHandleWrapper = { uri ->
+        launchCreateDocument(fileName, getMimeType(fileName)) { uri ->
             if (uri != null) {
                 try {
-                    context.contentResolver.openOutputStream(uri, "wt")?.use {
-                        it.write(content.bytes, content.offset, content.byteLength)
-                    }
-                    callback.safeCall(LuaValue.TRUE)
+                    callback.safeCall(LuaValue.valueOf(writeFileToUri(uri, content)))
                 } catch (e: Exception) {
                     e.printStackTrace()
                     callback.safeCall(LuaValue.FALSE)
@@ -332,26 +298,66 @@ class saf(private val context: LuaActivity) {
                 callback.safeCall(LuaValue.FALSE)
             }
         }
-
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = getMimeType(fileName)
-            putExtra(Intent.EXTRA_TITLE, fileName)
-        }
-        createLauncher.launch(intent)
     }
 
-    // 临时保存 save 操作的回调逻辑
-    private var createHandleWrapper: ((Uri?) -> Unit)? = null
-
-    private fun handleCreateResult(result: ActivityResult) {
-        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
-        createHandleWrapper?.invoke(uri)
-        createHandleWrapper = null
-        onSaveDocCallback = null // 清理引用
+    /**
+     * 调用系统选择器创建文档，返回 URI，不写入文件内容
+     */
+    fun createDocument(fileName: String, mimeType: String, callback: LuaFunction) {
+        launchCreateDocument(fileName, mimeType, documentUriCallback(callback))
     }
 
     // --- 内部工具 ---
+
+    private fun launchOpenDocument(mimeType: String, onResult: (Uri?) -> Unit) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+        }
+        launchDocument(docLauncher, intent, onResult)
+    }
+
+    private fun launchCreateDocument(fileName: String, mimeType: String, onResult: (Uri?) -> Unit) {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = mimeType
+            putExtra(Intent.EXTRA_TITLE, fileName)
+        }
+        launchDocument(createLauncher, intent, onResult)
+    }
+
+    private fun launchDocument(
+        launcher: ActivityResultLauncher<Intent>,
+        intent: Intent,
+        onResult: (Uri?) -> Unit
+    ) {
+        check(pendingDocumentResult == null) { "Previous activity result is still pending" }
+        pendingDocumentResult = onResult
+        try {
+            launcher.launch(intent)
+        } catch (e: Throwable) {
+            if (pendingDocumentResult === onResult) pendingDocumentResult = null
+            throw e
+        }
+    }
+
+    private fun handleDocumentResult(result: ActivityResult) {
+        val onResult = pendingDocumentResult ?: return
+        pendingDocumentResult = null
+        val uri = if (result.resultCode == Activity.RESULT_OK) result.data?.data else null
+        onResult(uri)
+    }
+
+    private fun documentUriCallback(callback: LuaFunction): (Uri?) -> Unit = { uri ->
+        val contentUri = uri?.takeIf { it.scheme == "content" }
+        callback.safeCall(contentUri?.toLuaInstance() ?: LuaValue.NIL)
+    }
+
+    private fun writeFileToUri(uri: Uri, content: LuaString): Boolean {
+        val stream = context.contentResolver.openOutputStream(uri, "wt") ?: return false
+        stream.use { it.write(content.bytes, content.offset, content.byteLength) }
+        return true
+    }
 
     private fun readFileFromUri(uri: Uri): LuaValue {
         return try {

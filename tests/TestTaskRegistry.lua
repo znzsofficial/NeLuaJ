@@ -24,9 +24,15 @@ assert(other.create('x',{},false)~=third)
 local long=string.rep('identity/',80)
 local full=Registry.new({idFactory=function() return long end})
 local fullId=full.create('x',{scope={projectPath=long,conversationId=long,generation=long},parentId=long,toolCallId=long},true)
+local fileScope={projectPath=long,conversationId=long,generation=long}
+assert(full.hasPendingMutation(fileScope) and not full.hasPendingMutation({projectPath=long,conversationId='other',generation=long}))
+full.running(fullId); full.endWait(fullId,'cancelled','user')
+assert(full.hasPendingMutation(fileScope), 'a delegated file task can be active after cancellation')
 full.transaction(fullId,long)
 local fullInfo=full.snapshot(fullId)
 assert(fullId:sub(1,#long)==long and fullInfo.parentId==long and fullInfo.toolCallId==long
   and fullInfo.transactionId==long and fullInfo.scope.projectPath==long
   and fullInfo.scope.conversationId==long and fullInfo.scope.generation==long)
+full.settle(fullId,true)
+assert(not full.hasPendingMutation(fileScope))
 print('ALL-PASS TaskRegistry unique IDs, states, bounded detached metadata, elapsed, transactions, full identities')

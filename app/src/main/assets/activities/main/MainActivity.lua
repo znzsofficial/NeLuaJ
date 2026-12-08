@@ -2,7 +2,6 @@
 require "environment"
 import "java.io.File"
 import "androidx.core.view.GravityCompat"
-import "androidx.appcompat.widget.PopupMenu"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 
 local Init = require "activities.main.Init"
@@ -11,6 +10,7 @@ import "mods.utils.EditorUtil"
 local AppInit = require "mods.utils.AppInit"
 local LeaveGuard = require "mods.editor.LeaveGuard"
 local McpEditorBridge = require "mods.mcp.EditorBridge"
+local ProjectContext = require "mods.project.ProjectContext"
 
 local Actions = Init.Actions
 local ColorUtil = this.themeUtil
@@ -24,7 +24,14 @@ local leaveGuard = LeaveGuard.new({
     return tostring(EditorUtil.currentFile()) .. "\0" .. tostring(mLuaEditor.getText().toString())
   end,
   closeTransient = function()
-    if not (Init.isTabletMode and Init.isTabletMode()) and drawer.isDrawerOpen(GravityCompat.START) then
+    local tablet = Init.isTabletMode and Init.isTabletMode()
+    local drawerOpen = not tablet and drawer.isDrawerOpen(GravityCompat.START)
+    local files = MainActivity and MainActivity.RecyclerView
+    if (tablet or drawerOpen) and files and files.isSelectMode and files.isSelectMode() then
+      files.setSelectMode(false)
+      return true
+    end
+    if drawerOpen then
       drawer.closeDrawer(GravityCompat.START)
       return true
     end
@@ -60,15 +67,8 @@ local leaveGuard = LeaveGuard.new({
 local launchProject, launchEntry = ...
 launchProject = tostring(launchProject or "")
 
-local SHOW_AS_ACTION_NEVER = 0
 local SHOW_AS_ACTION_IF_ROOM = 1
 local SHOW_AS_ACTION_ALWAYS = 2
-local SHOW_AS_ACTION_WITH_TEXT = 4
-local SHOW_AS_ACTION_IF_ROOM_TEXT = 5 -- IF_ROOM | WITH_TEXT
-local SHOW_AS_ACTION_ALWAYS_TEXT = 6 -- ALWAYS | WITH_TEXT
-local VISIBLE = Init.VISIBLE
-local INVISIBLE = Init.INVISIBLE
-local GONE = Init.GONE
 
 local function setupWindow()
   activity.getWindow().setSoftInputMode(0x10)
@@ -102,43 +102,6 @@ local function addItem(menu, title, onClick, flags, icon)
   end
   item.onMenuItemClick = onClick
   return item
-end
-
-local function isTabletUi()
-  return Init.isTabletMode and Init.isTabletMode()
-end
-
-local RunKeyConfig = require "mods.utils.RunKeyConfig"
-
---- 工具栏运行键：按设置 run_key_mode（默认 menu）
-local function showRunMenu()
-  if not Actions.requireOpenFile() then return end
-
-  local mode = RunKeyConfig.getMode(this)
-  -- 无工程：无法「运行工程」；file/project 都退化为当前文件，menu 也无工程项
-  if Bean.Project.this_project == "" then
-    Actions.runCurrent()
-    return
-  end
-
-  if mode == RunKeyConfig.MODE_FILE then
-    Actions.runCurrent()
-    return
-  end
-  if mode == RunKeyConfig.MODE_PROJECT then
-    Actions.runProject()
-    return
-  end
-
-  -- menu（默认）
-  local pop = PopupMenu(activity, mToolBar.getChildAt(3))
-  local menu = pop.Menu
-  addItem(menu, res.string.run_code .. " " .. File(Bean.Path.this_file).getName(), Actions.runCurrent)
-  addItem(menu, res.string.run_project, Actions.runProject)
-  if this.getSharedData("debug_app", nil) then
-    addItem(menu, res.string.run_on_debug_app, Actions.runOnDebugApp)
-  end
-  pop.show()
 end
 
 local function requestCommonPermissions()
@@ -233,7 +196,6 @@ local function handleNavAction(action, path)
     if not leaveGuard.save() then return false, "file_failed" end
     local PathManager = require "mods.utils.PathManager"
     PathManager.updateDir(path)
-    filetab.setPath(path)
     MainActivity.RecyclerView.update()
     EditorUtil.fromRecy = true
     EditorUtil.load(entry)
@@ -246,7 +208,6 @@ local function handleNavAction(action, path)
     if not File(path).isFile() then return false, "file_missing" end
     EditorUtil.fromRecy = true
     EditorUtil.load(path)
-    -- load is an old void API; verify the actual binding, not its return value.
     if EditorUtil.currentFile() == path then
       if line then EditorUtil.goToSourceLine(line) end
       return true
@@ -269,10 +230,9 @@ local function handleNavAction(action, path)
         return false, "conversation_missing"
       end
       local PathManager = require "mods.utils.PathManager"
-      if tostring(Bean.Path.this_dir) ~= project then
+      if ProjectContext.snapshot().scopePath ~= ProjectContext.normalize(project) then
         if not leaveGuard.save() then return false, "file_failed" end
         PathManager.updateDir(project)
-        filetab.setPath(project)
         MainActivity.RecyclerView.update()
       end
       if require("mods.agent.ChatUI").openConversation(convId) == true then return true end
@@ -283,10 +243,9 @@ local function handleNavAction(action, path)
     if type(path) ~= "string" then return false, "invalid" end
     if path ~= "" and not File(path).isDirectory() then return false, "project_missing" end
     local PathManager = require "mods.utils.PathManager"
-    if path ~= "" and tostring(Bean.Path.this_dir) ~= path then
+    if path ~= "" and ProjectContext.snapshot().scopePath ~= ProjectContext.normalize(path) then
       if not leaveGuard.save() then return false, "file_failed" end
       PathManager.updateDir(path)
-      filetab.setPath(path)
       MainActivity.RecyclerView.update()
     end
     -- show is a legacy void API: false is failure, nil after a normal call is success.
@@ -420,6 +379,8 @@ function onConfigurationChanged(config)
 end
 
 function onDestroy()
+  local files = MainActivity and MainActivity.RecyclerView
+  if files and files.dispose then files.dispose() end
   local mcpPanel = package.loaded["mods.mcp.ServerUi"]
   if mcpPanel then mcpPanel.dismiss() end
   McpEditorBridge.unregister()
@@ -443,7 +404,7 @@ function onOptionsItemSelected(item)
   if item.getItemId() == android.R.id.home then
     -- 平板常驻侧栏时不切换抽屉
     if Init.isTabletMode and Init.isTabletMode() then
-      return
+      return false
     end
     if not drawer.isDrawerOpen(GravityCompat.START) then
       if not leaveGuard.save() then Actions.snack(res.string.save_fail) end
@@ -451,12 +412,12 @@ function onOptionsItemSelected(item)
     else
       drawer.closeDrawer(GravityCompat.START)
     end
+    return true
   end
 end
 
 function onCreateOptionsMenu(menu)
   local colorTitle = ColorUtil.getColorOnBackground()
-  local tablet = isTabletUi()
   local icon = function(name)
     local d = nil
     pcall(function()
@@ -472,34 +433,22 @@ function onCreateOptionsMenu(menu)
     return d
   end
 
-  -- 核心：始终显示
-  addAction(menu, res.string.run_code, icon("play"), showRunMenu, SHOW_AS_ACTION_ALWAYS)
-  addAction(menu, res.string.undo, icon("undo"), function() mLuaEditor.undo() end, SHOW_AS_ACTION_ALWAYS)
-  addAction(menu, res.string.redo, icon("redo"), function() mLuaEditor.redo() end, SHOW_AS_ACTION_ALWAYS)
-  addAction(menu, res.string.ai_chat, icon("build"), Actions.openAiChat, SHOW_AS_ACTION_IF_ROOM)
-
-  if tablet then
-    -- 平板：常用项 ALWAYS 上顶栏（有图标才会显示）
-    addAction(menu, res.string.save_file, icon("save"), Actions.saveCurrentFile, SHOW_AS_ACTION_ALWAYS)
-    addAction(menu, res.string.search, icon("search"), Actions.showSearchBar, SHOW_AS_ACTION_ALWAYS)
-    addAction(menu, res.string.format, icon("format"), Actions.formatCode, SHOW_AS_ACTION_IF_ROOM)
-    addAction(menu, res.string.layout_helper, icon("layout_helper"), Actions.openLayoutHelper, SHOW_AS_ACTION_IF_ROOM)
-    addAction(menu, res.string.help, icon("help"), Actions.openHelp, SHOW_AS_ACTION_IF_ROOM)
-  end
+  local run = menu.add(res.string.run_code)
+  run.setShowAsAction(SHOW_AS_ACTION_ALWAYS)
+  Init.bindToolbarRun(run)
+  addAction(menu, res.string.search, icon("search"), Actions.showSearchBar, SHOW_AS_ACTION_ALWAYS)
+  addAction(menu, res.string.ai_chat, icon("ic_agent_notify"), Actions.openAiChat, SHOW_AS_ACTION_IF_ROOM)
 
   -- 分组子菜单
   local fileMenu = menu.addSubMenu(res.string.file .. "…")
-  if not tablet then
-    addItem(fileMenu, res.string.save_file, Actions.saveCurrentFile, nil, icon("save"))
-  end
+  addItem(fileMenu, res.string.save_file, Actions.saveCurrentFile, nil, icon("save"))
   addItem(fileMenu, res.string.compile, Actions.compileCurrentFile, nil, icon("memory"))
   addItem(fileMenu, res.string.ai_restore_draft, Actions.restoreExternalDraftCurrentFile, nil, icon("undo"))
 
   local codeMenu = menu.addSubMenu(res.string.code .. "…")
-  if not tablet then
-    addItem(codeMenu, res.string.format, Actions.formatCode, nil, icon("format"))
-    addItem(codeMenu, res.string.search, Actions.showSearchBar, nil, icon("search"))
-  end
+  addItem(codeMenu, res.string.undo, Actions.undo, nil, icon("undo"))
+  addItem(codeMenu, res.string.redo, Actions.redo, nil, icon("redo"))
+  addItem(codeMenu, res.string.format, Actions.formatCode, nil, icon("format"))
   addItem(codeMenu, res.string.block_comment, Actions.toggleBlockComment, nil, icon("comment"))
   addItem(codeMenu, res.string.check_error, Actions.checkError, nil, icon("bug_report"))
   addItem(codeMenu, res.string.analysis_import, Actions.openJavaAnalysis, nil, icon("code"))
@@ -517,19 +466,12 @@ function onCreateOptionsMenu(menu)
   addItem(toolsMenu, res.string.media_browser, Actions.openMedia, nil, icon("folder"))
   addItem(toolsMenu, res.string.api_title, Actions.openApi, nil, icon("menu_book"))
   addItem(toolsMenu, res.string.resource_browser, Actions.openResource, nil, icon("inventory"))
-  if not tablet then
-    addItem(toolsMenu, res.string.layout_helper, Actions.openLayoutHelper, nil, icon("layout_helper"))
-  end
+  addItem(toolsMenu, res.string.layout_helper, Actions.openLayoutHelper, nil, icon("layout_helper"))
   addItem(toolsMenu, res.string.request_permission, requestCommonPermissions, nil, icon("security"))
 
   local moreMenu = menu.addSubMenu(res.string.more .. "…")
-  if not tablet then
-    addItem(moreMenu, "NeLuaJ+ " .. res.string.help, Actions.openHelp, nil, icon("help"))
-  end
-  addItem(moreMenu, res.string.ai_center_title, function()
-    local ActivityUtil = require "mods.utils.ActivityUtil"
-    ActivityUtil.open("agent_center", Bean.Path.this_dir)
-  end, nil, icon("ic_command"))
+  addItem(moreMenu, "NeLuaJ+ " .. res.string.help, Actions.openHelp, nil, icon("help"))
+  addItem(moreMenu, res.string.ai_center_title, Actions.openAgentCenter, nil, icon("ic_comment"))
 
   if ActivityUtil.peekPending() then
     addItem(moreMenu, res.string.navigation_retry, function() processPending(true) end)

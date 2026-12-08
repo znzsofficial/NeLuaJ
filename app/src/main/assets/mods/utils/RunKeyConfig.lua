@@ -36,6 +36,22 @@ function _M.getMode(ctx)
   end)
 end
 
+--- Resolve both the options and the default of the run button from the same paths.
+function _M.targets(mode, file, projectRoot, debugApp)
+  local targets = {}
+  if file and file ~= "" then targets.file = { kind = "file", path = file } end
+  if projectRoot and projectRoot ~= "" then
+    local entry = projectRoot .. "/main.lua"
+    targets.project = { kind = "project", path = entry, root = projectRoot }
+    if debugApp and debugApp ~= "" then
+      targets.debug = { kind = "debug", path = entry, root = projectRoot, packageName = debugApp }
+    end
+  end
+  targets.menu = mode == _M.MODE_MENU and targets.project ~= nil
+  targets.direct = mode == _M.MODE_PROJECT and targets.project or targets.file
+  return targets
+end
+
 function _M.setMode(ctx, mode)
   ctx = ctx or this
   if not _M.isValidMode(mode) then

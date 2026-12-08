@@ -6,20 +6,21 @@ import "java.io.File"
 import "androidx.appcompat.app.ActionBarDrawerToggle"
 import "androidx.core.view.GravityCompat"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
+import "com.google.android.material.button.MaterialButton"
 
-import "mods.functions.SearchCode"
 import "mods.utils.EditorUtil"
 
 local Actions = require "activities.main.Actions"
 local TabletMode = require "activities.main.TabletMode"
 local FunctionBar = require "activities.main.FunctionBar"
 local SymbolBar = require "activities.main.SymbolBar"
+local SearchCode = require "mods.functions.SearchCode"
 
 local VISIBLE = 0
 local INVISIBLE = 4
 local GONE = 8
 
-local errorTicker
+local errorTicker, runItem, runButton, shortcuts
 
 _M.Actions = Actions
 _M.VISIBLE = VISIBLE
@@ -44,11 +45,72 @@ _M.isLargeScreen = function()
   return TabletMode.isLargeScreen()
 end
 
+_M.refreshRunButtons = function()
+  local shortcut = shortcuts and shortcuts.run
+  if not runButton and not shortcut then return end
+  local caption, description, enabled = Actions.runButtonText()
+  if runButton then
+    runButton.setText(caption)
+    runButton.setContentDescription(description)
+    runButton.setTooltipText(description)
+    runButton.setEnabled(enabled)
+    runItem.setTitle(description)
+  end
+  if shortcut then
+    shortcut.setText((caption:gsub("\n", " · ")))
+    shortcut.setContentDescription(description)
+    shortcut.setTooltipText(description)
+    shortcut.setEnabled(enabled)
+  end
+end
+
+_M.bindToolbarRun = function(item)
+  runItem = item
+  runButton = loadlayout {
+    MaterialButton,
+    styleAttr = "?attr/borderlessButtonStyle",
+    layout_width = "wrap",
+    layout_height = "wrap",
+    minWidth = "56dp",
+    maxWidth = "132dp",
+    minHeight = "48dp",
+    maxLines = 2,
+    ellipsize = "end",
+    paddingStart = "8dp",
+    paddingEnd = "8dp",
+    insetTop = 0,
+    insetBottom = 0,
+    allCaps = false,
+    textSize = "13sp",
+    onClick = function(view) Actions.pressRun(view) end,
+    onLongClick = function() Actions.pickRunKeyMode(); return true end,
+  }
+  item.setActionView(runButton)
+  _M.refreshRunButtons()
+end
+
+_M.syncEditorChrome = function()
+  local path = EditorUtil.currentFile()
+  if editorLayoutAction then
+    local layout = Actions.isLayoutFile(path)
+    editorLayoutAction.setVisibility(layout and VISIBLE or GONE)
+    if shortcuts and shortcuts.layout_helper then
+      shortcuts.layout_helper.setVisibility(layout and GONE or VISIBLE)
+    end
+  end
+  _M.refreshRunButtons()
+  if MainActivity and MainActivity.RecyclerView and MainActivity.RecyclerView.refreshActiveFile then
+    MainActivity.RecyclerView.refreshActiveFile(path)
+  end
+  if mSearch.getVisibility() == VISIBLE then
+    if path == "" then Actions.hideSearchBar() else SearchCode.refresh() end
+  end
+end
+
 _M.initView = function()
   mSearch.setVisibility(GONE)
-  mSearch.post(function()
-    SearchCode()
-  end)
+  SearchCode.install()
+  editorLayoutAction.onClick = Actions.openLayoutHelper
   local drawerToggle = ActionBarDrawerToggle(activity, drawer, R.string.drawer_open, R.string.drawer_close)
   drawer.setDrawerListener(drawerToggle)
   drawerToggle.syncState()
@@ -62,7 +124,6 @@ _M.initView = function()
       end
     end
   end)
-  filetab.setPath(Bean.Path.this_dir)
   drawer.post(function()
     _M.applyTabletMode()
   end)
@@ -89,7 +150,8 @@ _M.initView2 = function()
 end
 
 _M.initFunctionTab = function()
-  FunctionBar.render(mFunctionTab, Actions)
+  shortcuts = FunctionBar.render(mFunctionTab, Actions)
+  _M.syncEditorChrome()
   return _M
 end
 
@@ -120,6 +182,13 @@ _M.initCheck = function()
     if EditorUtil.currentFile() == "" then
       layout.visibility = GONE
       return
+    end
+    if mSearch.getVisibility() == VISIBLE then
+      local text = EditorUtil.bufferText()
+      EditorUtil.refreshBufferState(text)
+      SearchCode.refresh(text)
+    elseif mLuaEditor.isEdited() then
+      EditorUtil.refreshBufferState()
     end
     local error = mLuaEditor.getError()
     if error then
@@ -154,7 +223,7 @@ _M.restoreLastFile = function()
       return
     end
 
-    EditorUtil.load(lastPath)
+    if not EditorUtil.load(lastPath) then return end
     EditorUtil.setSelection(lastSelect or 0)
 
     local proDir = Bean.Path.app_root_pro_dir
@@ -171,7 +240,6 @@ _M.restoreLastFile = function()
     local projectDir = proDir .. "/" .. projectName
     if File(projectDir).isDirectory() then
       PathManager.updateDir(projectDir)
-      filetab.setPath(projectDir)
       MainActivity.RecyclerView.update()
     end
   end)

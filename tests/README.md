@@ -126,7 +126,8 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestSessionState | `mods/agent/SessionState.lua` | 会话工作集、快照与撤销/恢复 |
 | TestChangeSet | `mods/agent/ChangeSet.lua` | 旧格式文本、二进制和目录快照的只读检查，以及损坏、跨工程与超限历史 |
 | TestFileMutationService | `mods/files/FileMutationService.lua` | 统一入口、固定作用域、版本候选、取消收尾、恢复重播与主线程通知；进程级队列路由及无 UI 回调时释放令牌 |
-| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 目标重名耗尽、剪切重试与部分失败、共享写入令牌、剪贴板和标签结果 |
+| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 剪切重试、标签结果、显式粘贴目标；工程树和目录切换、底部路径及窄栏入口 |
+| TestFileBrowserState | `activities/main/FileBrowserState.lua` | 树展开、目录读取失败、工作区恢复、定位、并发取消与过期回包 |
 | TestExternalFileFacade | `mods/files/ExternalFileFacade.lua` | 固定授权工程、客户端版本前置条件、持久请求去重、无 UI 恢复和提交后取消通知 |
 | TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空；布局应用检查原标签和版本，验证刷新失败后旧文本不能回写 |
 | TestLayoutTools | `mods/agent/ToolSchemas.lua`、`mods/agent/ToolExecutor.lua`、`mods/agent/AgentChat.lua` | 布局工具 schema、策略和分发；不执行 Android 布局分析器 |

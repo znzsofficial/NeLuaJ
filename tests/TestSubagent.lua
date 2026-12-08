@@ -300,7 +300,7 @@ fake.onTool = function(_, _, cb, options)
   waitEnd, lateFile = options.onWaitEnd, cb
   return { taskId = "child-id", cancel = function() end }
 end
-onAwait = function() waitEnd({ taskId = "child-id", waitState = "timed_out" }) end
+onAwait = function() waitEnd({ taskId = "child-id", waitState = "timed_out", fileMutation = true }) end
 local scope = { projectPath = "/proj", conversationId = "conv", generation = 5 }
 r, ok = SR.run("write with identity", false, { taskId = "parent-id", scope = scope })
 local metadata = executed[1].options

@@ -8,7 +8,6 @@ import android.view.View
 import android.widget.ImageView
 import coil3.ImageLoader
 import coil3.asDrawable
-import coil3.executeBlocking
 import coil3.imageLoader
 import coil3.request.Disposable
 import coil3.request.ImageRequest
@@ -17,6 +16,8 @@ import com.androlua.LuaContext
 import github.znzsofficial.neluaj.R
 import org.luaj.LuaError
 import org.luaj.LuaValue
+import org.luaj.android.ResourceDrawables
+import org.luaj.android.ResourcePaths
 import org.luaj.android.res
 import java.io.File
 
@@ -31,6 +32,7 @@ internal class LayoutSrcLoader(
     private val drawableForView: (Drawable) -> Drawable,
 ) {
     private val imageLoader: ImageLoader by lazy(LazyThreadSafetyMode.NONE) { context.imageLoader }
+    private val resourcePaths = ResourcePaths(luaContext, projectRoot)
     private val fileCache = HashMap<String, File?>(16)
 
     fun apply(rawValue: LuaValue, hostView: View, viewLua: LuaValue, background: Boolean = false) {
@@ -81,16 +83,15 @@ internal class LayoutSrcLoader(
 
     private fun applyDrawableRef(raw: String, hostView: View, viewLua: LuaValue, background: Boolean) {
         val (name, framework) = resourceName(raw)
-        if (name.isNotBlank()) {
-            res.loadAndroidDrawable(context, name, framework)?.let {
-                applyDrawable(hostView, viewLua, it, background)
+        when (val source = ResourceDrawables.resolve(context, name, framework) { findProjectFile(name) }) {
+            is ResourceDrawables.Source.Packaged -> {
+                applyDrawable(hostView, viewLua, source.drawable, background)
                 return
             }
-            if (!framework) {
-                findProjectFile(name)?.let {
-                    if (applyFile(it, hostView, viewLua, background)) return
-                }
+            is ResourceDrawables.Source.Local -> {
+                if (applyFile(source.file, hostView, viewLua, background)) return
             }
+            null -> Unit
         }
         val key = if (background) "background" else "src"
         throw LuaError(
@@ -99,32 +100,28 @@ internal class LayoutSrcLoader(
         )
     }
 
-    private fun projectBase(name: String): String? = try {
-        projectRoot?.resolve("res/drawable/$name")?.absolutePath
-            ?: luaContext.getLuaPath("res/drawable", name)
-    } catch (_: Exception) {
-        null
-    }
-
     private fun findProjectFile(name: String): File? {
         if (fileCache.containsKey(name)) return fileCache[name]
-        val file = projectBase(name)?.let { res.findDrawableFile(it) }
-        if (projectRoot != null || (file != null && file.extension != "lua")) fileCache[name] = file
+        val file = try {
+            resourcePaths.drawable(name)
+        } catch (_: Exception) {
+            null
+        }
+        if (projectRoot != null || (file != null && !ResourceDrawables.isScript(file))) fileCache[name] = file
         return file
     }
 
     private fun applyFile(file: File, hostView: View, viewLua: LuaValue, background: Boolean): Boolean {
         val drawable = when {
-            file.extension.equals("lua", ignoreCase = true) -> {
-                if (projectRoot == null) runCatching { loadProjectLua(file) }.getOrNull() ?: return false
-                else loadProjectLua(file) ?: throw LuaError("图片脚本 '${file.name}' 未返回 Drawable 或 Bitmap")
+            ResourceDrawables.isScript(file) -> {
+                loadProjectLua(file) ?: if (projectRoot == null) return false
+                else throw LuaError("图片脚本 '${file.name}' 未返回 Drawable 或 Bitmap")
             }
             projectRoot == null -> {
                 enqueue(file, hostView, viewLua, background)
                 return true
             }
-            else -> imageLoader.executeBlocking(ImageRequest.Builder(context).data(file).build())
-                .image?.asDrawable(context.resources) ?: throw LuaError("无法解码图片 '${file.name}'")
+            else -> ResourceDrawables.decodeDrawable(context, file) ?: throw LuaError("无法解码图片 '${file.name}'")
         }
         applyDrawable(hostView, viewLua, drawableForView(drawable), background)
         return true
@@ -132,16 +129,14 @@ internal class LayoutSrcLoader(
 
     private fun loadProjectLua(file: File): Drawable? {
         val globals = luaContext.luaState
-        val v = globals.loadfile(file.absolutePath, globals).call()
-        return when {
-            v.isnil() -> null
-            v.isuserdata(Drawable::class.java) ->
-                v.touserdata(Drawable::class.java) as Drawable
-            v.isuserdata(Bitmap::class.java) ->
-                BitmapDrawable(
-                    context.resources,
-                    v.touserdata(Bitmap::class.java) as Bitmap
-                )
+        val value = if (projectRoot == null) {
+            runCatching { ResourceDrawables.loadScript(globals, file) }.getOrNull() ?: return null
+        } else {
+            ResourceDrawables.loadScript(globals, file)
+        }
+        return when (val image = value.touserdata()) {
+            is Drawable -> ResourceDrawables.scriptInstance(context, file, image)
+            is Bitmap -> BitmapDrawable(context.resources, image)
             else -> null
         }
     }

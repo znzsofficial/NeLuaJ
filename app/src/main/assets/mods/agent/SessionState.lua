@@ -142,7 +142,8 @@ function _M.closeInterruptedTools(content)
           if anonymous > 0 then
             anonymous = anonymous - 1
           else
-            repaired[#repaired + 1] = { role = "tool", tool_call_id = call.id, content = content, tool_ok = false }
+            repaired[#repaired + 1] = { role = "tool", tool_call_id = call.id, content = content,
+              tool_ok = false, tool_state = "unconfirmed" }
           end
         end
       end
@@ -170,7 +171,7 @@ function _M.undoTurn()
   local messages = state.messages
   local start
   for index = #messages, 1, -1 do
-    if messages[index].role == "user" then start = index break end
+    if messages[index].role == "user" and not messages[index].compressed_summary then start = index break end
   end
   if not start then return nil end
   local removed = {}

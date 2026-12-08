@@ -32,7 +32,7 @@
           <tr>
             <td><code>styleRes</code></td>
             <td>构造函数的 <code>defStyleRes</code>（直接指定 style 资源）</td>
-            <td><code>MDC_R.style.Widget_Material3_Button_IconButton</code></td>
+            <td><code>MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox</code></td>
           </tr>
           <tr>
             <td><code>style</code></td>
@@ -41,12 +41,12 @@
           </tr>
           <tr>
             <td><code>theme</code></td>
-            <td>仅 <code>ContextThemeWrapper</code>，改子树主题，<strong>不是</strong>控件 Widget style</td>
+            <td>用 <code>ContextThemeWrapper</code> 包装当前控件的构造 Context</td>
             <td>主题 overlay 名或 theme 资源 id</td>
           </tr>
         </tbody>
       </table></div>
-      <p><code>theme</code> 用来包一层主题（例如 ThemeOverlay）。控件自己的外观（Outlined 按钮、轮廓输入框等）用 <code>style</code> / <code>styleAttr</code> / <code>styleRes</code> 写在控件表上，二者可以叠加，但含义不同。</p>
+      <p><code>theme</code> 用来包一层主题（例如 ThemeOverlay）。嵌套子项各自构造，需要同一层主题时也在子表上写 <code>theme</code>。控件自己的外观（Outlined 按钮、轮廓输入框等）用 <code>style</code> / <code>styleAttr</code> / <code>styleRes</code> 写在控件表上，可与 <code>theme</code> 叠加。</p>
 
       <h2>资源怎么写</h2>
       <div class="table-wrapper"><table>
@@ -73,7 +73,7 @@
           </tr>
           <tr>
             <td>2</td>
-            <td>有 <code>styleRes</code>，无四参（如 <code>MaterialTextField</code>）</td>
+            <td>有 <code>styleRes</code>，四参构造不存在或未成功</td>
             <td>三参第三参 = <code>styleRes</code></td>
           </tr>
           <tr>
@@ -89,39 +89,45 @@
         </tbody>
       </table></div>
       <p><code>MaterialTextField</code> 会根据 <code>style</code> / <code>styleRes</code> 里的 Widget 资源（如 OutlinedBox）初始化轮廓或填充外观，并带上内部输入框。布局表里写上对应的 style，就能得到完整的 Material 输入框。</p>
+      <p>普通三参 View 构造器通常把第三参当作 <code>defStyleAttr</code>；能否直接用 <code>styleRes</code> 取决于控件的构造器。MaterialButton 的轮廓按钮、图标按钮等优先用主题 attr。</p>
 
       <h2>推荐写法</h2>
+      <p>以下各段可以单独保存为 <code>res/layout/</code> 下的布局文件。</p>
       <h3>MaterialButton：优先 styleAttr</h3>
-      <pre><code class="language-lua">import "com.google.android.material.button.MaterialButton"
+      <pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.button.MaterialButton"
 
--- 推荐：主题 attr
-{ MaterialButton, text = "轮廓",
-  styleAttr = "?attr/materialButtonOutlinedStyle" }
+local MDC_R = luajava.bindClass("com.google.android.material.R")
 
--- 兼容旧写法（同样解析为 styleAttr）
-{ MaterialButton, text = "轮廓",
-  style = "?attr/materialButtonOutlinedStyle" }
-
--- 数字 ID（少字符串查找）
-{ MaterialButton, text = "轮廓",
-  styleAttr = MDC_R.attr.materialButtonOutlinedStyle }
-
--- 纯 Widget style（IconButton 等）
-{ MaterialButton, text = "",
-  styleRes = MDC_R.style.Widget_Material3_Button_IconButton }
+return {
+  LinearLayout,
+  orientation = "vertical",
+  -- 轮廓按钮的三种等价写法
+  { MaterialButton, text = "轮廓", styleAttr = "?attr/materialButtonOutlinedStyle" },
+  { MaterialButton, text = "轮廓", style = "?attr/materialButtonOutlinedStyle" },
+  { MaterialButton, text = "轮廓", styleAttr = MDC_R.attr.materialButtonOutlinedStyle },
+  {
+    MaterialButton,
+    icon = res.drawable.search,
+    contentDescription = "搜索",
+    styleAttr = "?attr/materialIconButtonStyle",
+  },
+}
 </code></pre>
 
       <h3>MaterialTextField：轮廓 / 填充输入框</h3>
       <pre><code class="language-lua">import "vinx.material.textfield.MaterialTextField"
 
-{
+local MDC_R = luajava.bindClass("com.google.android.material.R")
+
+return {
   MaterialTextField,
   layout_width = "match",
   layout_height = "wrap",
   hint = "文件名",  -- 浮动标签，写在组件上即可
   singleLine = true,
-  TintColor = ColorUtil.getColorPrimary(),
-  style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
+  tintColor = "?attr/colorPrimary",
+  styleRes = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
   id = "file_name",
 }
 </code></pre>
@@ -129,17 +135,22 @@
       <p><code>hint</code> 会显示为 Material 的<strong>浮动标签</strong>（外层 TextInputLayout）。在布局表里给组件写 <code>hint = "…"</code> 即可，和普通输入框一样用。</p>
 
       <h3>theme + styleAttr 叠加</h3>
-      <pre><code class="language-lua">-- theme 只改 Context；控件样式仍用 styleAttr / styleRes
-{
+      <pre><code class="language-lua">import "com.google.android.material.textfield.TextInputLayout"
+import "com.google.android.material.textfield.TextInputEditText"
+
+return {
+  -- theme 只包装构造 Context；控件样式仍用 styleAttr / styleRes
   TextInputLayout,
   layout_width = "match",
   layout_height = "wrap",
   theme = "ThemeOverlay.Material3",  -- 主题 overlay，不是 Widget_*
   styleAttr = "?attr/textInputOutlinedStyle",
+  hint = "名称",
   {
     TextInputEditText,
     layout_width = "match",
     layout_height = "wrap",
+    theme = "ThemeOverlay.Material3",
   },
 }
 </code></pre>
@@ -165,7 +176,7 @@
             <td><code>MaterialTextField</code> + <code>style = MDC_R.style.Widget_…_OutlinedBox</code> + <code>hint = "…"</code></td>
           </tr>
           <tr>
-            <td>子树换一套主题叠加</td>
+            <td>给控件叠加一层主题</td>
             <td>控件上加 <code>theme = …</code>（ThemeOverlay），外观仍用上面的 style 字段</td>
           </tr>
           <tr>

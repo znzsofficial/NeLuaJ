@@ -1,75 +1,59 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="stylesheet" href="doc.css" />
     <script src="doc.js" defer></script>
-    <title>介绍</title>
+    <title>LuaCustRecyclerAdapter 自定义列表适配器</title>
   </head>
   <body>
     <main class="markdown-export">
-<h2>介绍</h2>
-<p>RecyclerView通过对资源的缓存复用来增强性能。LuaCustRecyclerAdapter可以帮助你以贴近原生开发的风格创建适配器。</p>
-<p>PopupRecyclerAdapter 作为 LuaCustRecyclerAdapter 的子类，可以通过实现getPopupText方法为FastScrollerBuilder提供支持</p>
-<h3>示例</h3>
-<pre><code class="language-lua">LuaCustRecyclerAdapter(
-        -- 上下文可选，便于抛出异常
-        activity,
-        -- 实现适配器的接口，接口类型可省略
-        LuaCustRecyclerAdapter.Creator({
-            getItemCount = function()
-                return #dataList
-            end,
-            getItemViewType = function()
-                return 0
-            end,
-            onCreateViewHolder = function(parent, viewType)
-                local views = {}
-                local holder = LuaCustRecyclerHolder(loadlayout(item_layout, views))
-                holder.views = views
-                return holder
-            end,
-            onBindViewHolder = function(holder, position, payloads)
-                local view = holder.views
-                local v = dataList[position + 1]
-            end,
-            --[[onViewRecycled = function(holder)
-            end,]]
-        }))
-        
--- 或者
-LuaCustRecyclerAdapter(creator)
-        
-PopupRecyclerAdapter(
-        -- 上下文可选，便于抛出异常
-        activity,
-        -- 实现适配器的接口，接口类型可省略
-        PopupRecyclerAdapter.PopupCreator({
-            getItemCount = function()
-                return #dataList
-            end,
-            getItemViewType = function()
-                return 0
-            end,
-            getPopupText = function(view, position)
-                return utf8.sub(dataList[position + 1].name, 1, 1)
-            end,
-            onCreateViewHolder = function(parent, viewType)
-                local views = {}
-                local holder = LuaCustRecyclerHolder(loadlayout(item_layout, views))
-                holder.views = views
-                return holder
-            end,
-            onBindViewHolder = function(holder, position, payloads)
-                local view = holder.views
-                local v = dataList[position + 1]
-            end,
-        }))
+<h1>LuaCustRecyclerAdapter 自定义列表适配器</h1>
+<p>在普通 <code>LuaActivity</code> 页面中，用 <code>LuaCustRecyclerAdapter</code> 的 Lua 回调创建、绑定和回收 Android <code>RecyclerView</code> 列表项。<code>LuaCustRecyclerHolder.views</code> 可以保存 <code>loadlayout</code> 为单个列表项填充的绑定表。</p>
+<h2>创建与绑定列表项</h2>
+<p>适配器位置从 0 开始，读取 Lua 数组时用 <code>position + 1</code>。<code>payloads</code> 是 Java <code>List</code> 或 <code>nil</code>；不做局部更新时可以直接绑定整行。需要在回收时清理资源，可实现 <code>onViewRecycled(holder)</code>。</p>
+<pre><code class="language-lua">import "github.znzsofficial.adapter.LuaCustRecyclerAdapter"
+import "github.znzsofficial.adapter.LuaCustRecyclerHolder"
 
+-- recyclerView 已设 LayoutManager；item_layout 有 id = "title" 的文本控件
+-- dataList 的每项包含 name 字段
+local creator = {
+    getItemCount = function()
+        return #dataList
+    end,
+    getItemViewType = function(position)
+        return 0
+    end,
+    onCreateViewHolder = function(parent, viewType)
+        local views = {}
+        local holder = LuaCustRecyclerHolder(loadlayout(item_layout, views))
+        holder.views = views
+        return holder
+    end,
+    onBindViewHolder = function(holder, position, payloads)
+        holder.views.title.setText(dataList[position + 1].name)
+    end,
+}
+
+local adapter = LuaCustRecyclerAdapter(activity, LuaCustRecyclerAdapter.Creator(creator))
+recyclerView.setAdapter(adapter)
+</code></pre>
+<p>也可以直接传实现表，例如 <code>LuaCustRecyclerAdapter(activity, creator)</code>。<code>activity</code> 参数可省略；适配器捕获异常时会通过传入的宿主报告。</p>
+<h2>快速滚动气泡：PopupRecyclerAdapter</h2>
+<p>需要让 <a href="other_FastScrollerBuilder.html">FastScrollerBuilder</a> 显示滚动气泡时，用 <code>PopupRecyclerAdapter</code> 替换上面的适配器，并实现 <code>getPopupText(view, position)</code>。</p>
+<pre><code class="language-lua">import "github.znzsofficial.adapter.PopupRecyclerAdapter"
+import "me.zhanghai.android.fastscroll.FastScrollerBuilder"
+
+creator.getPopupText = function(view, position)
+    local item = dataList[position + 1]
+    return item and utf8.sub(item.name, 1, 1) or ""
+end
+local adapter = PopupRecyclerAdapter(activity, PopupRecyclerAdapter.PopupCreator(creator))
+recyclerView.setAdapter(adapter)
+FastScrollerBuilder(recyclerView).build()
 </code></pre>
     </main>
   </body>
 </html>
-
 

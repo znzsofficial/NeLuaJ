@@ -88,19 +88,20 @@ class ClassNamesReader(private val context: Context) {
      */
     fun readDexClasses(path: String): List<String> {
         return try {
-            @Suppress("DEPRECATION")
-            val dexFile = DexFile(path)
-            try {
-                dexFile.entries().asSequence()
-                    .filterNot(::isFilteredClassName)
-                    .sorted()
-                    .toList()
-            } finally {
-                dexFile.close()
-            }
+            readDexIndex(path)
         } catch (e: Exception) {
             e.printStackTrace()
             emptyList()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readDexIndex(path: String): List<String> {
+        val dexFile = DexFile(path)
+        try {
+            return dexFile.entries().asSequence().filterNot(::isFilteredClassName).sorted().toList()
+        } finally {
+            dexFile.close()
         }
     }
 
@@ -112,6 +113,9 @@ class ClassNamesReader(private val context: Context) {
     fun readDexTopClasses(path: String): List<String> {
         return readDexClasses(path).filterNot { it.contains('$') }
     }
+
+    /** The browser distinguishes an empty index from a file it could not read. */
+    fun readDexTopClassesChecked(path: String): List<String> = readDexIndex(path).filterNot { it.contains('$') }
 
     /**
      * 检查类名是否应该被过滤掉。

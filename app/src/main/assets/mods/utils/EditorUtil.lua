@@ -8,6 +8,7 @@ local File = bindClass "java.io.File"
 local Color = bindClass "android.graphics.Color"
 local _M = {}
 local loadedPath, loadedText, diskVersion
+local saveFailed, shownSaveState
 local ProjectContext = require "mods.project.ProjectContext"
 local testStorage, native
 
@@ -85,7 +86,33 @@ end
 local function editorText(editor)
     local text = editor.getText()
     if text == nil then return "" end
+    -- Copy the document's text in one pass. Its length excludes the internal EOF.
+    if text.subSequence then return tostring(text.subSequence(0, text.length())) end
     return tostring(text.toString())
+end
+
+function _M.bufferText()
+    return editorText(mLuaEditor)
+end
+
+function _M.refreshBufferState(text)
+    local path = Session.current()
+    if not path or not mLuaEditor then return end
+    local state
+    if saveFailed then
+        state = "save_fail"
+    else
+        text = text or _M.bufferText()
+        state = path == loadedPath and text == loadedText and "editor_buffer_saved" or "editor_buffer_unsaved"
+        if state == "editor_buffer_saved" and mLuaEditor.setEdited then mLuaEditor.setEdited(false) end
+    end
+    if editor_save_state and state ~= shownSaveState then
+        local colors = this.themeUtil
+        editor_save_state.setText(res.string[state])
+        editor_save_state.setTextColor(saveFailed and colors.getColorError() or colors.getColorOnSurfaceVariant())
+        shownSaveState = state
+    end
+    if editor_save_state then editor_save_state.setVisibility(0) end
 end
 
 local function preserveDraft(target, replacementText)
@@ -119,6 +146,9 @@ function _M.restoreDraft(slot)
     loadedPath, loadedText, diskVersion = draft.path, latest.text, latest.version
     mLuaEditor.setText(draft.text)
     Session.observeText(draft.text)
+    saveFailed = false
+    if mLuaEditor.setEdited then mLuaEditor.setEdited(draft.text ~= latest.text) end
+    _M.refreshBufferState(draft.text)
     return true
 end
 
@@ -194,21 +224,27 @@ function _M.toggleBlockComment(editor)
     return true
 end
 
-local function resetPageTitle(path)
-    -- 解析失败时保留当前工程。以前 catch 里把 this_project 清成空，
-    -- 打开工程外文件或路径对不上时，构建/运行会突然变成「没有工程」。
-    local root = tostring(Bean.Path.app_root_pro_dir or "")
-    local subfolder = root ~= "" and string.match(path or "", root .. "(.*)/") or nil
-    if subfolder then
-        local projectName = (subfolder .. "/"):match("/(.-)/")
-        if projectName and projectName ~= "" then
-            Bean.Project.this_project = projectName
-            activity.setTitle(projectName)
-        end
-    end
+function _M.refreshTabTitle()
+    local path = _M.currentFile()
     pcall(function()
-        activity.getSupportActionBar().setSubtitle(File(path).getName())
+        activity.getSupportActionBar().setSubtitle(path ~= "" and TabUtil.label(path) or res.string.no_file)
     end)
+end
+
+local function resetPageTitle(path)
+    local project = ProjectContext.projectKeyOf(path)
+    if project then
+        local name = project:match("[^/]+$")
+        Bean.Project.this_project = name
+        activity.setTitle(name)
+    end
+    _M.refreshTabTitle()
+end
+
+local function syncBindingUi()
+    local Init = package.loaded["activities.main.Init"]
+    if Init and Init.syncEditorEmptyState then Init.syncEditorEmptyState() end
+    if Init and Init.syncEditorChrome then Init.syncEditorChrome() end
 end
 
 -- 程序自己拨回标签时置位，避免 onTabSelected 再 load 一次
@@ -242,6 +278,7 @@ function _M.rebindPath(path)
     end
     Session.remember(path)
     resetPageTitle(path)
+    syncBindingUi()
     return true
 end
 
@@ -271,11 +308,12 @@ local function bindFile(path, text, version)
     commitFile(path)
     loadedPath, loadedText = path, text
     diskVersion = version
+    saveFailed = false
     Session.observeText(text)
     mLuaEditor.setVisibility(0)
     resetPageTitle(path)
-    local Init = package.loaded["activities.main.Init"]
-    if Init and Init.syncEditorEmptyState then Init.syncEditorEmptyState() end
+    _M.refreshBufferState(text)
+    syncBindingUi()
     Minimap.noteEdit(60)
     return true
 end
@@ -284,6 +322,8 @@ end
 --- 不清除工程名——人还在工程里，只是没打开文件。
 function _M.enterEmptyState()
     loadedPath, loadedText, diskVersion = nil, nil, nil
+    saveFailed, shownSaveState = false, nil
+    if editor_save_state then editor_save_state.setVisibility(8) end
     clearFile()
     if mLuaEditor then
         mLuaEditor.setText("")
@@ -317,10 +357,8 @@ function _M.enterEmptyState()
         Bean.Project.this_project = ""
         activity.setTitle("NeLuaJ+")
     end
-    local bar = activity.getSupportActionBar()
-    if bar then bar.setSubtitle(res.string.no_file) end
-    local Init = package.loaded["activities.main.Init"]
-    if Init and Init.syncEditorEmptyState then Init.syncEditorEmptyState() end
+    _M.refreshTabTitle()
+    syncBindingUi()
 end
 
 local function initTab()
@@ -331,7 +369,10 @@ local function initTab()
         onTabSelected = function(tab)
             if selectingQuietly then return end
             if not tab.tag or not tab.tag.path then return end
-            _M.load(tab.tag.path)
+            local opened, reason = _M.load(tab.tag.path)
+            if not opened then
+                MainActivity.Public.snack(reason == "save_failed" and res.string.save_fail or res.string.navigation_file_failed)
+            end
         end;
         onTabReselected = function(tab)
             --print"tab再次选择"
@@ -362,16 +403,6 @@ local function backupPrevious(path, disk)
     end)
 end
 
-local function noteEmptySave()
-    pcall(function()
-        local originTitle = this.supportActionBar.subtitle
-        this.supportActionBar.subtitle = res.string.empty_file_saved
-        this.delay(1000, function()
-            this.supportActionBar.subtitle = originTitle
-        end)
-    end)
-end
-
 local function writeText(path, text, expectedVersion, token)
     local ok, result = pcall(function()
         return decode(storage().saveText(token or "", path, text, expectedVersion))
@@ -397,9 +428,10 @@ local function rememberPosition(path, editor)
     this.setSharedData("lastSelect", selectionEnd)
 end
 
-local function noteSave(path, text, editor)
-    if #text == 0 then noteEmptySave() end
-    rememberPosition(path, editor)
+local function failedSave(reason)
+    saveFailed = true
+    _M.refreshBufferState()
+    return false, reason
 end
 
 --- 返回 nil（无法保存）、"same"（不用写）或写入是否成功。
@@ -413,6 +445,7 @@ function _M.save(path, str, editor, token)
     if Session.current() ~= path then
         return
     end
+    local writingBuffer = str == nil and editor == mLuaEditor
     if str == nil then
         if token == nil and editor == mLuaEditor and _M.refreshCleanInit() then
             rememberPosition(path, editor)
@@ -424,11 +457,11 @@ function _M.save(path, str, editor, token)
     end
 
     Session.observeText(str)
-    if loadedPath ~= path or not diskVersion then return false, "missing_baseline" end
+    if loadedPath ~= path or not diskVersion then return failedSave("missing_baseline") end
     local result, reason = writeText(path, str, diskVersion, token)
-    if not result then return false, reason end
+    if not result then return failedSave(reason) end
     if result.outcome ~= "committed" and result.outcome ~= "unchanged" then
-        return false, result.error or "save_rejected"
+        return failedSave(result.error or "save_rejected")
     end
     local version = committedVersion(result, path)
     if not version then
@@ -437,9 +470,53 @@ function _M.save(path, str, editor, token)
     end
     diskVersion = version
     loadedPath, loadedText = path, str
+    saveFailed = false
+    _M.refreshBufferState(writingBuffer and str or nil)
+    rememberPosition(path, editor)
     if result.outcome == "unchanged" then return "same" end
+    return true
+end
 
-    noteSave(path, str, editor)
+--- Apply a validated UTF-16 range to the same live document in one undo batch.
+function _M.replaceBufferRange(binding, original, start, length, replacement, caret)
+    if not mLuaEditor or not Session.isBinding(binding) then return false, "stale" end
+    local current = _M.bufferText()
+    if current ~= original or Session.observeText(current) ~= binding.bufferRevision then return false, "stale" end
+    local document = mLuaEditor.getText()
+    local size = document.length()
+    if start < 0 or length < 0 or start % 1 ~= 0 or length % 1 ~= 0 or start + length > size then
+        return false, "range"
+    end
+    local selected = tostring(document.subSequence(start, length))
+    if selected ~= replacement then
+        -- The native undo stack can merge adjacent timed deletes across batches.
+        -- A separate timestamp keeps this edit apart from preceding and subsequent typing.
+        local isolated = luajava.bindClass("java.lang.Long").MIN_VALUE
+        local chars = luajava.newInstance("java.lang.String", replacement).toCharArray()
+        mLuaEditor.selectText(false)
+        mLuaEditor.moveCaret(start) -- finish IME composition before changing document length
+        if not Session.isBinding(binding) or _M.bufferText() ~= original then return false, "stale" end
+        if document.isBatchEdit() then document.endBatchEdit() end
+        document.beginBatchEdit()
+        local ok = pcall(function()
+            if length > 0 then document.deleteAt(start, length, isolated) end
+            if replacement ~= "" then document.insertBefore(chars, start, isolated) end
+        end)
+        document.endBatchEdit()
+        if not ok then
+            if _M.bufferText() ~= original then mLuaEditor.undo() end
+            return false, "editor"
+        end
+        mLuaEditor.setEdited(true)
+        mLuaEditor.respan()
+        mLuaEditor.invalidate()
+        current = _M.bufferText()
+        Session.observeText(current)
+        _M.refreshBufferState(current)
+        Minimap.noteEdit()
+    end
+    mLuaEditor.selectText(false)
+    mLuaEditor.moveCaret(math.min(caret, mLuaEditor.getText().length()))
     return true
 end
 
@@ -566,8 +643,10 @@ function _M.applyLayoutEdit(snapshot, version, text)
         return true, "refresh_pending", actual.version
     end
     loadedText, diskVersion = text, actual.version
+    saveFailed = false
+    _M.refreshBufferState(text)
     pcall(function() editor.setSelection(math.min(cursor, editor.getText().length())) end)
-    if result.outcome ~= "unchanged" then pcall(noteSave, path, text, editor) end
+    if result.outcome ~= "unchanged" then pcall(rememberPosition, path, editor) end
     return true
 end
 
@@ -583,7 +662,11 @@ function _M.refreshCleanInit()
     if editorText(mLuaEditor) ~= loadedText then return false end
     local text, version = readFileForEdit(path)
     if text == nil then return false end
-    if version == diskVersion then return true end
+    if version == diskVersion then
+        saveFailed = false
+        _M.refreshBufferState(text)
+        return true
+    end
     local cursor = mLuaEditor.getSelectionEnd()
     if not bindFile(path, text, version) then return false end
     mLuaEditor.setSelection(math.min(cursor, mLuaEditor.getText().length()))
@@ -892,11 +975,13 @@ local function stayOn(path)
     _M.fromRecy = false
     if path and TabUtil.Table[path] then
         quietSelect(TabUtil.Table[path].obj)
+    elseif mTab then
+        withQuietTabs(function() mTab.selectTab(nil) end)
     end
 end
 
 function _M.load(path, expectedVersion)
-    if not path or path == "" then return end
+    if not path or path == "" then return false, "file_failed" end
     -- Keep same-file buffers, except for a clean init.lua with a newer saved version.
     if Session.isCurrent(path) then
         _M.refreshCleanInit()
@@ -904,27 +989,27 @@ function _M.load(path, expectedVersion)
             quietSelect(TabUtil.Table[path].obj)
         end
         _M.fromRecy = false
-        return
+        return not expectedVersion or expectedVersion == diskVersion
     end
     -- 先落盘当前缓冲区。拒绝覆盖时不切换，并把标签拨回去。
     local previous = Session.current()
     if previous and previous ~= "" then
         if not savedEnough(_M.save(previous)) then
             stayOn(previous)
-            return
+            return false, "save_failed"
         end
     end
     local text, version = readFileForEdit(path)
     if text == nil or (expectedVersion and version ~= expectedVersion) then
         stayOn(previous)
-        return
+        return false, "file_failed"
     end
     if not (TabUtil.Table[path] and TabUtil.Table[path].obj) then
         TabUtil.add(path, { select = false })
     end
     if not bindFile(path, text, version) then
         stayOn(previous)
-        return
+        return false, "file_failed"
     end
     quietSelect(TabUtil.Table[path] and TabUtil.Table[path].obj)
     local cursor = Session.cursor(path)
@@ -933,6 +1018,7 @@ function _M.load(path, expectedVersion)
     end
     Session.remember(path)
     _M.fromRecy = false
+    return true
 end
 
 return _M

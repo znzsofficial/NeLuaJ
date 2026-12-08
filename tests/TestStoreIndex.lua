@@ -95,6 +95,11 @@ check("loadIndex row has projectPath", index[1].projectPath == "/sdcard/LuaJ/Pro
 check("loadIndex row has messageCount", index[1].messageCount == 3)
 check("loadIndex row has no messages table", index[1].messages == nil)
 check("loadIndex row keeps usage", type(index[1].usage) == "table" and tonumber(index[1].usage.tokens) == 1234)
+check("indexed current selection requires no message bodies", CS.getCurrentId(rec.projectPath, index) == rec.id)
+CS.save(rec.id, list[1].messages, rec.projectPath, { running = true })
+check("index records an unsettled run", CS.loadIndex()[1].runPending == true)
+CS.save(rec.id, list[1].messages, rec.projectPath, { running = false })
+check("settlement clears the index badge", CS.loadIndex()[1].runPending == nil)
 
 -- 深隔离：改 index 行不影响 store 内部
 index[1].name = "被篡改"

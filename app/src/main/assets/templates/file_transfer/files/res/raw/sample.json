@@ -1,0 +1,9 @@
+{
+  "title": "Field notes",
+  "location": "沿河步道",
+  "tags": ["sample", "offline"],
+  "items": [
+    {"name": "Map", "packed": true},
+    {"name": "Compass", "packed": false}
+  ]
+}

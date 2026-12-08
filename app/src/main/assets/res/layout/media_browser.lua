@@ -94,7 +94,7 @@ return {
         text = res.string.media_up,
         layout_width = "wrap",
         layout_height = "wrap",
-        minHeight = "36dp",
+        minHeight = "48dp",
         textSize = "12sp",
         styleAttr = "?attr/borderlessButtonStyle",
         textColor = primary,
@@ -105,7 +105,7 @@ return {
         text = res.string.media_refresh,
         layout_width = "wrap",
         layout_height = "wrap",
-        minHeight = "36dp",
+        minHeight = "48dp",
         textSize = "12sp",
         styleAttr = "?attr/borderlessButtonStyle",
         textColor = primary,
@@ -139,6 +139,7 @@ return {
       visibility = "gone",
       {
         MaterialTextView,
+        id = "emptyStatus",
         text = res.string.media_empty,
         textSize = "16sp",
         textStyle = "bold",
@@ -147,6 +148,7 @@ return {
       },
       {
         MaterialTextView,
+        id = "emptyHint",
         text = res.string.media_empty_hint,
         textSize = "13sp",
         textColor = onVar,

@@ -53,7 +53,9 @@ function M.build(id)
     layout_height = "wrap", minHeight = "60dp", gravity = "center_vertical",
     importantForAccessibility = 4, descendantFocusability = 0x60000, clickable = false, focusable = false,
   }
-  if id == "blank" then
+  if id == "empty" then
+    panel[#panel + 1] = { View, layout_width = "match", layout_height = "40dp", background = rounded(0, true) }
+  elseif id == "blank" then
     panel[#panel + 1] = appBar()
     panel[#panel + 1] = text(S.project_preview_blank, muted)
   elseif id == "form" then
@@ -89,6 +91,30 @@ function M.build(id)
     count.textSize, count.gravity = "22sp", "center"
     panel[#panel + 1] = file
     panel[#panel + 1] = count
+    panel[#panel + 1] = action(S.project_preview_add, true)
+  elseif id == "network_data" then
+    panel[#panel + 1] = field(S.project_preview_endpoint)
+    panel[#panel + 1] = action(S.project_preview_fetch, true)
+    panel[#panel].layout_marginTop = "4dp"
+    panel[#panel + 1] = text(S.project_preview_sample, muted)
+  elseif id == "file_transfer" then
+    panel[#panel + 1] = action(S.project_preview_open_json, true)
+    panel[#panel + 1] = text("sample.json", muted)
+    panel[#panel + 1] = action(S.project_preview_export)
+  elseif id == "bottom_tabs" then
+    panel[#panel + 1] = appBar()
+    panel[#panel + 1] = text(S.project_preview_saved, muted)
+    local tabs = { LinearLayout, orientation = "horizontal", layout_width = "match",
+      layout_height = "wrap", layout_marginTop = "4dp" }
+    for index, label in ipairs({ S.project_preview_section_home, S.project_preview_saved }) do
+      local tab = action(label, index == 1)
+      tab.layout_width, tab.layout_weight = "0dp", 1
+      tabs[#tabs + 1] = tab
+    end
+    panel[#panel + 1] = tabs
+  elseif id == "offline_library" then
+    panel[#panel + 1] = field(S.project_preview_record_search)
+    panel[#panel + 1] = text(S.project_preview_record, ink)
     panel[#panel + 1] = action(S.project_preview_add, true)
   else
     error("Unknown template preview: " .. tostring(id))

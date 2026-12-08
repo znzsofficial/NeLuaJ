@@ -1,8 +1,11 @@
 package com.androlua
 
+import com.nekolaska.mcp.server.parseMcpDocHtml
+import com.nekolaska.mcp.server.parseMcpDocMarkdown
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.luaj.LuaTable
 import org.luaj.lib.jse.JsePlatform
 import java.io.File
 
@@ -72,9 +75,6 @@ class AgentToolExecutorVerificationTest {
               isTrustedReadPath = function(path)
                 return path == "res/doc/agent_docs.md"
                   or path == "/app/res/doc/agent_docs.md"
-              end,
-              isSandboxDocPath = function(path)
-                return path == "res/doc/sandbox_zh.html"
               end,
               getSharedData = function(key, defaultValue)
                 if key == "ai_auto_approve_network" then return networkAutoApprove end
@@ -173,6 +173,125 @@ class AgentToolExecutorVerificationTest {
     }
 
     @Test
+    fun bundledDocumentsResolveFromTheAppRootAndRequireActualSandboxGuideReads() {
+        val assets = sequenceOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
+        val globals = JsePlatform.standardGlobals()
+        val pkg = globals.get("package")
+        pkg.set("path", assets.absoluteFile.invariantSeparatorsPath + "/?.lua;" + pkg.get("path").tojstring())
+        globals.set("bundledAssets", LuaTable().apply {
+            assets.resolve("res/doc").listFiles().orEmpty().filter { it.isFile }.forEach {
+                set(it.name, it.readText(Charsets.UTF_8))
+            }
+        })
+        val source = assets.resolve("mods/agent/AgentChat.lua").readText(Charsets.UTF_8)
+        val reader = source.substring(source.indexOf("local function resolvePath("), source.indexOf("--- 文件变更和打包预检"))
+        val endOfReads = source.indexOf("registerTool(\"list_dir\"")
+        val handlers = source.substring(source.indexOf("local platformHandlers = {}"), endOfReads)
+        globals.load(
+            """
+            local _M = {}
+            local BundledDocs = require "mods.agent.BundledDocs"
+            local TextUtil = require "mods.utils.TextUtil"
+            local ToolRegistry = require "mods.agent.ToolRegistry"
+            local executor = require "mods.agent.ToolExecutor"
+            local app, project = "/app/files", "/project"
+            activity = {
+              getLuaDir = function() return app .. "/activities/main" end,
+              getLuaPath = function(path) return app .. "/" .. path end,
+            }
+            Bean = { Path = { this_dir = project } }
+            local function canonical(path)
+              return (path:gsub("/%.%/", "/"))
+            end
+            local files, lastRead, failRead = {}, nil, false
+            for name, text in pairs(bundledAssets) do files[app .. "/res/doc/" .. name] = text end
+            files[project .. "/res/doc/agent_docs.md"] = "project catalog"
+            files[project .. "/res/doc/sandbox_zh.html"] = "project guide"
+            files[project .. "/res/doc/not_bundled.md"] = "project only"
+            file = {
+              exists = function(path) return files[canonical(path)] ~= nil end,
+              info = function(path) return { size = #files[canonical(path)] } end,
+              readall = function(path)
+                lastRead = canonical(path)
+                if failRead then error("read failed") end
+                return files[lastRead]
+              end,
+            }
+            luajava = { bindClass = function()
+              return function(path)
+                return {
+                  getCanonicalPath = function() return canonical(path) end,
+                  isFile = function() return file.exists(path) end,
+                }
+              end
+            end }
+            $reader
+            $handlers
+            executor.configure({
+              resolvePath = resolvePath,
+              resolveReadPath = resolveReadablePath,
+              canonicalPath = function(path) return canonical(resolvePath(path)) end,
+              isTrustedReadPath = BundledDocs.isTrusted,
+              getProjectDir = function() return project end,
+              getSharedData = function(_, fallback) return fallback end,
+              scheduleTimeout = function() return function() end end,
+              platformExecute = function(name, args) return platformHandlers[name](args) end,
+            })
+
+            local guide = "res/doc/sandbox_zh.html"
+            for name in pairs(bundledAssets) do
+              local args = { path = "res/doc/" .. name, max = 64000 }
+              assert(not executor.requiresConfirmation("read_file", args), args.path)
+              local text, ok = executor.executeTool("read_file", args)
+              assert(ok and lastRead == app .. "/" .. args.path and not text:find("已截断", 1, true), args.path)
+            end
+            executor.setSandboxDocRead(false)
+            local text, ok = executor.executeTool("read_file", { path = "./" .. guide })
+            assert(ok and text:find("project guide", 1, true) and not executor.hasReadSandboxDoc())
+            assert(resolveReadablePath("agent_docs.md") == app .. "/res/doc/agent_docs.md")
+            local absent = { path = "res/doc/not_bundled.md" }
+            assert(resolveReadablePath(absent.path) == app .. "/" .. absent.path)
+            assert(executor.requiresConfirmation("read_file", absent))
+            assert(not select(2, executor.executeTool("read_file", absent)))
+            assert(not BundledDocs.isTrusted(app .. "/res/doc"))
+            local article = "res/doc/module_loadlayout.html"
+            local first = executor.executeTool("read_file", { path = article, max = 1000 })
+            local nextLine = assert(tonumber(first:match("offset=(%d+)")))
+            local nextPage = executor.executeTool("read_file", { path = article, offset = nextLine })
+            assert(nextPage:match("^%s*(%d+)|") == tostring(nextLine))
+
+            local runWorker, deliver
+            xTask = function(worker, callback)
+              runWorker, deliver = worker, callback
+              return { cancel = function() end }
+            end
+            local function dispatch(name, args, cancel)
+              local readOk
+              local job = executor.executeToolAsync(name, args, function(_, flag) readOk = flag end)
+              assert(not executor.hasReadSandboxDoc())
+              local record = runWorker()
+              assert(not executor.hasReadSandboxDoc())
+              if cancel then job.cancel() end
+              deliver(record)
+              return readOk
+            end
+            assert(dispatch("read_file", { path = guide, offset = 2 }))
+            assert(not executor.hasReadSandboxDoc())
+            assert(dispatch("read_file", { path = guide, max = 256 }))
+            assert(not executor.hasReadSandboxDoc())
+            failRead = true
+            assert(dispatch("read_file", { path = guide }) == false)
+            failRead = false
+            assert(dispatch("read_file", { path = guide }, true) == nil)
+            assert(executor.requiresConfirmation("run_lua", { code = "return 1" }))
+            assert(dispatch("read_files", { paths = { guide, "res/doc/agent_docs.md" }, max = 9000 }))
+            assert(not executor.requiresConfirmation("run_lua", { code = "return 1" }))
+            """.trimIndent(),
+            "@bundled_documentation_reads"
+        ).call()
+    }
+
+    @Test
     fun documentationCatalogListsEveryBundledFile() {
         val docs = sequenceOf(File("src/main/assets/res/doc"), File("app/src/main/assets/res/doc"))
             .first { it.isDirectory }
@@ -187,6 +306,29 @@ class AgentToolExecutorVerificationTest {
             .toSet()
 
         assertEquals(bundled, documented)
+    }
+
+    @Test
+    fun bundledLuaCodeBlocksCompileAsIndependentChunks() {
+        val docs = sequenceOf(File("src/main/assets/res/doc"), File("app/src/main/assets/res/doc"))
+            .first { it.isDirectory }
+        val globals = JsePlatform.standardGlobals()
+        val luaFence = Regex("(?ms)^ {0,3}```lua[ \\t]*\\r?\\n(.*?)^ {0,3}```[ \\t]*\\r?$")
+        var compiled = 0
+        for (file in docs.listFiles().orEmpty().filter { it.isFile }) {
+            val sections = when (file.extension) {
+                "md" -> parseMcpDocMarkdown(file.readText(), file.name)
+                "html" -> parseMcpDocHtml(file.readText(), file.name)
+                else -> continue
+            }.sections
+            for (section in sections) {
+                for (example in luaFence.findAll(section.text)) {
+                    globals.load(example.groupValues[1], "@${file.name}: ${section.title}")
+                    compiled++
+                }
+            }
+        }
+        assertTrue("No Lua examples were checked", compiled > 0)
     }
 
 }

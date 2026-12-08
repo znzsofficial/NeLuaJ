@@ -48,7 +48,8 @@
 <h2>5. <code>debug_mode</code></h2>
 <ul>
 <li><strong>Type</strong>: boolean</li>
-<li><strong>Meaning</strong>: When <code>true</code>, the runtime may surface more debug information (for example via Toast).</li>
+<li><strong>Runtime</strong>: <code>true</code> enables Toasts for runtime logs. Setting it to <code>false</code> hides these Toasts; messages such as <code>print()</code> still go to the log.</li>
+<li><strong>Packaging</strong>: Builder writes this value to <code>android:debuggable</code> in the generated APK. <code>true</code> allows an Android debugger to attach even if the APK is signed with a release certificate. Set it to <code>false</code> for a distribution build and rebuild the APK.</li>
 <li><strong>vConsole</strong>: The floating debugger is a separate module. Load it with <code>require "vConsole"</code> when you need it. If you enable the vConsole module while creating a project, the file is copied to the project root and <code>main.lua</code> gets the matching <code>require</code>.</li>
 </ul>
 <pre><code class="language-lua">debug_mode = true

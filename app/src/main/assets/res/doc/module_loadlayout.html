@@ -19,13 +19,16 @@
   <a class="doc-link" href="color_api.html">颜色与主题</a>
   <a class="doc-link" href="md3_design.html">MD3 设计</a>
 </nav>
-<pre><code class="language-lua">loadlayout(layout)
-loadlayout(layout, env)                       -- env：id 绑定表，常用 _G 或 binding
-loadlayout(layout, env, FrameLayout.LayoutParams)  -- 可选：根 LayoutParams 类型
+<p>Activity 脚本中的调用签名（方括号内是可选参数）：</p>
+<pre><code class="language-text">loadlayout(layout [, env [, params]])
 </code></pre>
 <h2>基本结构</h2>
 <p>布局表的第一个元素是 View 类（例如 <code>LinearLayout</code>、<code>MaterialTextView</code>）。后面的字符串键表示属性，数字键表示子视图。</p>
-<pre><code class="language-lua">return {
+<p>例如 <code>res/layout/main.lua</code>：</p>
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "android.widget.TextView"
+
+return {
 	LinearLayout,
 	orientation = "vertical",
 	layout_width = "match",
@@ -39,17 +42,18 @@ loadlayout(layout, env, FrameLayout.LayoutParams)  -- 可选：根 LayoutParams 
 }
 </code></pre>
 <h2>在布局助手里预览和修改</h2>
-<p>在编辑器打开布局文件，点「布局助手」→「运行工程预览」执行项目布局和资源代码。有可编辑控件时会直接进入编辑。点画布上的控件，或从「控件树」选中它；先改文字、宽高等常用项，需要时展开「更多属性」。改属性后可以撤销或重做。「控件操作」支持可定位子表的增删、重排与复制；绝对布局子项可拖动或缩放。</p>
+<p>在编辑器打开布局文件，点「布局助手」→「运行工程预览」执行项目布局和资源代码。有可编辑控件时直接进入「点选控件」；切到「测试交互」可操作预览控件，布局表里声明的回调不会执行。选中控件后先改「内容」或「尺寸与间距」，其余项在「高级属性」。输入后用「应用到预览」确认；点选别的控件前也可以取消当前输入。「控件操作」支持可定位子表的增删、重排与复制；绝对布局子项可拖动或缩放。</p>
 <p>上下分栏时，可拖动中间的分隔柄调整空间。文字来自 <code>res.string</code> 时，点「打开文案资源」可在编辑器定位当前语言的定义；属性中原来的引用会保留。</p>
-<p>改完点「保存到源文件」回到编辑器；右上角菜单提供「查看差异」和「兼容编辑」。助手只改能明确定位的范围，源文件已经变化时可复制草稿后合并。兼容编辑可把布局导出到剪贴板。</p>
+<p>「应用到预览」只更新预览。「保存到源文件」在可写且有已应用的修改时出现；仅支持预览的入口可复制修改后的源码。右上角菜单提供「查看差异」和「兼容编辑」。助手只改能明确定位的范围，源文件已经变化时可复制草稿后合并；兼容编辑导出的是布局片段。</p>
 <h2>参数说明</h2>
-<div class="table-wrapper"><table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>layout</code></td><td><code>LuaTable</code></td><td>布局表，或可被 <code>require</code> 得到的布局表</td></tr><tr><td><code>env</code></td><td><code>LuaTable</code></td><td>可选。绑定 <code>id</code> 对应 View 的表，常用 <code>_G</code> 或局部 <code>binding</code></td></tr><tr><td><code>params</code></td><td><code>ViewGroup.LayoutParams</code> 类</td><td>可选。指定根视图 LayoutParams 类型</td></tr></tbody></table></div>
+<div class="table-wrapper"><table><thead><tr><th>参数</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>layout</code></td><td><code>LuaTable</code></td><td>布局表，例如 <code>res.layout.main</code> 或 <code>require</code> 返回的表</td></tr><tr><td><code>env</code></td><td><code>LuaTable</code></td><td>可选。绑定 <code>id</code> 对应 View 的表，默认全局环境，也可传局部 <code>binding</code></td></tr><tr><td><code>params</code></td><td><code>ViewGroup.LayoutParams</code> 类</td><td>可选。指定根视图 LayoutParams 类型，例如 <code>FrameLayout.LayoutParams</code></td></tr></tbody></table></div>
+<p>在 <code>main.lua</code> 中加载上面的布局：</p>
 <pre><code class="language-lua">local binding = {}
-local view = loadlayout(layout, binding)
+local view = loadlayout(res.layout.main, binding)
 print(binding.title) -- id = "title" 的 View
 </code></pre>
 <h2>常用属性</h2>
-<div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>id</code></td><td>设置 View ID，并写入绑定表</td><td><code>id = "button"</code></td></tr><tr><td><code>layout_width</code> / <code>layout_height</code></td><td>宽高</td><td><code>"match"</code>, <code>"wrap"</code>, <code>"120dp"</code>, <code>"50%"</code></td></tr><tr><td><code>padding</code> / <code>paddingLeft</code> / <code>paddingStart</code> 等</td><td>内边距（含 RTL Start/End）</td><td><code>paddingStart = "16dp"</code></td></tr><tr><td><code>layout_margin</code> / <code>layout_marginStart</code> 等</td><td>外边距（含 RTL Start/End）</td><td><code>layout_marginEnd = "8dp"</code></td></tr><tr><td><code>text</code> / <code>hint</code> / <code>textSize</code></td><td>文本属性</td><td><code>text = "OK"</code>, <code>textSize = "14sp"</code></td></tr><tr><td><code>textStyle</code></td><td>文字样式</td><td><code>"bold"</code>, <code>"italic"</code>, <code>"bold|italic"</code></td></tr><tr><td><code>background</code></td><td>背景颜色、Drawable 或图片路径</td><td><code>"#FF0000"</code>, <code>drawable</code>, <code>"bg.png"</code></td></tr><tr><td><code>src</code></td><td>图片源（见下方「src / @drawable」专节）</td><td><code>"@drawable/ic_home"</code>, <code>res.drawable("save", color)</code>, URL</td></tr><tr><td><code>items</code></td><td>ListView/Spinner 简单字符串列表</td><td><code>{ "A", "B" }</code></td></tr><tr><td><code>pages</code> / <code>pagesWithTitle</code></td><td>ViewPager 页面</td><td><code>{ page1, page2 }</code></td></tr>
+<div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>id</code></td><td>设置 View ID，并写入绑定表</td><td><code>id = "button"</code></td></tr><tr><td><code>layout_width</code> / <code>layout_height</code></td><td>宽高</td><td><code>"match"</code>, <code>"wrap"</code>, <code>"120dp"</code>, <code>"50%"</code></td></tr><tr><td><code>padding</code> / <code>paddingLeft</code> / <code>paddingStart</code> 等</td><td>内边距（含 RTL Start/End）</td><td><code>paddingStart = "16dp"</code></td></tr><tr><td><code>layout_margin</code> / <code>layout_marginStart</code> 等</td><td>外边距（含 RTL Start/End）</td><td><code>layout_marginEnd = "8dp"</code></td></tr><tr><td><code>text</code> / <code>hint</code> / <code>textSize</code></td><td>文本属性</td><td><code>text = "OK"</code>, <code>textSize = "14sp"</code></td></tr><tr><td><code>textStyle</code></td><td>文字样式</td><td><code>"bold"</code>, <code>"italic"</code>, <code>"bold|italic"</code></td></tr><tr><td><code>background</code></td><td>背景颜色、Drawable 或图片路径</td><td><code>"#FF0000"</code>, <code>drawable</code>, <code>"bg.png"</code></td></tr><tr><td><code>src</code></td><td>图片源（见下方「src / @drawable」专节）</td><td><code>"@drawable/ic_copy"</code>, <code>res.drawable("save", color)</code>, URL</td></tr><tr><td><code>items</code></td><td>ListView/Spinner 简单字符串列表</td><td><code>{ "A", "B" }</code></td></tr><tr><td><code>pages</code> / <code>pagesWithTitle</code></td><td>ViewPager 页面</td><td><code>{ page1, page2 }</code></td></tr>
 <tr><td><code>visibility</code></td><td><code>visible</code> / <code>invisible</code> / <code>gone</code> 或 int</td><td><code>"gone"</code></td></tr>
 <tr><td><code>contentDescription</code> / <code>tooltipText</code></td><td>无障碍描述与长按提示，文本按原样使用</td><td><code>"Debug | Release"</code>、<code>"Progress 100%"</code></td></tr>
 <tr><td><code>singleLine</code> / <code>maxLines</code> / <code>maxLength</code></td><td>TextView 文本约束</td><td><code>singleLine = true</code>, <code>maxLines = 3</code></td></tr>
@@ -62,8 +66,8 @@ print(binding.title) -- id = "title" 的 View
 <tr><td><code>textColor</code> / <code>hintTextColor</code></td><td>int / <code>#AARRGGBB</code> / <code>?attr/</code></td><td><code>"?attr/colorOnSurface"</code></td></tr>
 <tr><td><code>BackgroundColor</code> / <code>backgroundColor</code></td><td>纯色背景</td><td><code>"?attr/colorSurface"</code></td></tr>
 <tr><td><code>BackgroundTintList</code> / <code>backgroundTint</code></td><td>View 背景 tint</td><td>int 或 ColorStateList</td></tr>
-<tr><td><code>iconTint</code> / <code>IconTint</code> / <code>iconTintList</code></td><td>图标 tint（MaterialButton / FAB / Chip / ImageView / TextInputLayout 起止图标）。可写 int、色串或 <code>?attr/</code>，会自动包成 ColorStateList</td><td><code>ColorUtil.getColorPrimary()</code></td></tr>
-<tr><td><code>TintColor</code> / <code>tintColor</code></td><td>按控件类型：Image 图色、CompoundButton 按钮色、ProgressBar、MaterialButton 背景+图标、Chip 图标、FAB、TextInputLayout 描边/图标、EditText 背景下划线</td><td><code>ColorUtil.getColorPrimary()</code></td></tr>
+<tr><td><code>iconTint</code> / <code>IconTint</code> / <code>iconTintList</code></td><td>图标 tint（MaterialButton / FAB / Chip / ImageView / TextInputLayout 起止图标）。可写 int、色串或 <code>?attr/</code>，会自动包成 ColorStateList</td><td><code>"?attr/colorPrimary"</code></td></tr>
+<tr><td><code>TintColor</code> / <code>tintColor</code></td><td>按控件类型：Image 图色、CompoundButton 按钮色、ProgressBar、MaterialButton 背景+图标、Chip 图标、FAB、TextInputLayout 描边/图标、EditText 背景下划线</td><td><code>"?attr/colorPrimary"</code></td></tr>
 <tr><td><code>strokeWidth</code> / <code>strokeColor</code></td><td>Card / Button / Chip 描边</td><td><code>"1dp"</code>, <code>"?attr/colorOutlineVariant"</code></td></tr>
 </tbody></table></div>
 <p>尺寸字符串支持 <code>dp</code>、<code>sp</code>、<code>px</code>、<code>pt</code>、<code>in</code>、<code>mm</code>，以及 <code>%</code>、<code>%w</code>、<code>%h</code>。</p>
@@ -77,7 +81,7 @@ print(binding.title) -- id = "title" 的 View
   <tbody>
     <tr>
       <td>图标 + 主题色</td>
-      <td><code>src = res.drawable("save", ColorUtil.getColorPrimary())</code></td>
+      <td><code>src = res.drawable("save", this.themeUtil.getColorPrimary())</code></td>
     </tr>
     <tr>
       <td>只要应用内矢量，颜色另设</td>
@@ -90,27 +94,38 @@ print(binding.title) -- id = "title" 的 View
   </tbody>
 </table></div>
 
-<pre><code class="language-lua">-- 推荐：加载并着色（name 可写短名 save，会再试 ic_save）
-{
-  AppCompatImageView,
-  layout_width = "40dp",
-  layout_height = "40dp",
-  padding = "8dp",
-  src = res.drawable("save", ColorUtil.getColorPrimary()),
-}
+<p>保存为 <code>res/layout/</code> 下的布局文件；末项的 URL 请换成实际图片地址。</p>
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "android.widget.ImageView"
+import "androidx.appcompat.widget.AppCompatImageView"
 
--- 资源引用本身不着色，需另写 iconTint
-{
-  AppCompatImageView,
-  src = "@drawable/ic_copy",
-  iconTint = ColorUtil.getColorPrimary(),
-}
-
--- 路径 / URL（异步）
-{
-  ImageView,
-  src = "https://example.com/a.png",
-  scaleType = "centerCrop",
+return {
+  LinearLayout,
+  orientation = "vertical",
+  -- 查找 save，再试 ic_save，并着色
+  {
+    AppCompatImageView,
+    layout_width = "40dp",
+    layout_height = "40dp",
+    padding = "8dp",
+    src = res.drawable("save", this.themeUtil.getColorPrimary()),
+  },
+  -- 资源引用的颜色由 iconTint 单独设置
+  {
+    AppCompatImageView,
+    layout_width = "40dp",
+    layout_height = "40dp",
+    src = "@drawable/ic_copy",
+    iconTint = "?attr/colorPrimary",
+  },
+  -- URL（异步）
+  {
+    ImageView,
+    layout_width = "120dp",
+    layout_height = "80dp",
+    src = "https://example.com/a.png",
+    scaleType = "centerCrop",
+  },
 }
 </code></pre>
 
@@ -148,7 +163,10 @@ print(binding.title) -- id = "title" 的 View
 <tr><td><code>layout_margin</code> 与 Left/Top/Right/Bottom</td><td><code>LayoutParams.setMargins</code></td><td>四边外边距</td></tr>
 <tr><td><code>layout_marginStart</code> / <code>layout_marginEnd</code></td><td><code>setMarginStart</code> / <code>setMarginEnd</code></td><td>在 <code>setMargins</code> <strong>之后</strong>写入，避免被覆盖</td></tr>
 </tbody></table></div>
-<pre><code class="language-lua">return {
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.button.MaterialButton"
+
+return {
   LinearLayout,
   orientation = "vertical",
   paddingStart = "16dp",
@@ -167,7 +185,10 @@ print(binding.title) -- id = "title" 的 View
 </nav>
 <h2>事件监听</h2>
 <p>所有以 <code>on</code> 开头的属性会按监听器处理。属性值可以是函数，也可以是绑定表中的函数名字符串。</p>
-<pre><code class="language-lua">local binding = {
+<p>在 <code>main.lua</code> 里用绑定表中的函数名：</p>
+<pre><code class="language-lua">import "android.widget.Button"
+
+local binding = {
 	onButtonClick = function(view)
 		print("clicked")
 	end,
@@ -178,8 +199,12 @@ local view = loadlayout({
 	text = "点击",
 	onClick = "onButtonClick",
 }, binding)
+activity.setContentView(view)
 </code></pre>
-<pre><code class="language-lua">{
+<p>也可在布局文件（如 <code>res/layout/button.lua</code>）里直接写函数：</p>
+<pre><code class="language-lua">import "android.widget.Button"
+
+return {
 	Button,
 	text = "直接函数",
 	onClick = function(view)
@@ -196,17 +221,28 @@ local view = loadlayout({
   <a class="doc-link" href="MaterialTextField.html">MaterialTextField</a>
   <a class="doc-link" href="color_api.html">颜色与主题</a>
 </nav>
-<p>最短示例：</p>
-<pre><code class="language-lua">-- 按钮：主题 attr
-{ MaterialButton, text = "轮廓",
-  styleAttr = "?attr/materialButtonOutlinedStyle" }
+<p>下面的布局文件同时演示控件样式和主题取色：</p>
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.button.MaterialButton"
+import "com.google.android.material.textview.MaterialTextView"
+import "vinx.material.textfield.MaterialTextField"
 
--- 输入框：Outlined 外观 + 浮动 hint
-{ MaterialTextField, hint = "名称", singleLine = true,
-  style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox }
+local MDC_R = luajava.bindClass("com.google.android.material.R")
 
--- 布局颜色仍用 ?attr（与 style 无关）
-{ MaterialTextView, textColor = "?attr/colorPrimary" }
+return {
+  LinearLayout,
+  orientation = "vertical",
+  layout_width = "match",
+  { MaterialButton, text = "轮廓", styleAttr = "?attr/materialButtonOutlinedStyle" },
+  {
+    MaterialTextField,
+    layout_width = "match",
+    hint = "名称",
+    singleLine = true,
+    style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
+  },
+  { MaterialTextView, text = "主题色", textColor = "?attr/colorPrimary" },
+}
 </code></pre>
 <h2>CoordinatorLayout 特殊属性</h2>
 <p><code>loadlayout</code> 对部分 Material/CoordinatorLayout 布局参数做了特殊处理：</p>

@@ -59,3 +59,9 @@ views.title.setText("Ready") -- Java 成员用点调用；绑定保存在局部�
 `hasErrors=false` 不等于完整验证；`complete=false` 明确表示有未验证项。即使 complete=true，也只表示本次有限静态规则检查完成，不保证资源、构造器、监听器、生命周期、交互和视觉正确。检查器对根节点的实际父容器不了解时，应传入 parent；多个独立布局候选分别检查绑定，不做跨候选 id 共享。
 
 推荐流程：查询相关控件契约 → 最小修改原生源码 → layout_check → 根据节点位置修复 → 用户授权后运行工程并真机验证。不要执行布局表再重新序列化来改代码，这会丢注释、函数和表达式。
+
+## 空白工程的布局入口
+
+「空白工程」模板（`empty`）在 `main.lua` 直接调用 `activity.setContentView(res.layout.main)`。
+`res/layout/main.lua` 返回一个空的 `LinearLayout` 表；增改控件时编辑这个文件，事件留在页面入口。
+「空白页面」模板（`blank`）另有文案资源和项目自带的 `app/screen.lua`。该文件用于组装工具栏，不是运行时模块，也不是普通 Lua 工程的依赖。

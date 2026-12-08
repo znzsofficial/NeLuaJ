@@ -8,6 +8,7 @@ local Recycler = bind "androidx.recyclerview.widget.RecyclerView"
 local Text = bind "com.google.android.material.textview.MaterialTextView"
 local InputLayout = bind "com.google.android.material.textfield.TextInputLayout"
 local UI = require "mods.ui.Components"
+local Copy = require "activities.layouthelper.LayoutHelperStrings"
 local S, colors = res.string, this.themeUtil
 local grip = GradientDrawable()
 grip.setColor(colors.getColorOutline())
@@ -35,8 +36,11 @@ end
 return { Linear, orientation = "vertical", layout_width = "match", layout_height = "match",
   backgroundColor = colors.getColorSurface(), focusableInTouchMode = true,
   controls("modeBar",
-    action("preview", S.layout_helper_preview, "tonal"),
-    action("edit", S.layout_helper_edit, "tonal", true)),
+    action("edit", Copy.pick, "tonal"),
+    action("preview", Copy.test, "tonal", true)),
+  { Text, id = "modeHint", text = Copy.testHint, textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
+    layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "16dp",
+    paddingBottom = "4dp", visibility = 8 },
   { Text, id = "notice", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
     layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "16dp",
     paddingTop = "4dp", paddingBottom = "8dp", accessibilityLiveRegion = 1, visibility = 8 },
@@ -52,7 +56,7 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
           } },
           { Text, id = "dynamicDetail", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
             layout_width = "wrap", layout_height = "wrap", maxWidth = "384dp", gravity = "center",
-            layout_marginTop = "8dp", visibility = 8 },
+            layout_marginTop = "8dp", accessibilityLiveRegion = 1, visibility = 8 },
         },
       },
     },
@@ -62,6 +66,8 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
       { View, layout_width = "36dp", layout_height = "4dp", layout_gravity = "center",
         background = grip, importantForAccessibility = 2 },
     },
+    { View, id = "wideDivider", layout_width = "1dp", layout_height = "match", visibility = 8,
+      backgroundColor = colors.getColorSurfaceContainerHigh(), importantForAccessibility = 2 },
     { Linear, id = "inspector", orientation = "vertical", visibility = 8,
       backgroundColor = colors.getColorSurfaceContainerLow(),
       layout_width = "match", layout_height = "0dp", layout_weight = 1,
@@ -71,7 +77,7 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
       { Frame, layout_width = "match", layout_height = "0dp", layout_weight = 1,
         { Scroll, id = "propertyScroll", layout_width = "match", layout_height = "match",
           { Linear, id = "properties", orientation = "vertical", paddingStart = "16dp", paddingEnd = "16dp",
-            paddingTop = "8dp", paddingBottom = "16dp", layout_width = "match", layout_height = "wrap" },
+            paddingTop = "4dp", paddingBottom = "16dp", layout_width = "match", layout_height = "wrap" },
         },
         { Linear, id = "treePane", orientation = "vertical", visibility = 8,
           layout_width = "match", layout_height = "match",
@@ -85,8 +91,14 @@ return { Linear, orientation = "vertical", layout_width = "match", layout_height
       },
     },
   },
-  controls("actions",
-    historyAction("undo", S.undo),
-    historyAction("redo", S.redo, true),
-    action("save", S.layout_helper_save_source, "primary", true)),
+  { Linear, id = "actions", orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    { Text, id = "sourceStatus", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
+      layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "16dp",
+      paddingTop = "4dp", accessibilityLiveRegion = 1, visibility = 8 },
+    controls("actionButtons",
+      historyAction("undo", S.undo),
+      historyAction("redo", S.redo, true),
+      action("save", S.layout_helper_save_source, "primary", true),
+      action("copySource", S.layout_helper_copy_candidate, "text", true)),
+  },
 }

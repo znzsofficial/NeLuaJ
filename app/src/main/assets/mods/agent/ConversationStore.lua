@@ -288,6 +288,7 @@ local function indexEntry(record)
     createdAt = record.createdAt,
     updatedAt = record.updatedAt,
     messageCount = type(record.messages) == "table" and #record.messages or 0,
+    runPending = record.running == true or nil,
     usage = record.usage,
     seq = record.seq,
   }
@@ -682,6 +683,7 @@ function _M.loadIndex(force)
       updatedAt = record.updatedAt,
       usage = usage,
       messageCount = tonumber(record.messageCount) or 0,
+      runPending = record.runPending == true or nil,
     }
   end
   return result
@@ -1105,7 +1107,19 @@ function _M.delete(id, path)
   return withStoreLock(delete, id, path)
 end
 
-function _M.getCurrentId(path)
+function _M.getCurrentId(path, index)
+  if type(index) == "table" then
+    local expected = projectPath(path)
+    local selected = loadCurrentMap()[expected]
+    local fallback
+    for _, record in ipairs(index) do
+      if projectPath(record.projectPath) == expected then
+        if record.id == selected then return selected end
+        fallback = record.id
+      end
+    end
+    return fallback
+  end
   local record = _M.current(path)
   return record and record.id or nil
 end

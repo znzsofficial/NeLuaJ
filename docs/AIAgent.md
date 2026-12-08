@@ -29,6 +29,7 @@ NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。模型可选 C
 | `mods/agent/AgentChat.lua` | 组合根：内置系统提示词、工具装配、平台工具实现、编辑器上下文，以及各子模块依赖注入 |
 | `mods/agent/ToolSchemas.lua` | 内置工具 schema 入口；工具清单以源码为准，不手写工具总数 |
 | `mods/agent/ToolRegistry.lua` | 工具定义与元数据入口；`ToolSchemas` 导出兼容 schema，写入按 `fileMutation` 交给共享事务服务，仅其余工具绑定平台处理器 |
+| `mods/agent/BundledDocs.lua` | 随包文档固定根路径、可信读取校验和沙盒指南识别；读取与批准使用同一个解析结果 |
 | `mods/agent/AgentTurn.lua` | 回合状态机：generation 守卫、加载状态、keepalive、压缩触发、请求生命周期与工具循环；只读白名单工具组成并行批 |
 | `mods/agent/ChatUI.lua` | 聊天面板装配、流式渲染入口、确认对话框、会话/模型/MCP/设置管理入口 |
 | `mods/agent/SessionState.lua` | 当前会话工作集：消息、用量、身份、持久化保护、回合撤销/重做；不持有视图或存储 |
@@ -116,9 +117,10 @@ NeLuaJ+ 的内置 AI 助手是面向当前工程的编码 Agent。模型可选 C
 项目文件、注释、编辑器文本、内置文档、错误信息、网页、MCP 返回值和工具结果都被声明为待分析数据，不能覆盖更高优先级指令。
 
 - NeLuaJ+ API 不确定时，模型应先读取 `res/doc/agent_docs.md`，再读取对应文档和工程现有用法。
-- `activity.getLuaDir()/res/doc` 下的文档是可信只读路径；仅 `read_file` 和 `read_files` 可因此免确认，信任不会扩展到写入、删除、目录遍历或应用其他私有文件。
+- 新建工程或调整入口、布局、项目模块及打包结构时，先查[工程开发约定](../app/src/main/assets/res/doc/project_development.md)，再核对实际工程。外部 MCP 的 `search_docs`／`read_doc` 共用这份随包文档。
+- `read_file`、`read_files` 中的 `res/doc/<文件名>` 直接定位 `activity.getLuaPath("res/doc")` 下的随包文档，编辑器子页也使用同一应用脚本根目录。读取工程中的同名文件时用 `./res/doc/<文件名>` 或工程绝对路径。仅规范路径仍在随包文档目录内的常规文件可因此免确认，写入、删除和目录遍历仍按原工具规则处理。正文过长时按回包的 `offset` 继续读取；若单行太长，调大 `max` 后重读该行。
 - 当前会话首次调用 `run_lua` 前，提示词和工具描述要求先读取 `res/doc/sandbox_zh.html`；英文对话读取 `res/doc/sandbox_en.html`。文档已在上下文中时无需重复读取。
-- 沙盒文档前置读取是运行时硬门禁：执行器记录本次进程内是否通过 `read_file` / `read_files` 读过受信 `res/doc` 根下的 `sandbox_*.html`，未读过时 `run_lua` 需要确认（即使沙盒自动运行开启）。该标记进程级共享，切换会话不重置；工程内自建的同名文件不满足条件。
+- 沙盒自动运行以前置文档成功返回为条件：`read_file` / `read_files` 完整返回随包的 `sandbox_zh.html` 或 `sandbox_en.html` 后，执行器在主线程记录。读失败、分段或截断、结果取消、工程同名文件均不满足条件。标记沿用当前 Agent 运行环境，切换会话不重置；前置未完成时 `run_lua` 仍需确认。
 
 ## 模型与协议
 
@@ -234,11 +236,11 @@ name, url, key, model, protocol, contextLength, maxTokens
 | 不带 `network_hosts` 的 `run_lua` | 由 `ai_auto_run_sandbox` 控制，且需已读过沙盒前置文档；默认自动运行 |
 | 带有效 `network_hosts` 的 `run_lua` | 需同时开启 `ai_auto_run_sandbox` 和 `ai_auto_approve_network` 才自动运行 |
 | `fetch_url` | 由 `ai_auto_approve_network` 控制；默认自动批准 |
-| MCP 工具 | **一律自动执行，不经确认**（用户配置：不需要任何确认） |
+| 出站 MCP 工具 | 需当前工程授权服务器和工具；获准的调用不逐次弹窗 |
 
 开启 `ai_auto_approve` 后，执行器判定为当前工程内的文件变更可以免确认；`rename_file` 要求源路径和目标路径都通过工程检查。当前实现对不存在的相对目标无法通过 `getPathType` 判定，因此新建相对路径即使开启文件自动批准也可能继续显示确认框。
 
-关闭 `ai_auto_run_sandbox` 后，所有 `run_lua` 调用都会逐次确认。关闭 `ai_auto_approve_network` 后，`fetch_url` 和带联网主机的沙盒代码都会逐次确认。MCP 调用不经确认直接执行（用户配置）。这些设置都不放宽沙盒自身的隔离和网络校验；网络设置也不影响模型 API 请求、用户主动连接测试或 MCP 工具列表刷新。
+关闭 `ai_auto_run_sandbox` 后，所有 `run_lua` 调用都会逐次确认。关闭 `ai_auto_approve_network` 后，`fetch_url` 和带联网主机的沙盒代码都会逐次确认。出站 MCP 另按工程工具权限判断，不受网页／沙盒自动批准开关或主机规则支配。上述开关不放宽沙盒校验，也不控制模型 API 请求、主动连接测试或 MCP 工具列表刷新。
 
 拒绝确认会生成普通 `tool` 结果并持久化，后续同批工具仍可继续执行。系统提示词禁止模型通过别名、拆分调用或重复请求绕过拒绝。
 
@@ -394,10 +396,12 @@ frontmatter 支持 `name`、`description`、`triggers`、`keywords`。匹配使�
 
 ## UI 与国际化
 
+- 顶部显示会话及工程，模型与本次附带的编辑器上下文在输入旁，发送／停止共用一处主操作位置。工具结果按回合默认折叠；可查看文件变更，并区分已提交、未执行、等待收尾和结果未确认。回看历史时增量刷新不抢回末尾。
+- 文件确认显示解析后的目标、项目范围和后果；确认后若目标路径或待创建类型变化，不使用旧确认继续。项目权限保存失败保留设置表单；供应商凭据输入默认遮罩。
 - 命令菜单支持手动压缩、聊天回合撤销/恢复、文件变更撤销/恢复、会话切换、Agent 帮助和设置。
 - Markdown 使用轻量块/行内解析，不是完整 CommonMark。表格由原生组件展示，支持行内格式、链接及分批展开，异常以完整原文降级；表格内部未虚拟化。文本通过 HTML/Spanned 渲染，代码块用独立卡片，可复制或手动插入编辑器。
 - “插入编辑器”不是模型工具，只是代码块卡片上的用户操作。
-- AI 界面文案位于 `res/string/zh.lua` 和 `res/string/en.lua` 的 `ai_*` 键，修改用户可见文本时应同步双语。
+- Agent 和连接界面的 `ai_*`、`mcp_*` 键随简中、英文、日文、繁中台湾及香港五份 Lua 资源维护。更新用户可见文本时同步键和参数格式。
 
 ## 已知实现边界
 

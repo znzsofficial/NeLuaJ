@@ -2,8 +2,10 @@ package com.androlua
 
 import com.myopicmobile.textwarrior.common.Flag
 import com.myopicmobile.textwarrior.common.LuaC as EditorLuaC
+import com.myopicmobile.textwarrior.common.LuaParser as EditorLuaParser
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.luaj.LuaError
@@ -13,6 +15,18 @@ import java.io.ByteArrayOutputStream
 import java.util.Base64
 
 class LuaTryTransferTest {
+    @Test fun editorLexerReportsExhaustedStackAsUnsuccessfulHighlighting() {
+        var read = false
+        val interruptedInput = object : CharSequence by "x" {
+            override fun toString(): String {
+                read = true
+                throw StackOverflowError("Simulated highlighting failure")
+            }
+        }
+        assertFalse(EditorLuaParser.lexer(interruptedInput, JsePlatform.sandboxGlobals(), Flag()))
+        assertEquals(true, read)
+    }
+
     @Test fun loopTransfersRunFinallyAndSurviveBytecodeDumpAndLoad() {
         val source = """
             local trace = {}

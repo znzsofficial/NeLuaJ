@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -41,7 +41,7 @@ fragment = LuaPreferenceFragment(prefs)
 </code></pre>
 <h3>🔁 方法说明</h3>
 <h4>🧩 <code>setPreference(preferenceTable)</code></h4>
-<p>更新 fragment 使用的配置项。</p>
+<p>替换下次创建 Preference 界面时使用的配置表。正在显示的设置项不会因此重新构建。</p>
 <pre><code class="language-lua">fragment.setPreference(newPrefs)
 </code></pre>
 <h4>🔔 <code>setOnPreferenceChangeListener(listener)</code></h4>
@@ -52,15 +52,15 @@ fragment = LuaPreferenceFragment(prefs)
 end)
 </code></pre>
 <h4>🖱 <code>setOnPreferenceClickListener(listener)</code></h4>
-<p>设置点击监听器，当某项 Preference 被点击时触发（适用于非可编辑类如 Switch、Category 等）。</p>
+<p>设置点击监听器。回调返回 <code>true</code> 表示已处理点击，<code>false</code> 允许继续默认行为。</p>
 <pre><code class="language-lua">fragment.setOnPreferenceClickListener(function(preference)
   print("Clicked:", preference.getKey())
   return true
 end)
 </code></pre>
 <h3>🧰 Preference 表定义说明</h3>
-<p>每一个子表代表一个 Preference 对象：</p>
-<pre><code class="language-lua">{
+<p>每一个子表代表一个 Preference 对象。下面的片段放进传给构造函数的外层表，<code>PreferenceClass</code> 换成实际类型：</p>
+<pre><code class="language-text">{
   PreferenceClass, -- 必填，Preference 类型
   key = "your_key", 
   title = "显示标题", 
@@ -97,16 +97,17 @@ local fragment = LuaPreferenceFragment{
 }
 this.setFragment(fragment)
 
-fragment.onPreferenceChange = function(preference, newValue)
+fragment.setOnPreferenceChangeListener(function(preference, newValue)
     print(preference, newValue)
-end
+    return true
+end)
 
-fragment.onPreferenceClick = function(preference)
+fragment.setOnPreferenceClickListener(function(preference)
     print(preference)
-end
+    return false
+end)
 </code></pre>
     </main>
   </body>
 </html>
-
 

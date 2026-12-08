@@ -13,6 +13,7 @@ local Generator = require "mods.project.templates.Generator"
 local Validator = require "mods.project.templates.Validator"
 local Controller = require "activities.projectcreate.Controller"
 local Layout = require "activities.projectcreate.Layout"
+local fromConversations = (...) == "conversation"
 
 local host, S = this, res.string
 host.setTheme(R.style.Theme_NeLuaJ_Material3_DynamicColors)
@@ -24,10 +25,11 @@ local formControls = { "project_appName", "project_packageName", "project_theme_
   "project_internet", "project_debug_mode", "project_open_after", "project_advanced_toggle" }
 for _, id in ipairs(modules) do formControls[#formControls + 1] = "module_" .. id end
 
-local binding, flow = {}, nil
+local binding, flow, actionBar = {}, nil, nil
 local shownPage, wasBusy, formPosition, armedReviewToken
-local updating, autoPackage = false, true
+local updating, autoPackage, internetChoice = false, true, nil
 local createTapGuardMs = 300
+local steps = { templates = 1, configuration = 2, review = 3 }
 
 -- Two controls select the same eight theme values used by generated projects.
 local themeFamilies = { "m3", "dyn", "mc", "compat" }
@@ -58,6 +60,23 @@ end
 local function status(view, text)
   view.setVisibility(text and 0 or 8)
   view.setText(text or "")
+end
+
+local function internetMode(template)
+  for _, permission in ipairs(template.requiredPermissions) do
+    if permission == "INTERNET" then return "required" end
+  end
+  for _, capability in ipairs(template.optionalCapabilities) do
+    if capability == "internet" then return "optional" end
+  end
+  return "unavailable"
+end
+
+local function usesInternet(template)
+  local mode = internetMode(template)
+  if mode ~= "optional" then return mode == "required" end
+  if internetChoice ~= nil then return internetChoice end
+  return template.defaults.useInternet == true
 end
 
 -- The generator keeps technical diagnostics; name the editable fields for common validation failures.
@@ -102,7 +121,10 @@ local function showFiles(expanded)
   binding.review_files_toggle.setIcon(res.drawable(expanded and "s_up" or "s_down"))
 end
 
-local function showReview(result)
+local function showReview(result, template)
+  binding.review_name.setText(result.config.appName)
+  binding.review_package.setText(result.config.packageName)
+  binding.review_template.setText(S[template.titleKey])
   binding.review_path.setText(result.projectPath)
   binding.review_theme.setText(themeLabels[result.config.themeName])
   binding.review_permissions.setText(#result.permissions == 0 and S.project_no_permissions
@@ -148,9 +170,13 @@ local function render(state)
   local message, field, details = failure(state.error)
   status(binding.project_error, not field and message)
 
-  if changedPage then host.setTitle(reviewing and S.project_review or S.create_project) end
+  if changedPage then
+    host.setTitle(reviewing and S.project_review or S.create_project)
+    actionBar.setSubtitle(S.project_create_step:format(steps[state.page], 3))
+  end
   if configuring then
     for _, id in ipairs(formControls) do binding[id].setEnabled(not state.busy) end
+    binding.project_internet.setEnabled(not state.busy and internetMode(state.template) == "optional")
     binding.project_template_summary.setText(S[state.template.titleKey])
     status(binding.project_theme_compatibility, not compatible and S.project_theme_incompatible)
     binding.project_appName.setError(field == "project_appName" and message or nil)
@@ -160,7 +186,9 @@ local function render(state)
   elseif reviewing then
     binding.review_files_toggle.setEnabled(not state.busy)
     if changedPage then
-      showReview(state.preview)
+      showReview(state.preview, state.template)
+      local openLabel = fromConversations and S.project_create_and_start_chat or S.project_create_and_open
+      binding.primary_create.setText(state.openAfter and openLabel or S.create_project)
       -- A second tap at the same spot must not create a project as the page changes.
       local token = state.token
       binding.primary_create.postDelayed(function()
@@ -177,25 +205,39 @@ end
 
 local function selectTemplate(template)
   if flow.busy or flow.page ~= "templates" or not alive() then return end
-  -- Apply defaults once; the same form holds the draft across template changes.
+  updating = true
+  -- Forced permission values should not replace the user's choice on optional templates.
+  binding.project_internet.setChecked(usesInternet(template))
   if not flow.template then
-    updating = true
-    binding.project_internet.setChecked(template.defaults.useInternet == true)
     binding.project_debug_mode.setChecked(template.defaults.debugMode ~= false)
-    updating = false
   end
+  updating = false
   formPosition = nil
   flow.select(template)
 end
 
 host.setContentView(loadlayout(Layout.build(templates, selectTemplate), binding))
-local actionBar = host.getSupportActionBar()
+actionBar = host.getSupportActionBar()
 actionBar.setElevation(0)
 actionBar.setBackgroundDrawable(ColorDrawable(colors.getColorBackground()))
 actionBar.setDisplayShowTitleEnabled(true)
 actionBar.setDisplayHomeAsUpEnabled(true)
 host.getWindow().setSoftInputMode(0x10)
 require("mods.utils.SystemBars").apply(host.getWindow(), colors.getColorBackground(), colors.getColorSurface())
+
+if fromConversations then
+  binding.project_open_after_label.setText(S.project_open_conversation_after)
+  binding.project_open_after.setContentDescription(S.project_open_conversation_after)
+end
+
+local function updateTemplatePreviews(config)
+  local width = tonumber(config.screenWidthDp)
+  local fontScale = tonumber(config.fontScale) or 1
+  local show = (not width or width == 0 or width >= 360) and fontScale < 1.3
+  for _, template in ipairs(templates) do binding["template_sample_" .. template.id].setVisibility(show and 0 or 8) end
+end
+local configuration = host.getResources().getConfiguration()
+updateTemplatePreviews(configuration)
 
 flow = Controller.new {
   alive = alive, task = xTask, generator = Generator, changed = render,
@@ -206,7 +248,9 @@ flow = Controller.new {
       length = Toast.LENGTH_LONG
     end
     Toast.makeText(host, message, length).show()
-    ActivityUtil.finishWith(openAfter and "open_project" or "project_created", result.projectPath)
+    local action = "project_created"
+    if openAfter then action = fromConversations and "open_agent_new" or "open_project" end
+    ActivityUtil.finishWith(action, result.projectPath)
     host.finish()
   end,
 }
@@ -262,7 +306,12 @@ binding.project_packageName.addTextChangedListener(TextWatcher {
     flow.edit()
   end,
 })
-for _, id in ipairs({ "project_internet", "project_debug_mode", "project_open_after" }) do
+binding.project_internet.setOnCheckedChangeListener(function(_, checked)
+  if updating or not flow.template or internetMode(flow.template) ~= "optional" then return end
+  internetChoice = checked
+  edited()
+end)
+for _, id in ipairs({ "project_debug_mode", "project_open_after" }) do
   binding[id].setOnCheckedChangeListener(edited)
 end
 for _, id in ipairs(modules) do binding["module_" .. id].setOnCheckedChangeListener(edited) end
@@ -307,8 +356,9 @@ function onOptionsItemSelected(item)
   goBack()
   return true
 end
-local orientation = host.getResources().getConfiguration().orientation
+local orientation = configuration.orientation
 function onConfigurationChanged(config)
+  updateTemplatePreviews(config)
   if config.orientation == orientation then return end
   orientation = config.orientation
   flow.suppressOpenAfterWrite()

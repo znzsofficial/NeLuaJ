@@ -3,10 +3,27 @@
 本文是重构范围和验证边界的摘要；Agent 当前模块、协议及存储以
 [AIAgent.md](./AIAgent.md) 为主要入口，任务执行契约以 [TOOL_TASKS.md](./TOOL_TASKS.md)、
 文件提交与恢复以 [FILE_MUTATIONS.md](./FILE_MUTATIONS.md) 为准；首页交接见 [HOME.md](./HOME.md)。
-接续 Agent 开发时先读[下一轮接续](#下一轮接续)和[下一轮优先项](#下一轮优先项)。
+接续当前工作先读[工作台与 Builder 交接](#工作台与-builder-交接)；Agent 的历史基线与协议待验见[下一轮接续](#下一轮接续)。
 不将设计目标或测试通过等同于完整验收。旧方案见
 `AGENT_REFACTORING_PLAN.md`、`PHASE_1_REFACTORING_SPEC.md` 和
 `PHASE_2_REFACTORING_SPEC.md`；其中的双模容器等设计已不再采用。
+
+## 工作台与 Builder 交接
+
+本批从本体 `129b57e` 与 Builder `32552b4` 起步，分发版本为本体 `74` 与 Builder `1.3.2`（版本码 `13`）。[本地 APK](#本地-apk)列出正式签名包、Debug 验收包及各自的验证范围。保留两仓的 `gradle/libs.versions.toml` 及 Builder 的 `gradle/wrapper/gradle-wrapper.properties`。
+
+- **工程与编辑器**：[HOME.md](./HOME.md) 记录工程搜索、会话跳转、查找替换的文件绑定与窄窗策略。`empty`「空白工程」排第一，以一行 `activity.setContentView(res.layout.main)` 加载独立空布局；现有 `blank`「空白页面」继续带工具栏逻辑和示例文案。入口、布局、项目自带模块、沙盒与打包的差异优先查[工程开发约定](../app/src/main/assets/res/doc/project_development.md)，供内置 Agent 和外部 MCP 共用。
+- **布局与 Agent**：[布局助手](./LuaLayout.md#702-首次编辑与草稿恢复)区分「点选控件」「测试交互」「应用到预览」与写回源文件；未应用的字段要处理后才能切换，版本冲突保留草稿，旧编辑入口仍用于兼容。Agent 输入旁显示模型与本次附带的编辑器内容，工具按回合折叠，文件确认显示目标、范围及后果；入站 MCP 的监听状态与出站工具目录可用是两回事。入口见 [AIAgent.md](./AIAgent.md#ui-与国际化) 和 [MCP_SERVER.md](./MCP_SERVER.md#从编辑器打开连接面板)。
+- **随包文档**：12-07 工作台联验后继续整理了 `res` 运行时和内置文档。编辑器 Agent 从应用根目录读取随包文档；MCP 返回相关文档 ID，正文示例同步当前 API。这些改动已进入 12-08 的本体 Debug。
+- **四套新模板**：2026-12-08 追加了网络数据、文件导入／导出、底部多栏目和离线资料库。本体 74 已包含这些模板；验证所用 Debug 的路径、哈希和验证边界见[四套模板实测](./PROJECT_TEMPLATES.md#2026-12-08-四套模板实测)。
+- **编辑器工程树**：提供工程树与目录视图、定位、按需展开和显式写入目标。最新包含工程树的本体 Debug 与设备证据见[工程树模拟器验证](./HOME_VALIDATION.md#2026-12-08-工程树模拟器验证)。
+- **配套 Builder**：从 IDE「项目 → 打包 APK」交接经过保存及 canonical 工程根校验。Builder 的配置草稿显式应用和保存，预检冻结项目与底包，确认页列版本、预计输出和签名。类选择返回只回到等待，明确选择移除、保留或取消才推进。成功回执与构建历史共用成品信息，交接给系统安装器或分享前再次核验。Android 14 的普通单 APK 可能返回 `null` 的 `splitNames`，按无拆分处理；真正的拆分底包仍拒绝。实现与验证入口在相邻 Builder 仓库的 `docs/BuilderMaintenance.md`。
+
+续接顺序：
+
+1. 先区分[模拟器已覆盖的主流程](./HOME_VALIDATION.md#2026-12-07-工作台与-builder-模拟器联验)与[待验设备矩阵](./HOME_VALIDATION.md#android-设备矩阵)。实体设备优先确认同证书覆盖安装、分享交接、三键／手势和窄分屏、大字体、非默认动态配色及 TalkBack。项目待办保留工作台、模板、布局和配套安装的未覆盖场景，已验主流程无需整套重跑。
+2. 模拟器已打开 Agent 面板；入站和出站 MCP 的界面与权限分支有桌面回归，真实模型与外部客户端仍要联验。手机偶发等待再次出现时，记录实际 APK、客户端、工具和 `X-NeLuaJ-Trace-Id`；有写入时用原 `requestId` 调 `get_transaction` 查结果。见[工具失败后助手仍在等待](./MCP_SERVER.md#工具失败后助手仍在等待)。
+3. 网络数据页、文件导入／导出、底部多栏目和离线资料库已加入[模板库](./PROJECT_TEMPLATES.md#内置模板)。文件导入／导出应使用支持 SAF URI 选择器的新底包。旧示例结构迁移、List／Settings 写入失败后的同进程恢复、Builder 预设／排除规则与自选底包／历史身份边界继续单独排期；旧布局加载器等新旧设备行为对照后再考虑退役。
 
 ## 调度、取消与回合状态
 
@@ -65,6 +82,8 @@
 
 ## 下一轮接续
 
+以下小节保留发布 `73`／`1.3.1` 前后的历史基线；当前工作区和新验收包以[本轮交接](#工作台与-builder-交接)为准。
+
 ### 发版前收口
 
 本轮实施对应 Project knowledge《发版前收口：创建工程页与布局助手》。
@@ -95,7 +114,7 @@
 
 ### 同批收口：工程 MCP、帮助与 Builder
 
-接续基线为本体 `05af6e0`、Builder `1702490`，两笔本地提交尚未推送；下列 MCP、帮助、日语和 Builder 改动仍在两边工作区。保留本体 `gradle/libs.versions.toml`、Builder 的 `gradle/libs.versions.toml` 和 `gradle/wrapper/gradle-wrapper.properties` 中原有的用户改动。版本保留本体 `72`、Builder `1.3.0`；待用户确认打包后再提交，推送另需授权。
+这一阶段从本体 `05af6e0`、Builder `1702490` 接续，当时工作版本为 `72`／`1.3.0`；随后随 `73`／`1.3.1` 收口提交并推送。这里保留当时的实现和复验记录。
 
 本批计划存放在 Project knowledge《同一批完成：工程 MCP、帮助与 Builder 打包》。本体的[当前工程 MCP 入口](./MCP_SERVER.md#从编辑器打开连接面板)、[帮助目录与阅读](./HOME.md#帮助目录与阅读页)，和独立 Builder 的签名、打包／产物两组一起收口（见 Builder 仓库 `docs/BuilderMaintenance.md`）。签名、回包与写入事务的旧行为只能按本轮明确变更调整；无需重新设计协议、APKEditor 或运行时。
 
@@ -185,7 +204,25 @@ Builder Debug 构建与 24 项定向 JVM 回归通过：签名身份稳定、工
 
 ### 本地 APK
 
-**当前本体 Release 73 修正版**：`app/build/outputs/apk/release-signed/app-73-2026-12-06_19_42_44.APK`，版本码 `73`，版本名 `73_20261206_1942`，APK SHA-256 `05561c5f8c80a931389f29a475db8d848d5e8cd1f8771482aca59617cba5e9c2`。通过 V2 验签，证书 SHA-256 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8` 与上一份 73 分发包一致。配套 Builder 继续使用下列 `1.3.1`。
+**2026-12-08 正式签名 Release**：
+
+- **NeLuaJ+ 74**：`app/build/outputs/apk/release-signed/app-74-2026-12-08_19_52_55.APK`，版本名 `74_20261208_1952`，SHA-256 `c856b9383a9d4f6c06a30b047cb0b2e472d9099013e8e3bc784d0bc7a4584d89`。
+- **Builder 1.3.2**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-08_19_55_20-1.3.2.APK`，版本码 `13`，SHA-256 `c4f524c8584d22820b5486b7aa015d4cc2cbe6cfdad3255bf65fa6512f5fcb69`。
+
+两端 Release 均已构建，成品包名与版本从 APK 清单读回核对，V2 验签通过，证书 SHA-256 与上版相同：`8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8`。Android 14 AVD 的[同证书覆盖安装与启动检查](./HOME_VALIDATION.md#2026-12-08-正式签名包覆盖安装)通过。
+
+**文件栏 Debug 验收包**：本体 `app/build/outputs/apk/debug/app-73-2026-12-08_19_23_50.APK`，版本码 `73`，SHA-256 `16fed192df0ba050cde004df5db103cfbc7cfe4bb44d79f23f287bd78c219644`。该包做了[文件栏定向复验](./HOME_VALIDATION.md#2026-12-08-工程树模拟器验证)，配对创建、打包和安装的记录对应 12-07 模拟器联验的 APK。
+
+**2026-12-07 工作台改版 Debug 验收包**（未替换下列分发包）：
+
+- **NeLuaJ+**：`app/build/outputs/apk/debug/app-73-2026-12-07_21_54_07.APK`，版本码 `73`，版本名 `73_20261207_2154`，SHA-256 `3398af231a75c44c81beb51a35a5cad0dd5b7ed23b3003e6534f425c25a32ddb`。
+- **Builder**：`../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-07_21_00_25-1.3.1.APK`，版本码 `12`，版本名 `1.3.1`，SHA-256 `97a811fbb33d86f52a8889f098e65b539881b3ac8eed48d66d3e1cbdd402429d`。
+
+合稿通过 61 套 Lua、本体 331 项 JVM、Builder 100 项 JVM（含实际底包重建）及两端 Debug 构建。高亮失败保护、字号策略和最后一批文案另作定向复验；全量与定向结果不相加。模拟器分阶段使用的 APK 见[实际运行记录](./HOME_VALIDATION.md#2026-12-07-工作台与-builder-模拟器联验)。本批证据来自本机，未核验远程 CI。
+
+**已签发的本体 Release 73 修正版**：`app/build/outputs/apk/release-signed/app-73-2026-12-06_19_42_44.APK`，版本码 `73`，版本名 `73_20261206_1942`，SHA-256 `05561c5f8c80a931389f29a475db8d848d5e8cd1f8771482aca59617cba5e9c2`。
+
+**已签发的 Builder 1.3.1 底栏修正版**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-06_20_46_23-1.3.1.APK`，版本码 `12`，SHA-256 `f617f4d47b479a6450228b80b47cfaf78a9826d8e018742957603a38597b1a32`。这两份分发包均通过 V2 验签，证书 SHA-256 为 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8`。
 
 修正版恢复快捷工具栏与符号栏默认 `14sp`，修正字号保存和独立类名提示栏；布局助手右上角菜单继承当前动态配色。编辑器日志及 API、资源、媒体、导入分析等工具页使用应用内反馈，复制保留完整内容。中英文首页帮助已补字号入口。五套定向 Lua 回归、桌面复制和弹窗冒烟、文档清单及 Release 构建通过；真机显示和覆盖更新见 [73 修正版检查](./HOME_VALIDATION.md#73-本体修正版实机检查)。
 
@@ -203,7 +240,7 @@ Builder Debug 构建与 24 项定向 JVM 回归通过：签名身份稳定、工
 
 布局表收尾通过 10 套定向 Lua 测试、61 项布局 JVM 测试、桌面导入分析和 API 查询冒烟及文档清单；24 个变更资源与本体 APK 逐字节一致。两包按实际清单核对版本并通过 V2 验签，证书 SHA-256 均为 `7cb152cda58b2a29922ab2e7762e134065189f0b183b65eb28cc0fbdcee704f7`。Builder 的 `BuildPipelineTest` 用这份 73 底包和 IDE 写出的 `init.lua` 完成冷解包、热命中和逐出 `classes2.dex` 后的恢复，核对二进制清单、全部 DEX 和原样配置文件；已核对 APK 中四种语言的标题及菜单资源。
 
-ADB 无设备，安装、覆盖更新、交互及大字体仍按[同一轮设备清单](./HOME_VALIDATION.md#本批候选包联验)检查。历史正式版覆盖安装需要同一个分发证书。
+该次历史验收没有 ADB 设备；后续模拟器结果另见[工作台联验](./HOME_VALIDATION.md#2026-12-07-工作台与-builder-模拟器联验)。正式版覆盖安装需要同一个分发证书。
 
 升号前的配套 Debug 对照：
 

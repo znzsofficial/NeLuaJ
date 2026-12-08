@@ -10,7 +10,7 @@
   <body>
     <main class="markdown-export">
       <h1>全局环境</h1>
-      <p>每个 <code>LuaActivity</code> 脚本都运行在统一的全局环境中。下列名称可直接使用，无需额外 <code>require</code>。</p>
+      <p>普通 <code>LuaActivity</code> 页面脚本可以直接使用下列名称，无需额外 <code>require</code>。<a href="sandbox_zh.html">AI Lua 沙盒</a> 使用独立的全局环境，没有宿主 Activity、Java 互操作或文件模块；它的网络接口是受控的 <code>http.request</code>。</p>
 
       <h2>对象</h2>
       <div class="table-wrapper"><table>
@@ -18,9 +18,9 @@
         <tbody>
           <tr><td><code>this</code> / <code>activity</code></td><td>当前 <code>LuaActivity</code> 实例</td></tr>
           <tr><td><code>android</code></td><td><code>JavaPackage("android")</code>，用于访问 Android 包</td></tr>
-          <tr><td><code>okHttp</code></td><td>异步 OkHttp 封装对象</td></tr>
-          <tr><td><code>http</code></td><td>同步网络模块</td></tr>
-          <tr><td><code>saf</code></td><td>存储访问框架（SAF）模块</td></tr>
+          <tr><td><code>okHttp</code></td><td>异步 OkHttp 封装对象，回调接收状态码和响应体字符串</td></tr>
+          <tr><td><code>http</code></td><td>旧同步网络对象，请求返回 <code>HttpResult</code>（如 <code>code</code>、<code>text</code>）</td></tr>
+          <tr><td><code>saf</code></td><td>存储访问框架（SAF）对象，提供系统文件选择器和已选目录操作</td></tr>
         </tbody>
       </table></div>
 
@@ -28,7 +28,7 @@
       <div class="table-wrapper"><table>
         <thead><tr><th>变量</th><th>说明</th></tr></thead>
         <tbody>
-          <tr><td><code>Http</code></td><td>异步网络相关 Java 类入口</td></tr>
+          <tr><td><code>Http</code></td><td>旧异步网络类 <code>com.androlua.Http</code></td></tr>
           <tr><td><code>R</code></td><td>应用资源 ID 类</td></tr>
         </tbody>
       </table></div>
@@ -37,7 +37,7 @@
       <div class="table-wrapper"><table>
         <thead><tr><th>变量</th><th>说明</th></tr></thead>
         <tbody>
-          <tr><td><code>okhttp</code></td><td>同步网络模块表</td></tr>
+          <tr><td><code>okhttp</code></td><td>同步 OkHttp 模块表，请求返回 <code>Response</code></td></tr>
           <tr><td><code>json</code></td><td>JSON 编解码</td></tr>
           <tr><td><code>file</code></td><td>文件读写与目录操作</td></tr>
           <tr><td><code>res</code></td><td>字符串、布局、字体等资源</td></tr>
@@ -49,7 +49,7 @@
       <div class="table-wrapper"><table>
         <thead><tr><th>函数</th><th>说明</th></tr></thead>
         <tbody>
-          <tr><td><code>print</code></td><td>输出到日志 / Toast 体系</td></tr>
+          <tr><td><code>print</code></td><td>输出到日志；调试模式下也显示 Toast</td></tr>
           <tr><td><code>printf</code></td><td>格式化输出</td></tr>
           <tr><td><code>loadlayout</code></td><td>加载布局表</td></tr>
           <tr><td><code>task</code></td><td>异步任务</td></tr>
@@ -57,25 +57,33 @@
           <tr><td><code>thread</code></td><td>后台线程</td></tr>
           <tr><td><code>timer</code></td><td>定时器</td></tr>
           <tr><td><code>call</code></td><td>主线程调用函数</td></tr>
-          <tr><td><code>lazy</code></td><td>懒加载包装</td></tr>
+          <tr><td><code>lazy</code></td><td>包装调用，首次读取 <code>.value</code> 时计算并缓存结果</td></tr>
           <tr><td><code>dump</code></td><td>序列化 Lua 表</td></tr>
         </tbody>
       </table></div>
 
       <h2>示例</h2>
-      <pre><code class="language-lua">print(activity.getPackageName())
-print(this.getLuaDir())
+      <pre><code class="language-lua">-- this 与 activity 指向同一个宿主实例
+print(activity.getPackageName())
+print(this.getLuaDir())  -- 当前页面脚本所在目录
 
-local body = okhttp.get("https://example.com")
 local t = json.decode('{"a":1}')
-file.save(this.getLuaPath("out.txt"), "hello")
+local ok, err = file.save(this.getLuaPath("out.txt"), json.encode(t))  -- 相对工程根目录
+if not ok then print(err) end
+
+xTask(function()
+  local response = okhttp.get("https://example.com")
+  return response.body().string()
+end, function(body)
+  if body then print(body) end
+end, "io")
 </code></pre>
 
       <h2>相关文档</h2>
       <ul>
-        <li><code>LuaActivity.html</code> — 宿主生命周期与页面能力</li>
-        <li><code>module_file.html</code> / <code>module_okhttp.html</code> / <code>module_res.html</code> — 各模块详情</li>
-        <li><code>LuaJ++.html</code> — 语法扩展</li>
+        <li><a href="LuaActivity.html">LuaActivity</a> — 宿主生命周期、路径与页面能力</li>
+        <li><a href="module_file.html">file</a> / <a href="module_okhttp.html">okhttp 与 okHttp</a> / <a href="module_res.html">res</a> — 模块细节</li>
+        <li><a href="LuaJ++.html">LuaJ++</a> — 语法扩展</li>
       </ul>
     </main>
   </body>

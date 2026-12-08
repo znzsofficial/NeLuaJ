@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -12,7 +12,7 @@
 <h1>LuaFragment</h1>
 <p>继承自 AndroidX Fragment
 <br>
-此外还提供了 <code>savedState</code> 属性用于保存 Bundle</p>
+<code>savedState</code> 是可读写的 Bundle 字段。需要系统恢复的数据通过 <code>onSaveInstanceState</code> 与相应生命周期回调处理。</p>
 <h3>Creator支持的方法</h3>
 <pre><code>     onAttach(context: Context)
      onCreate(savedInstanceState: Bundle?)
@@ -36,19 +36,18 @@
      onContextItemSelected(item: MenuItem): Boolean
      onCreateContextMenu(menu: ContextMenu, v: View, menuInfo: ContextMenu.ContextMenuInfo?)
 </code></pre>
+<p>下面的页面布局文件 <code>res/layout/fragment_main.lua</code> 须包含 ID 为 <code>mainButton</code> 的控件。</p>
 <pre><code class="language-lua">local LuaFragment = luajava.bindClass "com.androlua.LuaFragment"
 
 local fragment = LuaFragment(LuaFragment.Creator {
-    --onCreateView = lambda(): res.view.fragment_main
     onCreateView = function(layoutInflater, viewGroup, bundle)
-        -- 保存控件的表
         local binding = {}
-        -- 加载布局，并把binding放到布局的tag里
-        return loadlayout(res.layout.fragment_main, binding) { tag = binding }
+        local view = loadlayout(res.layout.fragment_main, binding)
+        view.setTag(binding)
+        return view
     end,
     onViewCreated = function(view, bundle)
-        -- 取出binding
-        local binding = view.tag
+        local binding = view.getTag()
         binding.mainButton.onClick = function()
             print("Fragment")
         end
@@ -56,25 +55,8 @@ local fragment = LuaFragment(LuaFragment.Creator {
 })
 
 this.setFragment(fragment)
-
---偷懒写法
-fragment = LuaFragment(LuaFragment.Creator {
-    onCreateView = function(layoutInflater, viewGroup, bundle)
-
-        -- 加载布局
-        local view = loadlayout(res.layout.fragment_main)
-        -- 从全局环境中获取控件
-        mainButton.onClick = function()
-            print("Fragment")
-        end
-
-        -- onCreateView 的返回值是要显示的布局
-        return view
-    end
-})
 </code></pre>
     </main>
   </body>
 </html>
-
 

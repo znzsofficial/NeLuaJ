@@ -1,69 +1,57 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="stylesheet" href="doc.css" />
     <script src="doc.js" defer></script>
-    <title>介绍</title>
+    <title>okhttp / okHttp 网络请求</title>
   </head>
   <body>
     <main class="markdown-export">
-<h2>介绍</h2>
-<p>NeLuaJ+ 实现了基于 OkHttp3 的同步网络模块和异步网络模块</p>
-<p>headers 均为可选参数</p>
+<h1>okhttp / okHttp 网络请求</h1>
+<p>普通 <code>LuaActivity</code> 页面提供两个基于 OkHttp 的全局入口：小写 <code>okhttp</code> 同步返回 <code>Response</code>，驼峰写法 <code>okHttp</code> 通过主线程回调交付结果。AI Lua 沙盒使用独立的 <a href="sandbox_zh.html"><code>http.request</code></a>。</p>
 <hr>
-<h2>同步模式</h2>
-<p>headers 和 body 类型为 <code>LuaTable</code></p>
-<p>函数返回值均为 <code>Response</code> 对象</p>
-<h3>okhttp.get</h3>
-<pre><code class="language-lua">okhttp.get(url, headers)
-</code></pre>
-<h3>okhttp.delete</h3>
-<pre><code class="language-lua">okhttp.delete(url, body, headers)
-</code></pre>
-<h3>okhttp.post</h3>
-<pre><code class="language-lua">okhttp.post(url, body, headers)
-</code></pre>
-<h3>okhttp.put</h3>
-<pre><code class="language-lua">okhttp.put(url, body, headers)
-</code></pre>
-<h3>okhttp.patch</h3>
-<pre><code class="language-lua">okhttp.patch(url, body, headers)
-</code></pre>
-<h3>okhttp.head</h3>
-<pre><code class="language-lua">okhttp.head(url, headers)
+<h2>同步请求：okhttp</h2>
+<p><code>headers</code> 可省略，传入时使用 Lua 表。表单请求的 <code>form</code> 也是 Lua 表，字段名和值使用字符串。</p>
+<div class="table-wrapper"><table>
+  <thead><tr><th>调用</th><th>请求体</th></tr></thead>
+  <tbody>
+    <tr><td><code>okhttp.get(url, headers)</code><br><code>okhttp.head(url, headers)</code></td><td>无</td></tr>
+    <tr><td><code>okhttp.post(url, form, headers)</code><br><code>okhttp.put(url, form, headers)</code><br><code>okhttp.patch(url, form, headers)</code><br><code>okhttp.delete(url, form, headers)</code></td><td>表单（<code>application/x-www-form-urlencoded</code>）；<code>delete</code> 也需要传表，可用 <code>{}</code></td></tr>
+    <tr><td><code>okhttp.postJson(url, jsonText, headers)</code></td><td>JSON 字符串（<code>application/json</code>，UTF-8）</td></tr>
+  </tbody>
+</table></div>
+<p>请在后台线程调用同步接口。收到 HTTP 响应后可用 <code>response.code()</code> 查看状态码；<code>response.body().string()</code> 读取并关闭响应体，只能读一次。如果只查看状态码或响应头，调用 <code>response.close()</code>。</p>
+<pre><code class="language-lua">-- 在后台执行；url 是实际接口地址
+local response = okhttp.post(url, { key = "value" })
+local code = response.code()
+local body = response.body().string()
+print(code, body)
 </code></pre>
 <hr>
-<h2>异步模式</h2>
-<p>headers 类型为 <code>Map</code></p>
-<p>body 类型为 application/x-www-form-urlencoded</p>
-<p>或 text/plain</p>
-<p>或 application/json</p>
-<p>编码格式的字符串</p>
-<h3>okHttp.unsafe</h3>
-<p>不安全的 okHttp 模块实例</p>
-<pre><code class="language-lua">okHttp.unsafe.get("https://m.baidu.com", function(code, body, response)
+<h2>异步请求：okHttp</h2>
+<p>可选的 <code>headers</code> 对应 Java <code>Map&lt;String, String&gt;</code>，Lua 侧可传入字符串键值表。省略时直接把回调放在最后。</p>
+<div class="table-wrapper"><table>
+  <thead><tr><th>调用</th><th>请求体</th></tr></thead>
+  <tbody>
+    <tr><td><code>okHttp.get(url, headers, callback)</code></td><td>无</td></tr>
+    <tr><td><code>okHttp.post(url, formText, headers, callback)</code></td><td>形如 <code>"key=value&amp;name=demo"</code> 的表单字符串，模块负责表单编码</td></tr>
+    <tr><td><code>okHttp.postText(url, text, headers, callback)</code></td><td>纯文本（<code>text/plain</code>，UTF-8）</td></tr>
+    <tr><td><code>okHttp.postJson(url, jsonText, headers, callback)</code></td><td>JSON 字符串（<code>application/json</code>，UTF-8）</td></tr>
+  </tbody>
+</table></div>
+<p>收到 HTTP 响应时（含 4xx、5xx）调用 <code>callback(code, body, response)</code>。<code>body</code> 已读为字符串，第三个参数可查看响应头等元数据；它的响应体已被读取并关闭。连接失败时只传一个错误消息；读取响应体时抛出的异常由宿主记录。</p>
+<pre><code class="language-lua">okHttp.get("https://example.com", function(code, body, response)
+    if type(code) ~= "number" then
+        print("网络请求失败:", code)
+        return
+    end
+    print(code, body)
 end)
 </code></pre>
-<h3>okHttp.get</h3>
-<pre><code class="language-lua">okHttp.get(url, headers, function(code, body, response)
-end)
-</code></pre>
-<h3>okHttp.post</h3>
-<pre><code class="language-lua">okHttp.post(url, body, headers, function(code, body, response)
-end)
-</code></pre>
-<h3>okHttp.postText</h3>
-<pre><code class="language-lua">okHttp.postText(url, body, headers, function(code, body, response)
-end)
-</code></pre>
-<h3>okHttp.postJson</h3>
-<pre><code class="language-lua">okHttp.postJson(url, body, headers, function(code, body, response)
-end)
-</code></pre>
+<p><code>okHttp.unsafe</code> 会禁用 TLS 证书与主机名校验。普通请求使用 <code>okHttp</code>。</p>
     </main>
   </body>
 </html>
-
 

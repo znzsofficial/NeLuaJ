@@ -1,182 +1,163 @@
 require "mods.bootstrap"
-import "android.widget.ArrayAdapter"
 import "android.content.ClipData"
 import "android.content.Context"
 import "android.graphics.drawable.ColorDrawable"
+import "android.widget.ArrayAdapter"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 import "com.google.android.material.snackbar.Snackbar"
 this.dynamicColor()
-local res = res
-local ColorUtil = this.themeUtil
-local table = table
 
-local simpleList = ... or false
-local SpannableString = bindClass "android.text.SpannableString"
-local ForegroundColorSpan = bindClass "android.text.style.ForegroundColorSpan"
-
-local primaryColor = ColorUtil.ColorPrimary
-
-luadir = activity.getLuaPath("")
-local isDexMode = false
-
-activity
-.setTitle(res.string.api_title)
-.getSupportActionBar()
-.setElevation(0)
-.setBackgroundDrawable(ColorDrawable(ColorUtil.getColorBackground()))
-.setDisplayShowHomeEnabled(true)
-.setDisplayHomeAsUpEnabled(true)
-
-require("mods.utils.SystemBars").apply(
-  activity.getWindow(),
-  ColorUtil.getColorBackground()
-)
-
-function onCreateOptionsMenu(menu)
-  if not isDexMode then
-    menu.add(res.string._switch).setShowAsAction(1)
-  end
-  menu.add(res.string.open).setShowAsAction(1)
-end
-
-function onOptionsItemSelected(m)
-  if m.getItemId() == android.R.id.home then
-    activity.finish()
-   elseif m.title == res.string._switch then
-    activity.newActivity(activity.getLuaPath("activities/api/ApiActivity.lua"), { not simpleList })
-    activity.overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-    activity.finish()
-   elseif m.title == res.string.open then
-    local sublayout = {}
-    MaterialAlertDialogBuilder(activity)
-    .setTitle(res.string.input_class)
-    .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
-    .setPositiveButton(android.R.string.ok, function()
-      activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { sublayout.file_name.text })
-    end)
-    .setNegativeButton(android.R.string.cancel, nil)
-    .show();
-  end
-end
-
-local classList
-local classCount
+local S, colors = res.string, this.themeUtil
+local argument = ...
+local dexPath = type(argument) == "string" and argument:match("^dex:(.+)$") or nil
+local includeNested = argument == true
+local openClassId = 1
 local views = {}
 local content = loadlayout(res.layout.api_main, views)
-local edit, clist = views.edit, views.clist
+local classes, displayed, generation, job = nil, {}, 0, nil
+
+activity.setTitle(dexPath and S.api_dex_index or S.api_title)
 activity.setContentView(content)
+activity.getSupportActionBar()
+  .setElevation(0)
+  .setBackgroundDrawable(ColorDrawable(colors.getColorBackground()))
+  .setDisplayHomeAsUpEnabled(true)
+require("mods.utils.SystemBars").apply(activity.getWindow(), colors.getColorBackground())
 
--- 检查是否是 dex 文件分析模式
-if type(simpleList) == "string" and simpleList:sub(1, 4) == "dex:" then
-  isDexMode = true
-  local dexPath = simpleList:sub(5)
-  local reader = luajava.newInstance("com.nekolaska.internal.ClassNamesReader", activity.applicationContext)
-  classList = luajava.astable(reader.readDexTopClasses(dexPath))
-  classCount = #classList
-  activity.setTitle(dexPath:match(".*/(.*)") or dexPath)
-elseif simpleList then
-  ClassesNames.ensure()
-  classList = ClassesNames.classes
-  classCount = #classList
- else
-  ClassesNames.ensure()
-  classList = ClassesNames.top_classes
-  classCount = #classList
+local function showStatus(message, retry)
+  views.status.setText(message)
+  views.retry.setVisibility(retry and 0 or 8)
 end
 
-local function copyText(str)
-  local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
-  clipboard.setPrimaryClip(ClipData.newPlainText(res.string.api_title, tostring(str)))
-  Snackbar.make(content, res.string.copy_success, Snackbar.LENGTH_SHORT).show()
-end
-
-clist.onItemLongClick = function(listView, itemView)
-  copyText(itemView.Text)
-  return true
-end
-
-clist.onItemClick = function(listView, itemView)
-  activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { itemView.Text })
-  return true
-end
-
-local function renderClassList(data, searchText)
+local function render(rows, query)
+  displayed = rows
   local adapter = ArrayAdapter(activity, R.layout.item_check)
-  adapter.clear()
-  if searchText then
-    if isDexMode then
-      for _, className in ipairs(data) do
-        local matchStart, matchEnd = utf8.find(className:lower():gsub([[%$]], [[.]]), searchText, 1, true)
-        adapter.add(SpannableString(className).setSpan(ForegroundColorSpan(primaryColor), matchStart - 1, matchEnd, 34))
-      end
-     else
-      for _, className in (data) do
-        local matchStart, matchEnd = utf8.find(className:lower():gsub([[%$]], [[.]]), searchText, 1, true)
-        adapter.add(SpannableString(className).setSpan(ForegroundColorSpan(primaryColor), matchStart - 1, matchEnd, 34))
-      end
+  for _, name in ipairs(rows) do adapter.add(name) end
+  views.clist.setAdapter(adapter)
+  showStatus(#rows > 0 and S.api_class_count:format(#rows)
+    or (query ~= "" and S.search_no_result or S.api_no_classes))
+end
+
+local function nextRequest()
+  generation = generation + 1
+  if job then job.cancel() job = nil end
+  return generation
+end
+
+local function search()
+  local catalog = classes
+  if not catalog then return end
+  local request = nextRequest()
+  local query = tostring(views.edit.text or ""):lower():gsub("%$", ".")
+  if query == "" then render(catalog, query) return end
+  showStatus(S.api_searching)
+  displayed = {}
+  views.clist.setAdapter(ArrayAdapter(activity, R.layout.item_check))
+  job = xTask(function()
+    local rows = {}
+    for _, name in ipairs(catalog) do
+      if name:lower():gsub("%$", "."):find(query, 1, true) then rows[#rows + 1] = name end
     end
-   else
-    if isDexMode then
-      for _, className in ipairs(data) do
-        adapter.add(className)
-      end
-     else
-      for _, className in data do
-        adapter.add(className)
-      end
+    return rows
+  end, function(rows)
+    if generation ~= request or activity.isFinishing() or activity.isDestroyed() then return end
+    job = nil
+    if rows then render(rows, query) else showStatus(S.api_index_failed, true) end
+  end, "default")
+end
+
+local function loadCatalog()
+  local request = nextRequest()
+  local nested = includeNested
+  classes, displayed = nil, {}
+  views.clist.setAdapter(ArrayAdapter(activity, R.layout.item_check))
+  views.scope.setText(dexPath and (dexPath:match("[^/]+$") or dexPath)
+    or (nested and S.api_scope_nested or S.api_scope_top))
+  showStatus(S.api_loading)
+  job = xTask(function()
+    local source
+    if dexPath then
+      source = ClassesNames.reader.readDexTopClassesChecked(dexPath)
+    else
+      local reader = ClassesNames.reader
+      source = nested and reader.getAllNames() or reader.getAllTopNames()
     end
+    local names = {}
+    for i = 0, #source - 1 do names[#names + 1] = tostring(source[i]) end
+    return names
+  end, function(names)
+    if generation ~= request or activity.isFinishing() or activity.isDestroyed() then return end
+    job = nil
+    if not names then showStatus(S.api_index_failed, true) return end
+    classes = names
+    search()
+  end, "io")
+end
+
+local function copyClass(name)
+  local clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE)
+  clipboard.setPrimaryClip(ClipData.newPlainText(S.api_title, name))
+  Snackbar.make(content, S.copy_success, Snackbar.LENGTH_SHORT).show()
+end
+
+local function openClass(name)
+  name = tostring(name or ""):match("^%s*(.-)%s*$")
+  if name ~= "" then activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { name }) end
+end
+
+views.scope.setEnabled(not dexPath)
+views.scope.onClick = function()
+  MaterialAlertDialogBuilder(activity).setTitle(S.lookup_scope)
+    .setSingleChoiceItems({ S.api_scope_top, S.api_scope_nested }, includeNested and 1 or 0, function(dialog, which)
+      dialog.dismiss()
+      local nested = which == 1
+      if nested == includeNested then return end
+      includeNested = nested
+      loadCatalog()
+    end).setNegativeButton(android.R.string.cancel, nil).show()
+end
+views.retry.onClick = loadCatalog
+views.edit.addTextChangedListener { onTextChanged = search }
+views.clist.onItemLongClick = function(_, _, position)
+  local name = displayed[position + 1]
+  if name then copyClass(name) end
+  return true
+end
+views.clist.onItemClick = function(_, _, position)
+  local name = displayed[position + 1]
+  if not name then return true end
+  if dexPath then
+    -- A DEX index cannot describe the installed runtime class with the same name.
+    MaterialAlertDialogBuilder(activity).setTitle(S.api_dex_index).setMessage(name)
+      .setPositiveButton(S.copy, function() copyClass(name) end)
+      .setNegativeButton(android.R.string.cancel, nil).show()
+  else
+    openClass(name)
   end
-  clist.setAdapter(adapter)
+  return true
 end
 
-edit.addTextChangedListener {
-  onTextChanged = function(text, start, before, count)
-    local input = tostring(text)
-    if (start == 0 and before == 1 and count == 0) or (start == 0 and before == 0 and count == 1) then
-      return
-    end
-
-    local searchLower = input:gsub([[%$]], [[.]]):lower()
-    local filtered = {}
-
-    if searchLower:len() < 2 then
-      renderClassList(classList)
-      edit.Hint = classCount .. " " .. res.string.classes
-     else
-      xTask(function()
-        if isDexMode then
-          -- Lua table: 1-based ipairs
-          for _, v in ipairs(classList) do
-            if v:lower():gsub([[%$]], [[.]]):find(searchLower, 1, true) then
-              filtered[#filtered + 1] = v
-            end
-          end
-         else
-          -- Java List: 0-based index
-          for i = 0, classCount - 1 do
-            local v = classList[i]
-            if v:lower():gsub([[%$]], [[.]]):find(searchLower, 1, true) then
-              filtered[#filtered + 1] = v
-            end
-          end
-        end
-      end, function()
-        renderClassList(filtered, searchLower)
-        edit.Hint = #filtered .. " " .. res.string.classes
-      end)
-    end
-  end
-}
-
-local function resetList()
-  renderClassList(classList)
-  edit.Text = ""
-  edit.Hint = classCount .. " " .. res.string.classes
+function onCreateOptionsMenu(menu)
+  if not dexPath then menu.add(0, openClassId, 0, S.api_open_class).setShowAsAction(0) end
 end
 
-resetList() -- 初始化列表
-
-function onResult(name, text)
-  edit.Text = text
-  edit.setSelection(text:len())
+function onOptionsItemSelected(item)
+  local id = item.getItemId()
+  if id == android.R.id.home then activity.finish() return true end
+  if id ~= openClassId then return false end
+  local fields = {}
+  MaterialAlertDialogBuilder(activity).setTitle(S.input_class)
+    .setView(loadlayout(res.layout.dialog_fileinput, fields))
+    .setPositiveButton(android.R.string.ok, function() openClass(fields.file_name.text) end)
+    .setNegativeButton(android.R.string.cancel, nil).show()
+  return true
 end
+
+function onResult(_, text)
+  if type(text) ~= "string" then return end
+  views.edit.setText(text)
+  views.edit.setSelection(views.edit.getEditText().length())
+end
+
+function onDestroy() nextRequest() end
+loadCatalog()

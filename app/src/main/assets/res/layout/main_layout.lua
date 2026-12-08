@@ -11,19 +11,18 @@ import "androidx.recyclerview.widget.RecyclerView";
 import "androidx.swiperefreshlayout.widget.SwipeRefreshLayout";
 import "com.google.android.material.appbar.AppBarLayout"
 import "com.google.android.material.appbar.MaterialToolbar"
-import "com.google.android.material.card.MaterialCardView"
-import "com.google.android.material.navigation.NavigationView";
 import "com.google.android.material.divider.MaterialDivider";
 import "com.google.android.material.tabs.TabLayout"
 import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.button.MaterialButton"
-import "github.daisukiKaffuChino.LuaFileTabView"
-import "android.view.View"
 --import "vinx.material.textfield.MaterialTextField"
 
+local UI = require "mods.ui.Components"
 local ColorUtil = this.themeUtil
 
-local rippleRes = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackgroundBorderless }).getResourceId(0, 0)
+local attributes = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackgroundBorderless })
+local rippleRes = attributes.getResourceId(0, 0)
+attributes.recycle()
 
 local ColorBackground = ColorUtil.getColorBackground()
 local ColorPrimary = ColorUtil.getColorPrimary()
@@ -31,21 +30,44 @@ local ColorOnSurfaceVar = ColorUtil.getColorOnSurfaceVariant()
 local ColorOnSurface = ColorUtil.getColorOnSurface()
 local ColorPrimaryContainer = ColorUtil.getColorPrimaryContainer()
 local ColorOnPrimaryContainer = ColorUtil.getColorOnPrimaryContainer()
-local ColorError = ColorUtil.getColorError()
 
-local function fileIcon(id, drawableName, tint, desc)
+local function iconButton(id, drawableName, tint, desc)
   return {
     AppCompatImageView,
     id = id,
-    layout_width = "40dp",
-    layout_height = "40dp",
-    padding = "8dp",
+    layout_width = "48dp",
+    layout_height = "48dp",
+    padding = "12dp",
     src = res.drawable(drawableName, tint),
     BackgroundResource = rippleRes,
     clickable = true,
-    longClickable = true,
     focusable = true,
     contentDescription = desc,
+    tooltipText = desc,
+  }
+end
+
+local function moreButton(id, desc)
+  return {
+    AppCompatImageView,
+    id = id,
+    styleAttr = "?attr/actionOverflowButtonStyle",
+    layout_width = "48dp",
+    layout_height = "48dp",
+    clickable = true,
+    focusable = true,
+    contentDescription = desc,
+    tooltipText = desc,
+  }
+end
+
+-- DrawerLayout keeps its own direct child while TabletMode moves the file pane.
+local function fileDrawer(content)
+  content.layout_width = "match"
+  return {
+    FrameLayout, id = "file_drawer_host", layout_gravity = "start",
+    layout_width = "280dp", layout_height = "match", backgroundColor = ColorBackground,
+    content,
   }
 end
 
@@ -73,50 +95,39 @@ return {
         id = "mToolBar";
       };
       {
-        MaterialCardView,
-        id = "mSearch";
-        radius = "20dp",
-        strokeWidth = "0dp",
+        LinearLayout,
+        id = "mSearch",
         layout_width = "match",
         layout_height = "wrap",
-        layout_marginLeft = "10dp",
-        layout_marginRight = "10dp",
-        layout_marginBottom = "6dp",
-        CardBackgroundColor = ColorUtil.getColorSurfaceVariant(),
+        orientation = "vertical",
+        visibility = 8,
+        paddingStart = "12dp",
+        paddingEnd = "4dp",
+        backgroundColor = ColorUtil.getColorSurfaceContainerLow(),
         {
           LinearLayout,
+          id = "search_query_row",
           layout_width = "match",
           layout_height = "wrap",
-          orientation = "vertical",
-          paddingLeft = "10dp",
-          paddingRight = "6dp",
-          paddingTop = "8dp",
-          paddingBottom = "8dp",
-          -- 查找行
+          gravity = "end|center_vertical",
           {
             LinearLayout,
-            layout_width = "match",
-            layout_height = "40dp",
-            orientation = "horizontal",
+            id = "search_query_entry",
+            layout_width = "0dp",
+            layout_height = "wrap",
+            layout_weight = 1,
             gravity = "center_vertical",
-            {
-              AppCompatImageView,
-              layout_width = "22dp",
-              layout_height = "22dp",
-              layout_marginRight = "6dp",
-              src = res.drawable("search", ColorUtil.getColorOnSurfaceVariant()),
-            },
             {
               AppCompatEditText,
               id = "mSearchEdit",
               layout_width = "0dp",
-              layout_height = "match",
+              layout_height = "wrap",
               layout_weight = 1,
+              minHeight = "48dp",
               background = 0,
               singleLine = true,
               textSize = "15sp",
               hint = res.string.search_hint,
-              TintColor = ColorUtil.getColorPrimary(),
               imeOptions = "actionSearch",
             },
             {
@@ -124,182 +135,136 @@ return {
               id = "search_count",
               layout_width = "wrap",
               layout_height = "wrap",
-              layout_marginLeft = "4dp",
-              layout_marginRight = "4dp",
+              layout_marginStart = "4dp",
+              maxWidth = "64dp",
+              singleLine = true,
+              ellipsize = "end",
               textSize = "12sp",
               text = "0/0",
-              textColor = ColorUtil.getColorOnSurfaceVariant(),
-            },
-            {
-              AppCompatImageView,
-              id = "search_clear",
-              layout_width = "36dp",
-              layout_height = "36dp",
-              padding = "7dp",
-              src = res.drawable("clear", ColorUtil.getColorOnSurfaceVariant()),
-              BackgroundResource = rippleRes,
-              clickable = true,
-            },
-            {
-              AppCompatImageView,
-              id = "search_up",
-              layout_width = "36dp",
-              layout_height = "36dp",
-              padding = "7dp",
-              src = res.drawable("s_up", ColorUtil.getColorOnSurface()),
-              BackgroundResource = rippleRes,
-              clickable = true,
-            },
-            {
-              AppCompatImageView,
-              id = "search_down",
-              layout_width = "36dp",
-              layout_height = "36dp",
-              padding = "7dp",
-              src = res.drawable("s_down", ColorUtil.getColorOnSurface()),
-              BackgroundResource = rippleRes,
-              clickable = true,
-            },
-            {
-              AppCompatImageView,
-              id = "search_close",
-              layout_width = "36dp",
-              layout_height = "36dp",
-              padding = "7dp",
-              src = res.drawable("close", ColorUtil.getColorOnSurface()),
-              BackgroundResource = rippleRes,
-              clickable = true,
+              textColor = ColorOnSurfaceVar,
             },
           },
-          -- 替换行（默认隐藏，展开后显示）
           {
             LinearLayout,
-            id = "search_replace_row",
-            layout_width = "match",
+            layout_width = "wrap",
             layout_height = "wrap",
-            minHeight = "44dp",
-            orientation = "horizontal",
-            gravity = "center_vertical",
-            visibility = 8,
-            {
-              AppCompatImageView,
-              layout_width = "22dp",
-              layout_height = "22dp",
-              layout_marginRight = "6dp",
-              src = res.drawable("replace", ColorUtil.getColorOnSurfaceVariant()),
-            },
-            {
-              AppCompatEditText,
-              id = "mReplaceEdit",
-              layout_width = "0dp",
-              layout_height = "wrap",
-              layout_weight = 1,
-              minHeight = "40dp",
-              background = 0,
-              singleLine = true,
-              textSize = "15sp",
-              hint = res.string.replace_hint,
-              TintColor = ColorUtil.getColorPrimary(),
-            },
+            iconButton("search_up", "s_up", ColorOnSurface, res.string.editor_search_previous),
+            iconButton("search_down", "s_down", ColorOnSurface, res.string.editor_search_next),
+            moreButton("search_options", res.string.editor_search_options),
+            iconButton("search_close", "close", ColorOnSurface, res.string.editor_search_close),
+          },
+        },
+        {
+          LinearLayout,
+          id = "search_replace_row",
+          layout_width = "match",
+          layout_height = "wrap",
+          gravity = "end|center_vertical",
+          visibility = 8,
+          {
+            AppCompatEditText,
+            id = "mReplaceEdit",
+            layout_width = "0dp",
+            layout_height = "wrap",
+            layout_weight = 1,
+            minHeight = "48dp",
+            background = 0,
+            singleLine = true,
+            textSize = "15sp",
+            hint = res.string.replace_hint,
+          },
+          {
+            LinearLayout,
+            layout_width = "wrap",
+            layout_height = "wrap",
             {
               MaterialButton,
               id = "search_replace_one",
+              styleAttr = "?attr/borderlessButtonStyle",
               layout_width = "wrap",
-              layout_height = "40dp",
-              minHeight = "40dp",
+              layout_height = "wrap",
+              minHeight = "48dp",
               text = res.string.replace,
-              textSize = "12sp",
-              paddingLeft = "12dp",
-              paddingRight = "12dp",
-              insetTop = 0,
-              insetBottom = 0,
+              allCaps = false,
             },
             {
               MaterialButton,
               id = "search_replace_all",
+              styleAttr = "?attr/borderlessButtonStyle",
               layout_width = "wrap",
-              layout_height = "40dp",
-              minHeight = "40dp",
-              layout_marginLeft = "4dp",
+              layout_height = "wrap",
+              minHeight = "48dp",
               text = res.string.replace_all,
-              textSize = "12sp",
-              paddingLeft = "12dp",
-              paddingRight = "12dp",
-              insetTop = 0,
-              insetBottom = 0,
+              allCaps = false,
             },
           },
-          -- 选项行
+        },
+      },
+      {
+        LinearLayout,
+        id = "editorFunctionRow",
+        layout_width = "match",
+        layout_height = "wrap",
+        gravity = "center_vertical",
+        {
+          MaterialButton,
+          id = "editorLayoutAction",
+          styleAttr = "?attr/materialButtonTonalStyle",
+          layout_width = "wrap",
+          layout_height = "wrap",
+          layout_marginStart = "8dp",
+          layout_marginEnd = "4dp",
+          minHeight = "48dp",
+          maxWidth = "144dp",
+          allCaps = false,
+          text = res.string.layout_helper,
+          tooltipText = res.string.layout_helper,
+          visibility = 8,
+        },
+        {
+          HorizontalScrollView,
+          horizontalScrollBarEnabled = false,
+          layout_width = "0dp",
+          layout_height = "wrap",
+          layout_weight = 1,
           {
             LinearLayout,
-            layout_width = "match",
-            layout_height = "wrap",
-            orientation = "horizontal",
-            gravity = "center_vertical",
-            layout_marginTop = "4dp",
-            {
-              MaterialButton,
-              id = "search_toggle_replace",
-              layout_width = "wrap",
-              layout_height = "36dp",
-              minHeight = "36dp",
-              text = res.string.replace,
-              textSize = "12sp",
-              paddingLeft = "10dp",
-              paddingRight = "10dp",
-              insetTop = 0,
-              insetBottom = 0,
-            },
-            {
-              MaterialButton,
-              id = "search_opt_case",
-              layout_width = "wrap",
-              layout_height = "36dp",
-              minHeight = "36dp",
-              layout_marginLeft = "4dp",
-              text = res.string.search_match_case,
-              textSize = "12sp",
-              paddingLeft = "10dp",
-              paddingRight = "10dp",
-              insetTop = 0,
-              insetBottom = 0,
-            },
-            {
-              MaterialButton,
-              id = "search_opt_word",
-              layout_width = "wrap",
-              layout_height = "36dp",
-              minHeight = "36dp",
-              layout_marginLeft = "4dp",
-              text = res.string.search_whole_word,
-              textSize = "12sp",
-              paddingLeft = "10dp",
-              paddingRight = "10dp",
-              insetTop = 0,
-              insetBottom = 0,
-            },
+            layout_width = "wrap",
+            id = "mFunctionTab",
           },
         },
       },
       {
-        HorizontalScrollView,
-        horizontalScrollBarEnabled = false,
+        LinearLayout,
+        id = "editorTabRow",
         layout_width = "match",
+        layout_height = "wrap",
+        gravity = "center_vertical",
+        visibility = 8,
         {
-          LinearLayout,
-          layout_width="match",
-          id="mFunctionTab",
+          TabLayout,
+          id = "mTab",
+          layout_height = "48dp",
+          layout_width = "0dp",
+          layout_weight = 1,
+          TabMode = 0,
+          BackgroundColor = ColorBackground,
+          Elevation = "0dp",
+        },
+        {
+          MaterialTextView,
+          id = "editor_save_state",
+          layout_width = "wrap",
+          layout_height = "wrap",
+          layout_marginStart = "4dp",
+          layout_marginEnd = "12dp",
+          maxWidth = "104dp",
+          maxLines = 2,
+          ellipsize = "end",
+          textSize = "12sp",
+          visibility = 8,
         },
       },
-      {
-        TabLayout,
-        id = "mTab",
-        layout_height = "36dp",
-        layout_width = "match",
-        TabMode = 0,
-        BackgroundColor = ColorBackground,
-        Elevation = "0dp",
-      };
       {
         MaterialDivider,
         layout_width = "fill",
@@ -309,22 +274,16 @@ return {
     {
       DrawerLayout;
       id = "drawer";
-      layout_height = "match_parent";
+      layout_height = "0dp";
+      layout_weight = 1;
       layout_width = "match_parent";
       {
-        -- 主内容：手机=全宽编辑区；平板=左侧 side_host 插文件栏 + 右侧编辑区
+        -- Main editor; an expanded window can attach the file pane at the start.
         LinearLayout;
         layout_height = "fill";
         layout_width = "fill";
         orientation = "horizontal";
         id = "workspace";
-        {
-          FrameLayout;
-          id = "side_host";
-          layout_width = "0dp";
-          layout_height = "fill";
-          visibility = 8;
-        };
         {
           LinearLayout;
           gravity = "center";
@@ -346,63 +305,65 @@ return {
             },
           },
           {
-            FrameLayout,
+            LinearLayout,
             layout_width = "match",
-            layout_height = "fill",
+            layout_height = "0dp",
             layout_weight = 1,
             {
-              EnhancedLuaEditor;
-              layout_height = "fill";
-              layout_width = "fill";
-              id = "mLuaEditor";
-            };
-            {
-              LinearLayout;
-              id = "editor_empty_state";
-              layout_width = "match";
-              layout_height = "match";
-              orientation = "vertical";
-              gravity = "center";
-              clickable = true;
-              focusable = true;
-              backgroundColor = ColorBackground;
-              padding = "24dp";
+              FrameLayout,
+              layout_width = "0dp",
+              layout_height = "match",
+              layout_weight = 1,
               {
-                MaterialTextView,
-                id = "editor_empty_title";
-                layout_width = "wrap",
-                layout_height = "wrap",
-                text = res.string.no_file,
-                textSize = "18sp",
-                textColor = ColorOnSurface,
-                gravity = "center",
+                EnhancedLuaEditor;
+                layout_height = "fill";
+                layout_width = "fill";
+                id = "mLuaEditor";
               };
               {
-                MaterialTextView,
-                id = "editor_empty_hint";
-                layout_width = "wrap",
-                layout_height = "wrap",
-                text = res.string.no_file_hint,
-                textSize = "14sp",
-                textColor = ColorOnSurfaceVar,
-                gravity = "center",
-                layout_marginTop = "8dp",
-                layout_marginBottom = "16dp",
-              };
-              {
-                MaterialButton,
-                id = "open_drawer_btn";
-                layout_width = "wrap";
-                layout_height = "wrap";
-                text = res.string.open_file_drawer,
+                LinearLayout;
+                id = "editor_empty_state";
+                layout_width = "match";
+                layout_height = "match";
+                orientation = "vertical";
+                gravity = "center";
+                backgroundColor = ColorBackground;
+                padding = "24dp";
+                {
+                  MaterialTextView,
+                  id = "editor_empty_title";
+                  layout_width = "wrap",
+                  layout_height = "wrap",
+                  text = res.string.no_file,
+                  textSize = "18sp",
+                  textColor = ColorOnSurface,
+                  gravity = "center",
+                };
+                {
+                  MaterialTextView,
+                  id = "editor_empty_hint";
+                  layout_width = "wrap",
+                  layout_height = "wrap",
+                  text = res.string.no_file_hint,
+                  textSize = "14sp",
+                  textColor = ColorOnSurfaceVar,
+                  gravity = "center",
+                  layout_marginTop = "8dp",
+                  layout_marginBottom = "16dp",
+                };
+                {
+                  MaterialButton,
+                  id = "open_drawer_btn";
+                  layout_width = "wrap";
+                  layout_height = "wrap";
+                  text = res.string.open_file_drawer,
+                };
               };
             };
             {
               MaterialDivider,
               layout_width = "1dp",
               layout_height = "fill",
-              layout_gravity = "end",
-              layout_marginRight = "52dp",
               id = "minimap_divider",
               visibility = 8,
             },
@@ -410,7 +371,6 @@ return {
               LuaCodeMinimapView,
               layout_width = "52dp",
               layout_height = "fill",
-              layout_gravity = "end",
               id = "mCodeMinimap",
               visibility = 8,
             };
@@ -448,14 +408,11 @@ return {
         };
       };
 
-      {
-        -- 手机：抽屉面板；平板：reparent 到 side_host
+      fileDrawer {
         LinearLayout;
         backgroundColor = ColorBackground;
-        layout_gravity = "start";
         orientation = "horizontal";
-        layout_width = "280dp";
-        layout_height = "match_parent";
+        layout_height = "match";
         id = "head";
         {
           LinearLayout;
@@ -463,79 +420,100 @@ return {
           layout_width = "0dp";
           layout_height = "match";
           layout_weight = 1;
-          -- 常态：工程 / 新建 · 粘贴(有剪贴板) / 多选
           {
             LinearLayout,
             id = "fileNormalBar",
             orientation = "horizontal",
             layout_width = "match",
-            layout_height = "44dp",
+            layout_height = "wrap",
+            minHeight = "48dp",
             gravity = "center_vertical",
-            paddingLeft = "2dp",
-            paddingRight = "2dp",
-            fileIcon("btnFileHome", "android_studio", ColorPrimary, res.string.file_at_project),
-            fileIcon("btnFileNewFile", "new_file", ColorPrimary, res.string.new_file),
-            fileIcon("btnFileNewDir", "new_folder", ColorPrimary, res.string.new_dir),
-            fileIcon("btnFileNewProject", "ic_add_box", ColorPrimary, res.string.create_project),
-            {
-              View,
-              layout_width = "0dp",
-              layout_height = "1dp",
-              layout_weight = 1,
-            },
-            fileIcon("btnFilePaste", "ic_paste", ColorPrimary, res.string.file_paste),
+            paddingStart = "12dp",
+            paddingEnd = "4dp",
             {
               MaterialTextView,
-              id = "btnFileSelect",
-              layout_width = "wrap",
-              layout_height = "40dp",
-              gravity = "center",
-              paddingLeft = "12dp",
-              paddingRight = "12dp",
-              textSize = "13sp",
-              text = res.string.media_select,
-              textColor = ColorPrimary,
-              BackgroundResource = rippleRes,
-              clickable = true,
-              longClickable = true,
-              focusable = true,
-              contentDescription = res.string.media_select,
+              id = "filePaneTitle",
+              layout_width = "0dp",
+              layout_height = "wrap",
+              layout_weight = 1,
+              layout_marginTop = "4dp",
+              layout_marginBottom = "4dp",
+              layout_marginEnd = "8dp",
+              maxLines = 2,
+              ellipsize = "end",
+              textSize = "14sp",
+              textStyle = "bold",
+              textColor = ColorOnSurface,
             },
+            iconButton("btnFileNew", "add", ColorPrimary, res.string.add),
+            UI.iconButton {
+              id = "btnFileLocate",
+              icon = res.drawable("ic_locate_file"),
+              description = res.string.editor_reveal_file,
+              props = {
+                layout_width = "48dp",
+                layout_height = "48dp",
+                visibility = 8,
+              },
+            },
+            moreButton("btnFileMore", res.string.editor_file_options),
           },
-          -- 多选栏：取消 / 全选 · 复制 / 剪切 / 删除（粘贴在常态栏）
           {
             LinearLayout,
             id = "fileSelectBar",
             orientation = "horizontal",
             layout_width = "match",
-            layout_height = "44dp",
+            layout_height = "wrap",
+            minHeight = "48dp",
             gravity = "center_vertical",
             paddingLeft = "2dp",
             paddingRight = "2dp",
             BackgroundColor = ColorPrimaryContainer,
             visibility = 8, -- GONE
-            fileIcon("btnFileCancelSel", "close", ColorOnPrimaryContainer, res.string.media_cancel_select),
-            fileIcon("btnFileSelectAll", "ic_select_all", ColorOnPrimaryContainer, res.string.media_select_all),
+            iconButton("btnFileCancelSel", "close", ColorOnPrimaryContainer, res.string.media_cancel_select),
             {
-              View,
+              MaterialTextView,
+              id = "fileSelectionCount",
               layout_width = "0dp",
-              layout_height = "1dp",
+              layout_height = "wrap",
               layout_weight = 1,
+              maxLines = 2,
+              ellipsize = "end",
+              textColor = ColorOnPrimaryContainer,
+              textSize = "14sp",
             },
-            fileIcon("btnFileCopy", "ic_copy", ColorOnPrimaryContainer, res.string.copy),
-            fileIcon("btnFileCut", "ic_cut", ColorOnPrimaryContainer, res.string.file_cut),
-            fileIcon("btnFileDeleteSel", "delete", ColorError, res.string.delete),
+            iconButton("btnFileSelectAll", "ic_select_all", ColorOnPrimaryContainer, res.string.media_select_all),
+            moreButton("btnFileSelectionMore", res.string.more),
           },
-          -- 面包屑
           {
-            LuaFileTabView,
-            id = "filetab",
+            LinearLayout,
+            id = "fileListStatusBar",
             layout_width = "match",
-            layout_height = "40dp",
-            tabMode = 0,
-            selectedTabIndicatorHeight = 0,
-            inlineLabel = true,
-            clipToPadding = false,
+            layout_height = "wrap",
+            paddingStart = "12dp",
+            paddingEnd = "8dp",
+            gravity = "center_vertical",
+            visibility = 8,
+            {
+              MaterialTextView,
+              id = "fileListStatus",
+              layout_width = "0dp",
+              layout_height = "wrap",
+              layout_weight = 1,
+              textSize = "14sp",
+              textColor = ColorOnSurfaceVar,
+            },
+            {
+              MaterialButton,
+              id = "fileListRetry",
+              styleAttr = "?attr/borderlessButtonStyle",
+              layout_width = "wrap",
+              layout_height = "wrap",
+              minHeight = "48dp",
+              text = res.string.retry,
+              allCaps = false,
+              visibility = 8,
+            },
           },
           {
             SwipeRefreshLayout;
@@ -552,6 +530,81 @@ return {
               id = "mRecycler",
             },
           };
+          {
+            LinearLayout,
+            id = "filetab",
+            orientation = "vertical",
+            layout_width = "match",
+            layout_height = "wrap",
+            paddingStart = "12dp",
+            paddingEnd = "12dp",
+            visibility = 8,
+            {
+              MaterialDivider,
+              layout_width = "match",
+              layout_height = "1dp",
+              dividerColor = ColorUtil.getColorOutlineVariant(),
+            },
+            {
+              LinearLayout,
+              orientation = "horizontal",
+              layout_width = "match",
+              layout_height = "wrap",
+              minHeight = "48dp",
+              gravity = "center_vertical",
+              UI.button {
+                id = "btnFileAncestors",
+                text = "…",
+                variant = "text",
+                props = {
+                  layout_width = "48dp",
+                  paddingStart = "4dp",
+                  paddingEnd = "4dp",
+                  singleLine = true,
+                  textSize = "18sp",
+                  contentDescription = res.string.editor_path_ancestors,
+                  tooltipText = res.string.editor_path_ancestors,
+                  visibility = 8,
+                },
+              },
+              UI.button {
+                id = "btnFileParent",
+                variant = "text",
+                props = {
+                  maxWidth = "72dp",
+                  paddingStart = "4dp",
+                  paddingEnd = "4dp",
+                  singleLine = true,
+                  ellipsize = "end",
+                  visibility = 8,
+                },
+              },
+              {
+                AppCompatImageView,
+                id = "fileBreadcrumbSeparator",
+                layout_width = "12dp",
+                layout_height = "16dp",
+                layout_marginEnd = "4dp",
+                src = res.drawable("ic_chevron_right", ColorOnSurfaceVar),
+                importantForAccessibility = 2,
+                visibility = 8,
+              },
+              {
+                MaterialTextView,
+                id = "fileCurrentDirectory",
+                layout_width = "0dp",
+                layout_height = "wrap",
+                layout_weight = 1,
+                layout_marginTop = "4dp",
+                layout_marginBottom = "4dp",
+                maxLines = 2,
+                ellipsize = "end",
+                textSize = "14sp",
+                textStyle = "bold",
+                textColor = ColorOnSurface,
+              },
+            },
+          },
         };
         {
           MaterialDivider,

@@ -47,7 +47,9 @@ end
 <ul>
 <li>省略in</li>
 </ul>
-<pre><code class="language-lua">for k,v in pairs(t) do
+<pre><code class="language-lua">local t = {"Lua"}
+
+for k,v in pairs(t) do
 
 end
 
@@ -109,7 +111,9 @@ end
 end
 </code></pre>
 <h4><strong>支持 foreach</strong></h4>
-<pre><code class="language-lua">for k,v : t
+<pre><code class="language-lua">local t = {"Lua"}
+
+for k,v : t
 end
 
 for k,v in t
@@ -158,14 +162,16 @@ end
 <p>依次输出 <code>finally 1</code>、<code>try 2</code>、<code>finally 2</code>、<code>after 2</code>、<code>finally 3</code>。第 1 轮跳过了 <code>after</code>，第 3 轮执行完 <code>finally</code> 后结束循环。</p>
 <p>把含有这种跨异常块跳转的脚本预编译成 Lua 字节码时，请使用包含此修复的 Builder 和 NeLuaJ+ 底包。</p>
 <h4><strong>支持 lambda</strong></h4>
-<p>可以使用反斜杠代替 lambda 关键字。</p>
-<pre><code class="language-lua">lambda a,b-&gt;a+b
+<p><code>lambda</code> 是函数表达式，可以赋给变量；也可用反斜杠 <code>\</code> 代替 <code>lambda</code> 关键字。</p>
+<pre><code class="language-lua">local add = lambda a, b -&gt; a + b
+local printSum = lambda a, b =&gt; print(a + b)
+local showSum = lambda a, b: print(a + b)
+local greet = \() -&gt; print("lambda")
 
-lambda a,b=&gt;print(a+b)
-
-lambda a,b:print(a+b)
-
-lambda () -&gt; print("lambda")
+print(add(2, 3))
+printSum(2, 3)
+showSum(2, 3)
+greet()
 </code></pre>
 <h4><strong>支持 import</strong></h4>
 <p>import 将导入包并设置为局部变量。</p>
@@ -184,10 +190,11 @@ lambda () -&gt; print("lambda")
 </code></pre>
 <p>将全局 <code>print</code> 设置为局部 <code>print</code>。</p>
 <h4><strong>运算符优化</strong></h4>
-<pre><code class="language-lua">!= 可代替 ~=
-！ 可代替 not
-&amp;&amp; 可代替 and
-|| 可代替 or
+<pre><code class="language-lua">local a, b = true, false
+print(a != b) -- 等同于 a ~= b
+print(!a)     -- 等同于 not a
+print(a &amp;&amp; b) -- 等同于 a and b
+print(a || b) -- 等同于 a or b
 </code></pre>
 <h4><strong>支持位运算</strong></h4>
 <pre><code class="language-lua">-- 按位与
@@ -208,7 +215,8 @@ a = ~2
 </code></pre>
 <h4><strong>支持复合赋值运算</strong></h4>
 <p>支持 <code>+=</code> <code>-=</code> <code>*=</code> <code>/=</code> <code>%=</code> <code>^=</code> <code>//=</code> <code>&amp;=</code> <code>|=</code> <code>~=</code> <code>&lt;&lt;=</code> <code>&gt;&gt;=</code> <code>..=</code> 运算。</p>
-<pre><code class="language-lua">a+=1
+<pre><code class="language-lua">local a = 0
+a+=1
 a-=1
 a*=1
 a/=1
@@ -220,4 +228,3 @@ a/=1
     </main>
   </body>
 </html>
-

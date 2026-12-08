@@ -9,6 +9,7 @@ local AgentChat = require("mods.agent.AgentChat")
 local MCPClient = require("mods.agent.MCPClient")
 local Contracts = require("mods.agent.Contracts")
 local ModelRegistry = require("mods.agent.ModelRegistry")
+local ProjectContext = require("mods.project.ProjectContext")
 
 local URI = luajava.bindClass("java.net.URI")
 local ColorStateList = luajava.bindClass("android.content.res.ColorStateList")
@@ -214,7 +215,7 @@ showFetchedModels = function(ids, ensureProvider)
       end
       updateModelLabel()
       print(S.ai_fetch_models_ok:format(#indexes))
-      showModelPicker()
+      showModelManager()
     end)
     .setNegativeButton(S.ai_cancel, nil)
     .show()
@@ -248,7 +249,7 @@ showProviderEditor = function(existing, onSaved)
     {
       EditText, id = "keyInput",
       layout_width = "match", layout_height = "wrap", minHeight = "48dp",
-      textSize = "14sp", singleLine = true, hint = "sk-...",
+      textSize = "14sp", inputType = "textPassword", hint = "sk-...",
       layout_marginTop = "8dp",
     },
     {
@@ -548,15 +549,15 @@ showModelEditor = function(existingIndex)
       if name == "" then name = model end
       if existingIndex then
         AgentChat.updateModel(existingIndex, name, selectedId, model, selectedProtocol, contextLength, maxTokens)
-        AgentChat.setCurrentModel(existingIndex)
       else
+        local hadModel = #AgentChat.loadModels() > 0
         local newIndex = AgentChat.addModel(name, selectedId, model, selectedProtocol, contextLength, maxTokens)
-        AgentChat.setCurrentModel(newIndex)
+        if not hadModel then AgentChat.setCurrentModel(newIndex) end
       end
       updateModelLabel()
       print(S.ai_saved)
       modelDialog.dismiss()
-      showModelPicker()
+      showModelManager()
     end
   end)
   modelDialog.show()
@@ -690,35 +691,28 @@ showModelPicker = function()
   local current = AgentChat.getCurrentModelIndex()
 
   if #models == 0 then
-    showModelEditor()
+    MaterialAlertDialogBuilder(activity)
+      .setTitle(S.ai_switch_model)
+      .setMessage(S.ai_need_config)
+      .setPositiveButton(S.ai_manage_model, showModelManager)
+      .setNegativeButton(S.ai_close, nil)
+      .show()
     return
   end
 
   local labels = {}
   for i, m in ipairs(models) do
-    local marker = (i == current) and " ✓ " or "    "
-    labels[i] = marker .. m.name .. "  (" .. m.model .. ") · " .. providerLabel(AgentChat.findProvider(m.providerId))
+    labels[i] = m.name .. "  (" .. m.model .. ") · " .. providerLabel(AgentChat.findProvider(m.providerId))
   end
-  labels[#labels + 1] = S.ai_add_model_item
 
   MaterialAlertDialogBuilder(activity)
     .setTitle(S.ai_switch_model)
-    .setItems(labels, function(_, which)
-      if which == #models then
-        showModelEditor()
-      else
-        AgentChat.setCurrentModel(which + 1)
-        updateModelLabel()
-        print(S.ai_switched_to:format(models[which + 1].name))
-      end
+    .setSingleChoiceItems(labels, current - 1, function(dialog, which)
+      AgentChat.setCurrentModel(which + 1)
+      updateModelLabel()
+      dialog.dismiss()
     end)
     .setNegativeButton(S.ai_close, nil)
-    .setNeutralButton(S.ai_providers, function()
-      showProviderManager()
-    end)
-    .setPositiveButton(S.ai_manage, function()
-      showModelManager()
-    end)
     .show()
 end
 
@@ -908,6 +902,7 @@ showSettings = function()
 
   local autoApproveNetwork = this.getSharedData("ai_auto_approve_network", "1") == "1"
 
+  local policyScope = ProjectContext.snapshot()
   local projectPolicy = AgentChat.getProjectPolicy and AgentChat.getProjectPolicy() or nil
   local policyRestricted = type(projectPolicy) == "table" and projectPolicy.autoApprove == false
   local policyHosts = ""
@@ -1176,6 +1171,12 @@ showSettings = function()
         layout_height = "wrap",
         padding = "16dp",
         sectionTitle(S.ai_policy_project),
+        {
+          MaterialTextView,
+          text = policyScope.scopePath,
+          textSize = "12sp", textColor = ColorText,
+          layout_marginBottom = "8dp",
+        },
         {
           LinearLayout,
           orientation = "horizontal",
@@ -1577,13 +1578,11 @@ showSettings = function()
       local pending, canRefresh, freshlyListed
       local function paintStatus(completed)
         local status = MCPClient.getServerStatus(serverItem, projectPath)
-        -- 刷新成功可以即时显示，而零 TTL/no-store 不会成为可重用目录。
-        if (status.state == "idle" or status.state == "stale") and not status.errorCode
-            and type(completed) == "table" and completed.state == "ready"
-            and status.protocol == completed.protocol and status.transport == completed.transport then
-          status = completed
-        end
-        local stateLabel = S[MCP_STATE_LABELS[status.state] or "ai_mcp_unchecked"]
+        local transient = (status.state == "idle" or status.state == "stale") and not status.errorCode
+          and type(completed) == "table" and completed.state == "ready"
+          and status.protocol == completed.protocol and status.transport == completed.transport
+        local stateLabel = transient and S.ai_mcp_listed_not_cached
+          or S[MCP_STATE_LABELS[status.state] or "ai_mcp_unchecked"]
         local disabled = status.state == "disabled"
         local failed = status.state == "error" or status.state == "unauthorized"
         local busy = pending and not disabled
@@ -1594,10 +1593,12 @@ showSettings = function()
         local protocol = type(status.protocol) == "string" and status.protocol:match("^%d%d%d%d%-%d%d%-%d%d$")
           or S.ai_mcp_unknown_value
         local transport = S[MCP_TRANSPORT_LABELS[status.transport] or "ai_mcp_unknown_value"]
-        local count = type(status.toolCount) == "number" and status.toolCount >= 0
-          and status.toolCount < math.huge and tostring(math.floor(status.toolCount)) or S.ai_mcp_unknown_value
+        local listing = transient and completed or status
+        local count = listing.ageSeconds and listing.ageSeconds >= 0 and type(listing.toolCount) == "number"
+          and listing.toolCount >= 0 and listing.toolCount < math.huge
+          and tostring(math.floor(listing.toolCount)) or S.ai_mcp_unknown_value
         rowViews.catalogTv.setText(S.ai_mcp_connection_info:format(protocol, transport) .. "\n"
-          .. S.ai_mcp_catalog_info:format(count, mcpCatalogAge(status.ageSeconds)))
+          .. S.ai_mcp_catalog_info:format(count, mcpCatalogAge(listing.ageSeconds)))
         if showFailure then
           local phase = S[MCP_PHASE_LABELS[status.phase] or "ai_mcp_phase_unknown"]
           local errorCode = MCP_ERROR_CODES[status.errorCode] and status.errorCode or "MCP_UNKNOWN_ERROR"
@@ -1730,53 +1731,61 @@ showSettings = function()
   settingsDialog = MaterialAlertDialogBuilder(activity)
     .setTitle(S.ai_settings)
     .setView(content)
-    .setPositiveButton(S.ai_ok, function()
-      this.setSharedData("ai_auto_approve", dlgViews.autoApproveSwitch.isChecked() and "1" or "0")
-      this.setSharedData("ai_auto_approve_network", dlgViews.autoApproveNetworkSwitch.isChecked() and "1" or "0")
-      this.setSharedData("ai_auto_run_sandbox", dlgViews.autoRunSandboxSwitch.isChecked() and "1" or "0")
-      this.setSharedData("ai_allow_selfsigned", dlgViews.selfSignedSwitch.isChecked() and "1" or "0")
-      local tempVal = dlgViews.tempInput.text:gsub("^%s*(.-)%s*$", "%1")
-      local retryVal = dlgViews.retryInput.text:gsub("^%s*(.-)%s*$", "%1")
-      local roundsVal = dlgViews.maxRoundsInput.text:gsub("^%s*(.-)%s*$", "%1")
-      local promptVal = dlgViews.promptInput.text
-      if tempVal ~= "" then
-        local tempNum = tonumber(tempVal)
-        if tempNum then
-          -- 限制在合理温度区间 0.0 ~ 2.0，防止非法值导致 API 报 400
-          tempNum = math.max(0.0, math.min(2.0, tempNum))
-          this.setSharedData("ai_temperature", string.format("%.2f", tempNum))
+    .setPositiveButton(S.ai_save, nil)
+    .setNegativeButton(S.ai_cancel, nil)
+    .create()
+  settingsDialog.setOnShowListener(function()
+    local saveButton = settingsDialog.getButton(-1)
+    saveButton.setOnClickListener(function()
+      local hosts = {}
+      for token in fieldText(dlgViews.policyHostsInput):gmatch("[^,;%s]+") do hosts[#hosts + 1] = token:lower() end
+      local restricted = dlgViews.policyRestrictSwitch.isChecked()
+      local normalizedHosts = table.concat(hosts, " ")
+      if restricted ~= policyRestricted or normalizedHosts ~= policyHosts then
+        local failure
+        if not ProjectContext.isCurrent(policyScope) then
+          failure = S.ai_policy_scope_changed
+        else
+          local called, saved = pcall(AgentChat.saveProjectPolicy,
+            { autoApprove = not restricted, networkHosts = hosts }, policyScope)
+          if not called or saved ~= true then failure = S.ai_policy_save_failed end
+        end
+        if failure then
+          dlgViews.policyHostsInput.setError(failure)
+          dlgViews.policyHostsInput.requestFocus()
+          return
+        end
+        policyRestricted, policyHosts = restricted, normalizedHosts
+      end
+      dlgViews.policyHostsInput.setError(nil)
+      local tempNum = tonumber(fieldText(dlgViews.tempInput))
+      local retryNum = tonumber(fieldText(dlgViews.retryInput))
+      local roundsNum = tonumber(fieldText(dlgViews.maxRoundsInput)) or 0
+      local values = {
+        ai_auto_approve = dlgViews.autoApproveSwitch.isChecked() and "1" or "0",
+        ai_auto_approve_network = dlgViews.autoApproveNetworkSwitch.isChecked() and "1" or "0",
+        ai_auto_run_sandbox = dlgViews.autoRunSandboxSwitch.isChecked() and "1" or "0",
+        ai_allow_selfsigned = dlgViews.selfSignedSwitch.isChecked() and "1" or "0",
+        ai_temperature = tempNum and string.format("%.2f", math.max(0.0, math.min(2.0, tempNum))),
+        ai_retry_count = retryNum and tostring(math.max(0, math.min(10, math.floor(retryNum)))),
+        ai_max_rounds = tostring(math.max(0, math.floor(roundsNum))),
+        ai_system_prompt = dlgViews.promptInput.text,
+      }
+      for key, value in pairs(values) do
+        local called, saved = pcall(function() return this.setSharedData(key, value) end)
+        if not called or saved ~= true then
+          print(S.ai_settings_save_failed)
+          return
         end
       end
-      if retryVal ~= "" then
-        local retryNum = tonumber(retryVal)
-        if retryNum then
-          retryNum = math.max(0, math.min(10, math.floor(retryNum)))
-          this.setSharedData("ai_retry_count", tostring(retryNum))
-        end
-      end
-      -- 回合上限：留空/非数字 = 不限制（存 "0"）
-      local roundsNum = tonumber(roundsVal) or 0
-      if roundsNum < 0 then roundsNum = 0 end
-      this.setSharedData("ai_max_rounds", tostring(math.floor(roundsNum)))
-      this.setSharedData("ai_system_prompt", promptVal)
-      if dlgViews.policyRestrictSwitch and dlgViews.policyHostsInput then
-        local hosts = {}
-        local hostsRaw = dlgViews.policyHostsInput.text
-        for token in hostsRaw:gmatch("[^,;%s]+") do hosts[#hosts + 1] = token end
-        pcall(function()
-          AgentChat.saveProjectPolicy({
-            autoApprove = not dlgViews.policyRestrictSwitch.isChecked(),
-            networkHosts = hosts,
-          })
-        end)
-      end
+      settingsDialog.dismiss()
       print(S.ai_settings_saved)
     end)
-    .setNegativeButton(S.ai_cancel, nil)
-    .show()
+  end)
   settingsDialog.setOnDismissListener(function()
     mcpRenderGeneration = mcpRenderGeneration + 1
   end)
+  settingsDialog.show()
 end
 
 -- 公开入口：ChatUI 经 require + configure 装配后按需调用

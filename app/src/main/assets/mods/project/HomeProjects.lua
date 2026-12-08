@@ -8,6 +8,30 @@ local cache = {}
 -- Match the full staging name used by templates/FileWriter.lua.
 local hex4 = "%x%x%x%x"
 local stagingName = "^%.neluaj%-stage%-" .. table.concat({ hex4:rep(2), hex4, hex4, hex4, hex4:rep(3) }, "%-") .. "$"
+
+local function readRecent(projects, prefix)
+  local recent, readError = Recent.list()
+  if readError then return nil, readError end
+  local byPath = {}
+  for _, row in ipairs(projects) do byPath[row.path] = row end
+  local opened = {}
+  for _, record in ipairs(recent) do
+    local row = byPath[record.path]
+    if row then
+      opened[#opened + 1] = { path = row.path, name = row.name, appName = row.appName,
+        pkg = row.pkg, openedAt = record.openedAt }
+    else
+      local stage = record.path:sub(1, #prefix) == prefix and record.path:sub(#prefix + 1):match(stagingName)
+      if not stage and File(record.path).isDirectory() then
+        opened[#opened + 1] = { path = record.path, name = record.path:match("[^/]+$") or record.path,
+          openedAt = record.openedAt }
+      end
+    end
+    if #opened == 5 then break end
+  end
+  return opened
+end
+
 function M.scan(root)
   local ok, result = pcall(function()
     -- Passive inspection only. Recovery may move directories and must never race
@@ -19,7 +43,7 @@ function M.scan(root)
     local dir = File(root)
     if not dir.exists() then return { status = "error", projects = nil } end
     if not dir.isDirectory() then return { status = "root_not_directory" } end
-    -- listMeta returns an empty table on an unreadable directory; listFiles distinguishes it.
+    -- A failed directory read isn't an empty project folder.
     if not dir.canRead() or dir.listFiles() == nil then return { status = "error" } end
     local entries = Util.listMeta(root)
     if type(entries) ~= "table" then return { status = "error" } end
@@ -49,26 +73,12 @@ function M.scan(root)
       if a.sortName == b.sortName then return a.path < b.path end
       return a.sortName < b.sortName
     end)
-    local recent, recentError = Recent.list()
-    if recentError then return { status = migration and "rename_pending" or "error", migration = migration, error = recentError } end
-    local byPath = {}
-    for _, row in ipairs(projects) do byPath[row.path] = row end
-    local opened = {}
-    for _, record in ipairs(recent) do
-      local row = byPath[record.path]
-      if row then
-        opened[#opened + 1] = { path = row.path, name = row.name, appName = row.appName,
-          pkg = row.pkg, openedAt = record.openedAt }
-      else
-        local stage = record.path:sub(1, #prefix) == prefix and record.path:sub(#prefix + 1):match(stagingName)
-        if not stage and File(record.path).isDirectory() then
-          opened[#opened + 1] = { path = record.path, name = record.path:match("[^/]+$"), openedAt = record.openedAt }
-        end
-      end
-      if #opened == 5 then break end
-    end
+    -- History is a separate source. An unreadable or corrupt history must not
+    -- replace a successful project scan or a previously rendered recent list.
+    local historyOk, recent, recentError = pcall(readRecent, projects, prefix)
+    if not historyOk then recent, recentError = nil, tostring(recent) end
     return { status = migration and "rename_pending" or (#projects == 0 and "empty" or "ready"),
-      projects = projects, recent = opened, migration = migration }
+      projects = projects, recent = recent, recentError = recentError, migration = migration }
   end)
   return ok and result or { status = "error", error = tostring(result) }
 end

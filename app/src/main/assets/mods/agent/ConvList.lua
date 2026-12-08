@@ -1,4 +1,4 @@
---- 跨工程会话列表共享渲染：AgentCenter 独立页与首页「会话」tab 共用。
+--- 跨工程会话列表渲染；行为由宿主提供。
 --- 行为差异（点击打开、长按菜单）由调用方经回调注入；
 --- 本模块只负责行构建、排序与空态，不持有容器与数据。
 local _M = {}
@@ -16,7 +16,8 @@ function _M.shortProject(p)
 end
 
 --- projectName 非空时在元信息中追加工程名（跨工程场景）
-function _M.buildRow(conv, projectName, onOpen, onLongPress)
+function _M.buildRow(conv, projectName, onOpen, onLongPress, options)
+  options = options or {}
   local ColorUtil = this.themeUtil
   local ColorPrimaryContainer = ColorUtil.primary.container
   local ColorOnPrimaryContainer = ColorUtil.primary.onContainer
@@ -25,6 +26,7 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
   local ColorText = ColorUtil.surface.onVariant
   local ColorErrorContainer = ColorUtil.error.container
   local ColorOnErrorContainer = ColorUtil.error.onContainer
+  local badgeText = options.badgeText or (conv.running and S.ai_conv_running)
 
   local name = tostring(conv.name or "")
   if name == "" then name = S.ai_unnamed_conv end
@@ -48,10 +50,10 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
   avatarBackground.setShape(GradientDrawable.OVAL)
   avatarBackground.setColor(ColorPrimaryContainer)
   local badgeBackground
-  if conv.running then
+  if badgeText then
     badgeBackground = GradientDrawable()
     badgeBackground.setCornerRadius(this.dpToPx(8))
-    badgeBackground.setColor(ColorErrorContainer)
+    badgeBackground.setColor(options.selected and ColorPrimaryContainer or ColorErrorContainer)
   end
 
   local card = loadlayout({
@@ -115,12 +117,12 @@ function _M.buildRow(conv, projectName, onOpen, onLongPress)
       },
       {
         MaterialTextView,
-        text = S.ai_conv_running,
+        text = badgeText,
         textSize = "11sp",
-        textColor = ColorOnErrorContainer,
+        textColor = options.selected and ColorOnPrimaryContainer or ColorOnErrorContainer,
         gravity = "center",
         background = badgeBackground,
-        visibility = conv.running and 0 or 8,
+        visibility = badgeText and 0 or 8,
         paddingLeft = "8dp",
         paddingRight = "8dp",
         paddingTop = "4dp",
@@ -165,7 +167,10 @@ function _M.renderList(container, rows, onOpen, onLongPress, options)
     if not placeholder then sorted[#sorted + 1] = item end
   end
   table.sort(sorted, function(a, b)
-    return tostring(a.conv.updatedAt or "") > tostring(b.conv.updatedAt or "")
+    if a.currentProject ~= b.currentProject then return a.currentProject == true end
+    local left, right = tostring(a.conv.updatedAt or ""), tostring(b.conv.updatedAt or "")
+    if left == right then return tostring(a.conv.id) < tostring(b.conv.id) end
+    return left > right
   end)
 
   if #sorted == 0 then
@@ -179,7 +184,7 @@ function _M.renderList(container, rows, onOpen, onLongPress, options)
   end
 
   for _, item in ipairs(sorted) do
-    container.addView(_M.buildRow(item.conv, item.projectName, onOpen, onLongPress))
+    container.addView(_M.buildRow(item.conv, item.projectName, onOpen, onLongPress, item))
   end
 end
 

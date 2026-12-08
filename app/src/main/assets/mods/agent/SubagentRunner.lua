@@ -309,6 +309,10 @@ function _M.run(task, lightweight, taskContext)
     if type(args) ~= "table" then args = {} end
     tc.name = c().normalizeToolName(tc.name, args)
     local accepted, started = false, false
+    local function waitTimedOut(info)
+      return info and info.fileMutation and "子任务等待超时，已请求取消；文件事务结果待确认"
+        or "子任务等待超时，已请求取消；执行结果未确认"
+    end
     local function forwardLateFile(resultStr, toolOk, fileResult, taskInfo)
       if type(fileResult) ~= "table" or type(taskContext.onLateFileResult) ~= "function" then return end
       postToMain(function()
@@ -323,7 +327,7 @@ function _M.run(task, lightweight, taskContext)
       end
       if current ~= state or accepted then return end
       if taskInfo and taskInfo.waitState == "timed_out" then
-        finish("子任务等待超时，已请求取消；文件事务结果待确认", false)
+        finish(waitTimedOut(taskInfo), false)
         forwardLateFile(resultStr, toolOk, fileResult, taskInfo)
         return
       end
@@ -353,7 +357,7 @@ function _M.run(task, lightweight, taskContext)
         onWaitEnd = function(info)
           if state.done or accepted or current ~= state then return end
           state.taskInfo = info
-          finish("子任务等待超时，已请求取消；文件事务结果待确认", false)
+          finish(waitTimedOut(info), false)
         end,
       })
       if state.done or state.cancelled then
@@ -380,7 +384,7 @@ function _M.run(task, lightweight, taskContext)
   end
   -- 若等待超时仍未完成，主动收口为超时状态，杜绝死锁与无谓轮询
   if not state.done then
-    finish("子任务等待超时（180秒），已请求取消；文件事务结果待确认", false)
+    finish("子任务等待超时（180秒），已请求取消；已开始的操作可能尚未返回结果", false)
   end
   if current == state then current = nil end
   return capResult(state.result, 4000), state.ok

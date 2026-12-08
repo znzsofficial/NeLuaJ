@@ -1,4 +1,4 @@
---- AI 聊天 UI 管理 — 支持工具调用（创建/删除文件需用户确认）
+--- 聊天视图、会话工作集装配和确认对话框。
 local _M = {}
 
 local BottomSheetDialog = luajava.bindClass("com.google.android.material.bottomsheet.BottomSheetDialog")
@@ -11,18 +11,14 @@ local MaterialCardView = luajava.bindClass("com.google.android.material.card.Mat
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local EditText = luajava.bindClass("android.widget.EditText")
 local ScrollView = luajava.bindClass("android.widget.ScrollView")
-local HorizontalScrollView = luajava.bindClass("android.widget.HorizontalScrollView")
-local Switch = luajava.bindClass("com.google.android.material.materialswitch.MaterialSwitch")
-local LinkMovementMethod = luajava.bindClass("android.text.method.LinkMovementMethod")
 local Typeface = luajava.bindClass("android.graphics.Typeface")
-local ProgressBar = luajava.bindClass("android.widget.ProgressBar")
 local WindowManager = luajava.bindClass("android.view.WindowManager")
-local DialogInterface = luajava.bindClass("android.content.DialogInterface")
 
 import "androidx.core.graphics.ColorUtils"
 
 local AgentChat = require("mods.agent.AgentChat")
 local ToolRegistry = require("mods.agent.ToolRegistry")
+local ProjectContext = require("mods.project.ProjectContext")
 local Session = require("mods.agent.SessionState")
 local AgentTurn = require("mods.agent.AgentTurn")
 local MCPClient = require("mods.agent.MCPClient")
@@ -38,25 +34,15 @@ end
 import "mods.utils.EditorUtil"
 local ColorUtil = this.themeUtil
 local ColorPrimary = ColorUtil.primary.main
-local ColorOnPrimary = ColorUtil.primary.on
-local ColorPrimaryContainer = ColorUtil.primary.container
-local ColorOnPrimaryContainer = ColorUtil.primary.onContainer
-local ColorSecondaryContainer = ColorUtil.secondary and ColorUtil.secondary.container or ColorPrimaryContainer
-local ColorOnSecondaryContainer = ColorUtil.secondary and ColorUtil.secondary.onContainer or ColorOnPrimaryContainer
-local ColorSurface = ColorUtil.surface.container
 local ColorSurfaceContainerLow = ColorUtil.surface.containerLow
 local ColorSurfaceContainerHigh = ColorUtil.surface.containerHigh
 local ColorOnSurface = ColorUtil.surface.on
 local ColorText = ColorUtil.surface.onVariant
-local ColorOutline = ColorUtil.outline.variant
 local ColorError = ColorUtil.error.main
 local ColorOnError = ColorUtil.error.on
 local ColorErrorContainer = ColorUtil.error.container
 local ColorOnErrorContainer = ColorUtil.error.onContainer
-local ColorRipple = ColorUtils.blendARGB(ColorPrimary, 0x00ffffff, 0.4)
-local ColorCodeBg = ColorUtils.blendARGB(ColorSurfaceContainerLow, 0xff000000, 0.08)
 local S = res.string
-local GradientDrawable = luajava.bindClass("android.graphics.drawable.GradientDrawable")
 local function dp(n) return this.dpToPx(n) end
 
 local VISIBLE = 0
@@ -71,8 +57,11 @@ local views = {}
 -- View ownership stays here; AgentTurn only publishes plain stream snapshots.
 local streamView = {}
 local activeToolConfirm = nil
-local editingMessageIndex = nil
+local editingMessage
 local titleInFlight = false
+local activeFileAction, composerNotice, contextUsage
+local followLatest, scrollQueued, alignTail = true, false, false
+local expandedTools = {}
 -- 回合状态（loading/generation/stopRequested/activeStream/failedToolCalls/
 -- retryPayloads/activeToolStop）已迁至 AgentTurn；此处仅保留会话与视图状态。
 
@@ -81,7 +70,7 @@ local MessageItemFlattener = require("mods.agent.MessageItemFlattener")
 local chatAdapter = nil
 local currentVisualCards = {}
 
-local saveHistory, loadHistory, renderCards, showModelManager, showModelPicker, showConvManager, showConvList, showSettings, addMessageBubble, updateProjectLabel, sendMessage, addRequestErrorBubble
+local saveHistory, loadHistory, renderCards, showModelManager, showModelPicker, showConvList, showSettings, updateProjectLabel, sendMessage, newConversation
 local unsavedHistory
 local regenerateLastTurn, editUserMessage
 local refreshMessageList, updatePlanStrip
@@ -102,10 +91,21 @@ local function isPanelVisible()
   return dialog and dialog.isShowing()
 end
 
+local function previewText(value, maxBytes)
+  local text = tostring(value or "")
+  if #text <= maxBytes then return text end
+  return TextUtil.utf8Cap(text, maxBytes) .. "\n…"
+end
+
+local function displayField(value)
+  return tostring(value or "?"):gsub("%c", function(char) return ("\\x%02X"):format(char:byte()) end)
+end
+
 local function updateModelLabel()
-  if not views.modelLabel then return end
+  if not views.modelChip then return end
   local name = AgentChat.getCurrentModelName()
-  views.modelLabel.setText(name ~= "" and name or S.ai_add_model)
+  views.modelChip.setText(name ~= "" and name or S.ai_add_model)
+  views.modelChip.setContentDescription((name ~= "" and (S.ai_cd_switch_model .. ": " .. name)) or S.ai_add_model)
 end
 
 local function currentProjectName()
@@ -121,6 +121,8 @@ updateProjectLabel = function()
   else
     views.aiProject.setText(S.ai_project:format(name))
   end
+  views.sessionHeader.setContentDescription(tostring(views.aiTitle.text) .. ", "
+    .. tostring(views.aiProject.text) .. ". " .. S.ai_cd_switch_conv)
 end
 
 local function isToolError(toolName, result)
@@ -157,40 +159,65 @@ local function toolDisplayName(name)
   return ToolRegistry.displayName(name, S)
 end
 
---- 智能滚动：仅当用户停留在底部附近时自动跟随；回看历史时不再打扰，
---- 并显示“跳到最新”悬浮按钮。
-local function isNearBottom()
-  if not views.msgRecycler or not chatAdapter then return true end
-  local count = chatAdapter.getItemCount()
-  if count <= 1 then return true end
-  local lm = views.msgRecycler.getLayoutManager()
-  if lm and lm.findLastVisibleItemPosition then
-    local last = lm.findLastVisibleItemPosition()
-    return (count - 1 - last) <= 2
-  end
-  return true
-end
-
-local function updateJumpLatest(visible)
-  if not views.btnJumpLatest then return end
-  views.btnJumpLatest.setVisibility(visible and VISIBLE or GONE)
-end
-
 local function scrollDown(force)
-  if not views.msgRecycler or not chatAdapter then return end
-  if not force and not isNearBottom() then return end
-  local count = chatAdapter.getItemCount()
-  if count > 0 then
-    views.msgRecycler.post(function()
-      pcall(function()
-        if force then
-          views.msgRecycler.smoothScrollToPosition(count - 1)
-        else
-          views.msgRecycler.scrollToPosition(count - 1)
+  local recycler, adapter = views.msgRecycler, chatAdapter
+  if force then followLatest = true end
+  if not recycler or not adapter or not followLatest or scrollQueued then return end
+  scrollQueued = true
+  recycler.post(function()
+    if views.msgRecycler ~= recycler then return end
+    scrollQueued = false
+    if not followLatest then return end
+    local tail = adapter.getItemCount() - 1
+    if tail >= 0 then
+      alignTail = true
+      recycler.scrollToPosition(tail)
+      recycler.invalidate()
+    end
+  end)
+end
+
+local function bindMessageScroll(recycler, layoutManager)
+  local adjusting = false
+  local function updateJump()
+    if views.msgRecycler ~= recycler then return end
+    local canScroll = recycler.canScrollVertically(1)
+    views.btnJumpLatest.setVisibility(not followLatest and canScroll and VISIBLE or GONE)
+  end
+  local ScrollListener = luajava.bindClass("androidx.recyclerview.widget.RecyclerView$OnScrollListener")
+  local listener = ScrollListener.override({
+    onScrolled = function(_, _, _, dy)
+      if views.msgRecycler ~= recycler then return end
+      if not adjusting and dy ~= 0 then followLatest = not recycler.canScrollVertically(1) end
+      updateJump()
+    end,
+  })()
+  recycler.addOnScrollListener(listener)
+  local draw = luajava.createProxy("android.view.ViewTreeObserver$OnPreDrawListener", {
+    onPreDraw = function()
+      if views.msgRecycler == recycler and alignTail then
+        alignTail = false
+        if followLatest then
+          -- A single streamed reply can be taller than the viewport. Position
+          -- the end of that row, not just its adapter index.
+          local tail = layoutManager.findViewByPosition(chatAdapter.getItemCount() - 1)
+          local bottom = tail and (layoutManager.getDecoratedBottom(tail) - recycler.getHeight() + recycler.getPaddingBottom())
+          if bottom and bottom > 0 then
+            adjusting = true
+            recycler.scrollBy(0, bottom)
+            adjusting = false
+          end
         end
-        updateJumpLatest(false)
-      end)
-    end)
+        updateJump()
+      end
+      return true
+    end,
+  })
+  recycler.getViewTreeObserver().addOnPreDrawListener(draw)
+  return function()
+    recycler.removeOnScrollListener(listener)
+    local observer = recycler.getViewTreeObserver()
+    if observer.isAlive() then observer.removeOnPreDrawListener(draw) end
   end
 end
 
@@ -206,7 +233,6 @@ end
 -- 容器/消息表/回调节点经 configure 注入；渲染入口保持原局部名转发，
 -- loadHistory / AgentTurn 钩子 / SubagentRunner 进度等调用点零改动。
 local BubbleRenderer = require("mods.agent.BubbleRenderer")
-addMessageBubble = BubbleRenderer.renderMessage
 
 --- 任务计划置顶条：显示当前计划的完成进度，点击弹出完整清单。
 --- 数据源就是 TodoManager 的实时状态（系统提示注入的同一份）。
@@ -246,14 +272,10 @@ local function updateContextChip()
   if skipContext then
     label = S.ai_ctx_skipped
   else
-    local tokens = 0
-    pcall(function()
-      local ContextManager = require("mods.agent.ContextManager")
-      tokens = ContextManager.estimateTokens(context)
-    end)
-    label = S.ai_ctx_chip:format(name) .. " · ~" .. tokens .. " tokens"
+    label = S.ai_ctx_chip:format(name)
   end
   views.ctxChip.setText(label)
+  views.ctxChip.setContentDescription(label)
   views.ctxChip.setVisibility(VISIBLE)
 end
 
@@ -261,45 +283,42 @@ end
 -- ─── 加载状态 ──
 -- 状态归 AgentTurn 所有；这里只负责控件更新（经钩子回调）。
 
-local function showLoadingViews()
-  if views.loadingText then views.loadingText.setText(S.ai_generating) end
-  if views.loadingBar then views.loadingBar.setVisibility(VISIBLE) end
-  if views.btnSend then views.btnSend.setEnabled(false) end
-  if views.btnSend then views.btnSend.setVisibility(GONE) end
-  if views.btnStop then views.btnStop.setVisibility(VISIBLE) end
-  if views.btnStop then views.btnStop.setEnabled(true) end
+local function waitingForFile()
+  return activeFileAction ~= nil or AgentTurn.hasPendingFileResult()
 end
 
-local function setLoadingStatusView(text, active)
-  if views.loadingText and active then views.loadingText.setText(tostring(text or S.ai_generating)) end
+local function updateComposer()
+  if not views.loadingBar then return end
+  local active = AgentTurn.isActive()
+  local waiting = not active and waitingForFile()
+  local status = active and AgentTurn.loadingStatus() or (activeFileAction and activeFileAction.label)
+    or (waiting and S.ai_file_result_pending) or composerNotice
+    or (unsavedHistory and unsavedHistory.messages == messages() and S.ai_chat_history_save_failed)
+    or (editingMessage and S.ai_edit_request)
+  views.loadingBar.setVisibility(status and VISIBLE or GONE)
+  views.statusProgress.setVisibility((active or waiting) and VISIBLE or GONE)
+  if tostring(views.loadingText.text) ~= (status or "") then views.loadingText.setText(status or "") end
+  views.btnSend.setVisibility(active and GONE or VISIBLE)
+  views.btnSend.setEnabled(not active and not waiting and tostring(views.msgInput.text):find("%S") ~= nil)
+  views.btnStop.setVisibility(active and VISIBLE or GONE)
+  views.btnStop.setEnabled(active)
+  views.modelChip.setEnabled(not active and not waiting)
+  views.ctxChip.setEnabled(not active and not waiting)
 end
-
-local function hideLoadingViews()
-  if views.loadingBar then views.loadingBar.setVisibility(GONE) end
-  if views.btnSend then views.btnSend.setEnabled(true) end
-  if views.btnSend then views.btnSend.setVisibility(VISIBLE) end
-  if views.btnStop then views.btnStop.setVisibility(GONE) end
-  if views.btnStop then views.btnStop.setEnabled(true) end
-end
-
-local function showLoading() AgentTurn.showLoading() end
-
-local function hideLoading() AgentTurn.hideLoading() end
 
 local fmtTokens = TextUtil.fmtTokens
 
 local function updateContextUsage(usage)
-  if type(usage) ~= "table" or not views.ctxUsage then return end
+  if type(usage) ~= "table" then return end
   local used = tonumber(usage.used) or 0
   local budget = tonumber(usage.budget) or 0
   local ratio = budget > 0 and used / budget or 0
-  local color, label = ColorText, S.ai_ctx_ok
+  local label = S.ai_ctx_ok
   if ratio >= 0.95 then
-    color, label = ColorError, S.ai_ctx_full
+    label = S.ai_ctx_full
   elseif ratio >= 0.8 then
-    color, label = 0xffe6a23c, S.ai_ctx_near_limit
+    label = S.ai_ctx_near_limit
   end
-  views.ctxUsage.setTextColor(color)
   local text = label .. " · " .. used .. "/" .. budget
   local usage = Session.usage()
   if usage.requests > 0 then
@@ -308,7 +327,7 @@ local function updateContextUsage(usage)
   if usage.reportedRequests > 0 then
     text = text .. " · " .. S.ai_usage_reported:format(fmtTokens(usage.reportedInputTokens), usage.reportedRequests)
   end
-  views.ctxUsage.setText(text)
+  contextUsage = text
 end
 
 --- 首轮问答完成后用辅助模型异步生成简短会话标题（替换“首条消息前 30 字”默认名）。
@@ -374,8 +393,10 @@ local function maybeGenerateTitle()
       if incomplete or not Session.loaded() or Session.id() ~= convId then return end
       title = settleTitle(title)
       if title == "" then return end
-      saveHistory({ name = title, titled = true })
-      if views.aiTitle then views.aiTitle.setText(title) end
+      if saveHistory({ name = title, titled = true }) and views.aiTitle then
+        views.aiTitle.setText(title)
+        updateProjectLabel()
+      end
       -- 静默更新标题栏即可，无需弹出全局 Toast 打断用户当前正在做的事情
     end,
     onError = function()
@@ -411,51 +432,57 @@ refreshMessageList = function()
 end
 
 local function undoLastTurn()
-  if AgentTurn.isActive() then return false end
+  if AgentTurn.isActive() or waitingForFile() then return false end
   if not Session.undoTurn() then return false end
+  editingMessage = nil
   saveHistory(#Session.messages() == 0 and { __allow_empty = true } or nil)
   refreshMessageList()
   return true
 end
 
 local function redoLastTurn()
-  if AgentTurn.isActive() or not Session.canRedo() then return false end
+  if AgentTurn.isActive() or waitingForFile() or not Session.canRedo() then return false end
   if not Session.redoTurn() then return false end
+  editingMessage = nil
   saveHistory()
   refreshMessageList()
   return true
 end
 
-local function applyFileChange(action, change, undo)
-  if AgentTurn.isActive() then return false end
-  if not change then return false end
-  local generation = AgentTurn.bumpGeneration()
-  showLoading()
-  local okLaunch, launchError = pcall(function()
-    action(function(text, ok, result)
-      if generation ~= AgentTurn.generation() then return end
-      hideLoading()
-      if not ok then
-        print(tostring(text))
-        return
-      end
+local function applyFileChange(action, label)
+  if AgentTurn.isActive() or waitingForFile() then return false end
+  local scope = ProjectContext.snapshot()
+  local pending = { label = S.ai_finishing_file_action:format(label) }
+  activeFileAction, composerNotice = pending, nil
+  updateComposer()
+  local function finished(text, ok, result)
+    if activeFileAction ~= pending then return end
+    activeFileAction = nil
+    if ProjectContext.isCurrent(scope) then
+      local outcome = result and result.outcome
+      if outcome == "partial" then composerNotice = S.ai_file_recovery_required
+      elseif outcome == "rolled_back" then composerNotice = S.ai_file_rolled_back
+      elseif outcome == "unchanged" then composerNotice = S.ai_file_unchanged
+      elseif ok then composerNotice = S.ai_file_history_committed:format(label)
+      else composerNotice = S.ai_file_history_failed:format(label, previewText(text, 240)) end
       if MainActivity and MainActivity.RecyclerView then MainActivity.RecyclerView.update() end
       refreshMessageList()
-      print(tostring(text))
-    end)
-  end)
-  if not okLaunch then hideLoading(); print(tostring(launchError)) end
-  return okLaunch
+    end
+    updateComposer()
+  end
+  local called, err = pcall(action, finished)
+  if not called then finished(err, false) end
+  return called
 end
 
 local function undoFileChange()
   if not AgentChat.hasFileUndo() then return false end
-  return applyFileChange(AgentChat.undoFileChange, AgentChat.peekFileUndo(), true)
+  return applyFileChange(AgentChat.undoFileChange, S.ai_undo_file)
 end
 
 local function redoFileChange()
   if not AgentChat.hasFileRedo() then return false end
-  return applyFileChange(AgentChat.redoFileChange, AgentChat.peekFileRedo(), false)
+  return applyFileChange(AgentChat.redoFileChange, S.ai_redo_file)
 end
 
 local function compressCurrentContext(onDone)
@@ -587,6 +614,14 @@ local function showConvSearch()
 
   local function jumpToMessage(msg)
     if views.msgRecycler and chatAdapter and currentVisualCards then
+      followLatest = false
+      for _, card in ipairs(currentVisualCards) do
+        if card.toolMessages and card.toolMessages[msg] and not card.expanded then
+          expandedTools[card.stableId] = true
+          refreshMessageList()
+          break
+        end
+      end
       for pos, card in ipairs(currentVisualCards) do
         if card.message == msg then
           views.msgRecycler.post(function()
@@ -620,9 +655,10 @@ local function showConvSearch()
       local start = lowerText:find(lowerQuery, 1, true)
       if start then
         count = count + 1
-        local snippet = text:sub(math.max(1, start - 40), start + #query + 60)
-        if start > 41 then snippet = "…" .. snippet end
-        if start + #query + 60 < #text then snippet = snippet .. "…" end
+        local left = math.max(1, start - 40)
+        while left <= #text and text:byte(left) >= 128 and text:byte(left) < 192 do left = left + 1 end
+        local snippet = previewText(text:sub(left), start - left + #query + 60)
+        if left > 1 then snippet = "…" .. snippet end
         local role = msg.role == "user" and S.ai_you or (msg.role == "assistant" and "AI" or "[tool]")
         local target = msg
         local resultRow = loadlayout({
@@ -752,17 +788,23 @@ local function showCommandMenu()
 
   local hasTurn = false
   for _, message in ipairs(messages()) do
-    if message.role == "user" then hasTurn = true break end
+    if message.role == "user" and not message.compressed_summary then hasTurn = true break end
   end
+  local idle = not AgentTurn.isActive() and not waitingForFile()
   addSection(S.ai_command_conversation)
-  addAction(S.ai_compress_context, not AgentTurn.isActive() and #messages() > 0, compressCurrentContext)
-  addAction(S.ai_undo_turn, not AgentTurn.isActive() and hasTurn, undoLastTurn)
-  addAction(S.ai_redo_turn, not AgentTurn.isActive() and Session.canRedo(), redoLastTurn)
+  addAction(S.ai_new_conv_btn, not waitingForFile(), newConversation)
+  addAction(S.ai_compress_context, idle and #messages() > 0, compressCurrentContext)
+  addAction(S.ai_undo_turn, idle and hasTurn, undoLastTurn)
+  addAction(S.ai_redo_turn, idle and Session.canRedo(), redoLastTurn)
   addAction(S.ai_search_conv, #messages() > 0, showConvSearch)
   addAction(S.ai_export_conv, #messages() > 0, exportConversation)
+  if contextUsage then
+    items[#items + 1] = { MaterialTextView, text = contextUsage, textSize = "12sp", textColor = ColorText,
+      paddingStart = "16dp", paddingEnd = "16dp", paddingBottom = "8dp", layout_width = "match", layout_height = "wrap" }
+  end
   addSection(S.ai_command_files)
-  addAction(S.ai_undo_file, not AgentTurn.isActive() and AgentChat.hasFileUndo(), undoFileChange)
-  addAction(S.ai_redo_file, not AgentTurn.isActive() and AgentChat.hasFileRedo(), redoFileChange)
+  addAction(S.ai_undo_file, idle and AgentChat.hasFileUndo(), undoFileChange)
+  addAction(S.ai_redo_file, idle and AgentChat.hasFileRedo(), redoFileChange)
   local legacyHistory=AgentChat.getLegacyFileHistory and AgentChat.getLegacyFileHistory()
   if legacyHistory then
     addAction("旧文件历史（只读）", true, function()
@@ -779,10 +821,12 @@ local function showCommandMenu()
     end)
   end
   addSection(S.ai_command_workspace)
-  addAction(S.ai_switch_conv, true, showConvList)
-  addAction(S.ai_center_title, true, function()
-    ActivityUtil.open("agent_center", Bean and Bean.Path and Bean.Path.this_dir or "")
+  addAction(S.ai_center_title, not waitingForFile(), function()
+    local scope = ProjectContext.snapshot()
+    getActivityUtil().open("agent_center", scope.projectRoot or scope.directory, Session.id() or "",
+      AgentTurn.isActive(), scope.directory)
   end)
+  addAction(S.ai_manage_model, idle, showModelManager)
   addAction(S.ai_settings, true, showSettings)
   addAction(S.ai_agent_help, true, showAgentHelp)
 
@@ -818,76 +862,68 @@ end
 
 -- ─── 确认对话框 ──
 
-local function showToolConfirm(toolName, args, onAllow, onDeny)
-  local title, message
-
+local function fileConfirmation(toolName, args, scope)
+  local function target(path)
+    local resolved, location, kind = AgentChat.describeFileTarget(path, scope)
+    if not resolved then return nil end
+    return S["ai_file_location_" .. location]:format(displayField(resolved)), kind
+  end
+  local path, kind = target(args.path)
+  local title = toolDisplayName(toolName)
+  local preview, consequence
+  if not path then return title, S.ai_file_target_invalid end
   if toolName == "create_file" then
-    title = S.ai_create_file
-    local preview = args.content or ""
-    if #preview > 500 then preview = preview:sub(1, 500) .. "\n…" end
-    message = S.ai_confirm_create:format(args.path, preview)
+    if kind == "file" then title = S.ai_overwrite_file end
+    consequence = S.ai_file_write_effect
+    preview = previewText(args.content, 500)
   elseif toolName == "create_folder" then
-    title = S.ai_create_folder
-    message = S.ai_confirm_folder:format(args.path)
+    consequence = S.ai_file_mkdir_effect
   elseif toolName == "delete_file" then
-    title = S.ai_delete_file
-    message = S.ai_confirm_delete:format(args.path) .. "\n\n" .. S.ai_confirm_undo_hint
+    consequence = S.ai_file_delete_effect
   elseif toolName == "delete_folder" then
-    title = S.ai_delete_folder
-    message = S.ai_confirm_delete_folder:format(args.path) .. "\n\n" .. S.ai_confirm_undo_hint
+    consequence = S.ai_file_delete_dir_effect
   elseif toolName == "apply_patch" then
-    title = S.ai_apply_patch
-    local preview = args.patch or ""
-    -- 格式化预览：限制行数和长度
-    local lines = {}
-    for line in (preview .. "\n"):gmatch("(.-)\n") do
-      lines[#lines + 1] = line
-    end
-    if #lines > 40 then
-      preview = table.concat({ unpack(lines, 1, 20) }, "\n")
-        .. S.ai_lines_omitted:format(#lines - 40)
-        .. table.concat({ unpack(lines, #lines - 19, #lines) }, "\n")
-    elseif #preview > 2000 then
-      preview = preview:sub(1, 2000) .. "\n…"
-    end
-    message = S.ai_confirm_patch:format(args.path, preview)
+    consequence = S.ai_file_patch_effect
+    preview = previewText(args.patch, 2200)
   elseif toolName == "replace_in_file" then
-    title = S.ai_replace_text
-    local oldPreview = args.old or ""
-    local newPreview = args.new or ""
-    if #oldPreview > 300 then oldPreview = oldPreview:sub(1, 300) .. "…" end
-    if #newPreview > 300 then newPreview = newPreview:sub(1, 300) .. "…" end
-    message = S.ai_replace_message:format(args.path, oldPreview, newPreview)
+    consequence = S.ai_file_replace_effect
+    preview = S.ai_file_replace_preview:format(previewText(args.old, 300), previewText(args.new, 300))
+  elseif toolName == "append_file" then
+    consequence = S.ai_file_append_effect
+    preview = previewText(args.content, 500)
+  elseif toolName == "rename_file" then
+    local destination = target(args.new_path)
+    if not destination then return title, S.ai_file_target_invalid end
+    path = S.ai_confirm_rename:format(path, destination)
+    consequence = S.ai_file_rename_effect
+  end
+  return title, path .. "\n\n" .. consequence .. "\n\n" .. S.ai_confirm_undo_hint, preview, true
+end
+
+local function showToolConfirm(toolName, args, onAllow, onDeny)
+  local title, message, preview, validFile, scope
+  local entry = ToolRegistry.get(toolName)
+  if entry and entry.fileMutation then
+    scope = ProjectContext.snapshot()
+    title, message, preview, validFile = fileConfirmation(toolName, args, scope)
   elseif toolName == "run_lua" then
     title = S.ai_run_code
-    local preview = args.code or args.content or ""
-    if #preview > 2000 then preview = preview:sub(1, 2000) .. "\n…" end
-    message = S.ai_confirm_code:format(preview)
+    message = S.ai_confirm_code
+    preview = previewText(args.code or args.content, 2000)
     local hosts = args.network_hosts or args.networkHosts
     if type(hosts) == "string" then hosts = { hosts } end
     if type(hosts) == "table" and #hosts > 0 then
       local hostLines = {}
       for _, host in ipairs(hosts) do
-        host = tostring(host):gsub("\r", "\\r"):gsub("\n", "\\n")
-        hostLines[#hostLines + 1] = "• " .. host
+        hostLines[#hostLines + 1] = displayField(host)
       end
       message = message .. S.ai_confirm_code_network:format(table.concat(hostLines, "\n"))
     end
   elseif toolName == "fetch_url" then
     title = S.ai_fetch_url
-    local method = tostring(args.method or "GET"):upper():gsub("\r", "\\r"):gsub("\n", "\\n")
-    local url = tostring(args.url or "?"):gsub("\r", "\\r"):gsub("\n", "\\n")
+    local method = displayField(args.method or "GET"):upper()
+    local url = displayField(args.url)
     message = S.ai_confirm_fetch_url:format(method, url)
-  elseif toolName == "append_file" then
-    title = S.ai_append_file
-    local preview = args.content or ""
-    if #preview > 500 then preview = preview:sub(1, 500) .. "\n…" end
-    message = S.ai_confirm_append:format(args.path or "?", preview)
-  elseif toolName == "rename_file" then
-    title = S.ai_rename_file
-    local srcPath = args.path or "?"
-    local dstPath = args.new_path or args.newPath or "?"
-    message = S.ai_confirm_rename:format(srcPath, dstPath)
   elseif toolName:match("^mcp::") or toolName:match("^mcp__") then
     title = S.ai_confirm_external_title
     local okArgs, encodedArgs = pcall(json.encode, args or {})
@@ -913,7 +949,19 @@ local function showToolConfirm(toolName, args, onAllow, onDeny)
     if onDeny then onDeny() end
   end
 
-  local isCodeTool = (toolName == "run_lua" or toolName == "apply_patch")
+  local body = {
+    LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    { MaterialTextView, text = message, textSize = "14sp", textColor = ColorOnSurface,
+      lineSpacingMultiplier = 1.25, textIsSelectable = true,
+      layout_width = "match", layout_height = "wrap" },
+  }
+  if preview and preview ~= "" then
+    body[#body + 1] = { MaterialTextView, text = S.ai_preview, textSize = "13sp", textStyle = "bold",
+      textColor = ColorOnSurface, layout_width = "match", layout_height = "wrap", layout_marginTop = "16dp" }
+    body[#body + 1] = { MaterialTextView, text = preview, textSize = "13sp", textColor = ColorOnSurface,
+      typeface = Typeface.MONOSPACE, textIsSelectable = true, layout_width = "match", layout_height = "wrap",
+      layout_marginTop = "4dp" }
+  end
   local dialogView = loadlayout({
     ScrollView,
     layout_width = "match",
@@ -923,30 +971,34 @@ local function showToolConfirm(toolName, args, onAllow, onDeny)
     paddingRight = "24dp",
     paddingTop = "8dp",
     paddingBottom = "8dp",
-    {
-      MaterialTextView,
-      text = message,
-      textSize = "14sp",
-      textColor = ColorOnSurface,
-      lineSpacingMultiplier = 1.3,
-      typeface = isCodeTool and Typeface.MONOSPACE or nil,
-      textIsSelectable = true,
-    },
+    body,
   })
 
-  local confirm = MaterialAlertDialogBuilder(activity)
+  local builder = MaterialAlertDialogBuilder(activity)
     .setTitle(title)
     .setView(dialogView)
-    .setPositiveButton(S.ai_allow, function()
+    .setNegativeButton(S.ai_deny, denyOnce)
+  if not scope or validFile then
+    builder.setPositiveButton(scope and title or S.ai_allow, function()
       if decided then return end
+      -- A file that appeared while the dialog was open needs an explicit
+      -- overwrite confirmation rather than the original create action.
+      local targetChanged = scope and not ProjectContext.isCurrent(scope, "exact")
+      if scope and not targetChanged and toolName == "create_file" and title ~= S.ai_overwrite_file then
+        local _, _, kind = AgentChat.describeFileTarget(args.path, scope)
+        targetChanged = kind == "file"
+      end
+      if targetChanged then
+        print(S.ai_file_target_changed)
+        denyOnce()
+        return
+      end
       decided = true
       activeToolConfirm = nil
       if onAllow then onAllow() end
     end)
-    .setNegativeButton(S.ai_deny, function()
-      denyOnce()
-    end)
-    .show()
+  end
+  local confirm = builder.show()
   activeToolConfirm = confirm
   confirm.setOnCancelListener(function() denyOnce() end)
 end
@@ -1014,7 +1066,7 @@ local function ensureConversation()
   local created = AgentChat.createConversation()
   if not created then return false end
   Session.beginCreated(created, projectPath)
-  if views.aiTitle then views.aiTitle.setText(S.ai_new_conv) end
+  if views.aiTitle then views.aiTitle.setText(S.ai_new_conv); updateProjectLabel() end
   return true
 end
 
@@ -1036,7 +1088,9 @@ loadHistory = function(resetTurnHistory)
       AgentTurn.invalidate()
     end
     unsavedHistory = nil
-    editingMessageIndex = nil
+    editingMessage = nil
+    expandedTools, contextUsage, composerNotice = {}, nil, nil
+    skipContext, followLatest = false, true
     Session.resetTurns()
     if AgentChat.clearActiveSkill then AgentChat.clearActiveSkill() end
   end
@@ -1060,15 +1114,15 @@ loadHistory = function(resetTurnHistory)
     local repaired = Session.closeInterruptedTools(S.ai_tool_result_unconfirmed)
     -- 上次会话的任务可能被应用退出打断：注入提示并清除标记。
     if conv.running then
-      messages()[#messages() + 1] = { role = "assistant", content = S.ai_task_interrupted }
+      messages()[#messages() + 1] = { role = "assistant", content = S.ai_task_interrupted, local_notice = true }
     end
     if repaired or conv.running then
       pcall(saveHistory, { running = false })
     end
     Session.syncHadMessages()
   end
-  if updateProjectLabel then updateProjectLabel() end
   if views.aiTitle and conv then views.aiTitle.setText(convName(conv)) end
+  updateProjectLabel()
   updatePlanStrip()
   renderCards(not Session.loaded())
   return #messages()
@@ -1087,131 +1141,133 @@ renderCards = function(isDraft)
     activeStream = AgentTurn.activeStream(),
     subtask = SubagentRunner.isRunning() and SubagentRunner.progressInfo() or nil,
     welcome = welcomeData,
+    expandedTools = expandedTools,
+    actionsEnabled = not AgentTurn.isActive() and not waitingForFile(),
+    isToolError = isToolError,
   })
   currentVisualCards = cards
   if chatAdapter then
     chatAdapter.submitMessages(cards)
   end
   scrollDown()
+  updateComposer()
 
   -- 子代理仍在运行时恢复实时卡片；已完成的清除（结果气泡已由卡片流统一呈现）
   BubbleRenderer.syncSubtask(SubagentRunner.isRunning() and SubagentRunner.progressInfo() or nil)
 end
 
--- ─── 发送消息核心 ──
+-- ─── 发送消息 ──
 
-addRequestErrorBubble = function(err, messageIndex)
+local function dispatchUserTurn(text)
+  local context = not skipContext and AgentChat.buildContext() or ""
+  local request = context ~= "" and (context .. "\n\n用户问题: " .. text) or text
+  skipContext, followLatest, composerNotice = false, true, nil
+  updateContextChip()
+  AgentTurn.bumpGeneration()
+  AgentTurn.send(false, request)
   refreshMessageList()
 end
 
--- ─── 发送消息 ──
-
 sendMessage = function()
-  if AgentTurn.isActive() then return end
+  if AgentTurn.isActive() or waitingForFile() then return end
 
   local input = views.msgInput
   if not input then return end
 
-  local text = input.text:match("^%s*(.-)%s*$")
+  local text = tostring(input.text):match("^%s*(.-)%s*$")
   if text == "" then return end
-  -- 草稿没有 id，不能在清空输入框之后再发现创建失败。
-  if not ensureConversation() then return end
+  if not AgentChat.hasApiKey() then showModelPicker(); return end
+  if not ensureConversation() then
+    composerNotice = S.ai_chat_history_save_failed
+    updateComposer()
+    return
+  end
 
-  input.setText("")
-
+  local original, candidate = messages(), {}
+  local originalCheckpoint, originalDirty = Session.checkpoint(), unsavedHistory
+  for _, msg in ipairs(original) do
+    if msg == editingMessage then break end
+    candidate[#candidate + 1] = msg
+  end
+  candidate[#candidate + 1] = { role = "user", content = text }
+  Session.setMessages(candidate)
   local skill = AgentChat.selectSkill(text)
-
-  for _, message in ipairs(messages()) do
-    if message.role == "user" then message.request_error = nil end
-  end
-
-  local editedIndex = editingMessageIndex
-  editingMessageIndex = nil
-  if editedIndex and messages()[editedIndex] and messages()[editedIndex].role == "user" then
-    messages()[editedIndex].content = text
-    messages()[editedIndex].request_error = nil
-    for index = #messages(), editedIndex + 1, -1 do table.remove(messages(), index) end
-    refreshMessageList()
-  else
-    messages()[#messages() + 1] = { role = "user", content = text }
-    refreshMessageList()
-  end
+  local updates
   if skill then
     local conv = AgentChat.getCurrentConv()
     local skills = conv and conv.skills or {}
     skills[skill.name] = true
-    saveHistory({ skills = skills })
-  else
-    saveHistory()
+    updates = { skills = skills }
   end
-  Session.clearRedo()
-
-  if not AgentChat.hasApiKey() then
-    messages()[#messages() + 1] = { role = "assistant", content = S.ai_need_config }
-    refreshMessageList()
+  if not saveHistory(updates) then
+    Session.setMessages(original)
+    Session.setCheckpoint(originalCheckpoint)
+    unsavedHistory = originalDirty
+    AgentChat.restoreSkillFromConv(AgentChat.getCurrentConv())
+    composerNotice = S.ai_chat_history_save_failed
+    updateComposer()
     return
   end
-
-  -- 构建上下文（用户可通过上下文 chip 本次跳过）
-  local context = AgentChat.buildContext()
-  local userMsg = text
-  if not skipContext and context ~= "" then
-    userMsg = context .. "\n\n用户问题: " .. text
-  end
-  -- “本次”语义：无论是否跳过，发送后复位
-  if skipContext then
-    skipContext = false
-    updateContextChip()
-  end
-
-  -- 编辑器上下文只加入请求副本，不写入持久化会话；超预算时先压缩历史。
-  AgentTurn.bumpGeneration()
-  AgentTurn.send(false, userMsg)
+  unsavedHistory = nil
+  editingMessage = nil
+  Session.clearRedo()
+  input.setText("")
+  dispatchUserTurn(text)
 end
 
---- 最新一轮“重新生成”：撤销整轮后用原文本重发（上下文按当前编辑器重建）
-regenerateLastTurn = function()
-  if AgentTurn.isActive() then return false end
-  local lastUser
-  for i = #messages(), 1, -1 do
-    if messages()[i].role == "user" then lastUser = messages()[i]; break end
-  end
-  if not lastUser then return false end
-  if not undoLastTurn() then return false end
-  local text = tostring(lastUser.content or "")
-  messages()[#messages() + 1] = { role = "user", content = text }
-  refreshMessageList()
-  Session.clearRedo()
-  saveHistory()
-  if not AgentChat.hasApiKey() then
-    messages()[#messages() + 1] = { role = "assistant", content = S.ai_need_config }
-    refreshMessageList()
+--- Only the latest completed reply can replace its own turn. File history is independent.
+regenerateLastTurn = function(reply)
+  if AgentTurn.isActive() or waitingForFile() then return false end
+  local replyIndex, userIndex = MessageItemFlattener.regeneratableIndex(messages())
+  if not replyIndex or messages()[replyIndex] ~= reply then return false end
+  if not AgentChat.hasApiKey() then showModelPicker(); return false end
+
+  local function regenerate()
+    if AgentTurn.isActive() or waitingForFile() then return false end
+    local original = messages()
+    local latest, user = MessageItemFlattener.regeneratableIndex(original)
+    if not latest or original[latest] ~= reply or not AgentChat.hasApiKey() then return false end
+    local checkpoint, dirty = Session.checkpoint(), unsavedHistory
+    local text = tostring(original[user].content or "")
+    local shortened = {}
+    for index = 1, user do shortened[index] = original[index] end
+    Session.setMessages(shortened)
+    if not saveHistory() then
+      Session.setMessages(original)
+      Session.setCheckpoint(checkpoint)
+      unsavedHistory = dirty
+      composerNotice = S.ai_chat_history_save_failed
+      updateComposer()
+      return false
+    end
+    unsavedHistory = nil
+    Session.clearRedo()
+    dispatchUserTurn(text)
     return true
   end
-  local context = AgentChat.buildContext()
-  local userMsg = text
-  if not skipContext and context ~= "" then
-    userMsg = context .. "\n\n用户问题: " .. text
+
+  for index = userIndex + 1, replyIndex - 1 do
+    if messages()[index].role == "tool" then
+      MaterialAlertDialogBuilder(activity)
+        .setTitle(S.ai_regenerate)
+        .setMessage(S.ai_regenerate_tools_hint)
+        .setPositiveButton(S.ai_regenerate, regenerate)
+        .setNegativeButton(S.ai_cancel, nil).show()
+      return true
+    end
   end
-  if skipContext then
-    skipContext = false
-    updateContextChip()
-  end
-  AgentTurn.bumpGeneration()
-  AgentTurn.send(false, userMsg)
-  return true
+  return regenerate()
 end
 
 --- 编辑重发：把该用户消息回填输入框并进入编辑态（发送时原地替换并截断后续）
 editUserMessage = function(stateMessage)
-  if AgentTurn.isActive() then return end
-  local index
-  for i, msg in ipairs(messages()) do
-    if msg == stateMessage then index = i; break end
-  end
-  if not index or not views.msgInput then return end
-  editingMessageIndex = index
+  if AgentTurn.isActive() or waitingForFile() or not views.msgInput then return end
+  local index = MessageItemFlattener.latestUserIndex(messages())
+  if not index or messages()[index] ~= stateMessage then return end
+  editingMessage = stateMessage
+  composerNotice = nil
   views.msgInput.setText(tostring(stateMessage.content or ""))
+  updateComposer()
   pcall(function() views.msgInput.requestFocus() end)
 end
 
@@ -1227,44 +1283,52 @@ showSettings = SettingsUi.showSettings
 
 -- 统一的会话切换序列（面板内列表、首屏 chips 与对外 openConversation 共用）
 local function switchToConversation(conv)
-  editingMessageIndex = nil -- 强制清空编辑状态，防止跨会话截断
-  saveHistory()
+  if Session.loaded() and Session.id() == conv.id and Session.projectPath() == AgentChat.getCurrentProjectPath() then
+    return true
+  end
+  if waitingForFile() then print(S.ai_file_result_pending); return false end
+  if Session.loaded() and not saveHistory() then
+    composerNotice = S.ai_chat_history_save_failed
+    updateComposer()
+    return false
+  end
+  if not AgentChat.setCurrentConv(conv.id) then
+    composerNotice = S.ai_conv_open_failed
+    updateComposer()
+    return false
+  end
   AgentTurn.invalidate()
-  AgentChat.setCurrentConv(conv.id)
   Session.beginSwitch(conv.id, AgentChat.getCurrentProjectPath())
   loadHistory(true)
-  if views.aiTitle then views.aiTitle.setText(convName(conv)) end
-  if updateProjectLabel then updateProjectLabel() end
+  updateContextChip()
+  if views.msgInput then views.msgInput.setText("") end
+  return true
 end
 
 -- 新会话先只留在内存里。第一条消息发出时才创建记录，避免列表里堆未命名空会话。
-local function newConversation()
-  editingMessageIndex = nil -- 强制清空编辑状态
-  saveHistory()
+newConversation = function()
+  if waitingForFile() then print(S.ai_file_result_pending); return false end
+  if Session.loaded() and not saveHistory() then
+    composerNotice = S.ai_chat_history_save_failed
+    updateComposer()
+    return false
+  end
   AgentTurn.invalidate()
+  editingMessage, contextUsage, composerNotice, expandedTools = nil, nil, nil, {}
+  skipContext, followLatest = false, true
   Session.beginDraft(AgentChat.getCurrentProjectPath())
   TodoManager.set(nil)
   if views.aiTitle then views.aiTitle.setText(S.ai_new_conv) end
   if updateProjectLabel then updateProjectLabel() end
   updatePlanStrip()
+  if views.msgInput then views.msgInput.setText("") end
+  updateContextChip()
   renderCards(true)
+  return true
 end
 
 local ConvUi = require("mods.agent.ConvUi")
 showConvList = ConvUi.showConvList
-showConvManager = ConvUi.showConvManager
-
-local function clearChat()
-  AgentTurn.invalidate()
-  local conversationId = Session.id()
-  local sameProject = Session.loaded() and conversationId and conversationId ~= ""
-      and Session.projectPath() == AgentChat.getCurrentProjectPath()
-  Session.clearMessages()
-  if sameProject and AgentChat.clearConversation then
-    AgentChat.clearConversation(conversationId)
-  end
-  refreshMessageList()
-end
 
 -- ─── 展开 BottomSheet ──
 
@@ -1312,12 +1376,15 @@ end
 -- ─── 显示聊天面板 ──
 
 function _M.show(startDraft)
+  if startDraft and waitingForFile() then print(S.ai_file_result_pending); return false end
   if dialog and dialog.isShowing() then
     saveHistory()
     dialog.dismiss()
   end
 
   views = {}
+  followLatest, scrollQueued, alignTail = true, false, false
+  editingMessage = nil
   local content = loadlayout(res.layout.ai_chat_panel, views)
   -- The input type can reset the line limit when it changes the multiline mode.
   if views.msgInput then views.msgInput.setMaxLines(4) end
@@ -1334,12 +1401,12 @@ function _M.show(startDraft)
   end)
 
   -- 初始化 RecyclerView 适配器（真机环境加载，单测环境自动降级）
+  local detachScroll
   pcall(function()
     if views.msgRecycler and not chatAdapter then
       local RecyclerView = luajava.bindClass("androidx.recyclerview.widget.RecyclerView")
       local LinearLayoutManager = luajava.bindClass("androidx.recyclerview.widget.LinearLayoutManager")
       local AgentChatAdapter = luajava.bindClass("com.nekolaska.agent.adapter.AgentChatAdapter")
-      local SimpleItemAnimator = luajava.bindClass("androidx.recyclerview.widget.SimpleItemAnimator")
 
       local layoutManager = LinearLayoutManager(activity)
       views.msgRecycler.setLayoutManager(layoutManager)
@@ -1376,9 +1443,11 @@ function _M.show(startDraft)
           if vt == 0 then
             cardView = BubbleRenderer.createMessageView("user", item.content, item.message, { isLastUser = item.isLastUser })
           elseif vt == 1 then
-            cardView = BubbleRenderer.createMessageView("assistant", item.content, item.message, { isLastAssistant = item.isLastAssistant })
+            cardView = BubbleRenderer.createMessageView("assistant", item.content, item.message,
+              { isLastAssistant = item.isLastAssistant, canContinue = item.isLastUser })
           elseif vt == 2 then
-            cardView = BubbleRenderer.createToolView(item.toolName, item.args or {}, item.result, item.toolOk, item.fileResult)
+            cardView = BubbleRenderer.createToolView(item.toolName, item.args or {}, item.result, item.toolOk,
+              item.fileResult, item.text, item.message)
           elseif vt == 4 then
             -- 流式动态卡片
             local streamViews = {}
@@ -1409,7 +1478,7 @@ function _M.show(startDraft)
             local compresses = item.errorKind == "context_overflow"
               or (item.errorKind == nil and (lowerError:find("context", 1, true)
                 or lowerError:find("token", 1, true) or lowerError:find("too large", 1, true)))
-            if opensSettings then action = S.ai_open_settings
+            if opensSettings then action = S.ai_manage_model
             elseif compresses then action = S.ai_compress_retry end
 
             local errViews = {}
@@ -1435,7 +1504,9 @@ function _M.show(startDraft)
                 },
                 {
                   LinearLayout,
-                  orientation = "horizontal",
+                  orientation = "vertical",
+                  visibility = item.isLastUser and VISIBLE or GONE,
+                  layout_width = "match", layout_height = "wrap",
                   layout_marginTop = "8dp",
                   {
                     MaterialButton,
@@ -1451,7 +1522,6 @@ function _M.show(startDraft)
                     id = "editButton",
                     text = S.ai_edit_request,
                     layout_width = "wrap",
-                    layout_marginLeft = "8dp",
                     textSize = "12sp",
                     BackgroundTintList = ColorStateList.valueOf(0),
                     textColor = ColorOnErrorContainer,
@@ -1461,16 +1531,19 @@ function _M.show(startDraft)
             }, errViews)
 
             errViews.recoverButton.onClick = function()
-              if AgentTurn.isActive() then return end
+              if AgentTurn.isActive() or waitingForFile() then return end
               local message = messages()[item.messageIndex]
-              if not message or message.role ~= "user" or not message.request_error then
+              if message ~= item.message or item.messageIndex ~= MessageItemFlattener.latestUserIndex(messages())
+                  or not message.request_error then
                 print(S.ai_request_expired)
                 return
               end
               if opensSettings then
-                showSettings()
+                showModelManager()
                 return
               end
+              if not AgentChat.hasApiKey() then showModelPicker(); return end
+              followLatest, composerNotice = true, nil
               local retryPayload = AgentTurn.retryPayloadFor(message)
               if compresses then
                 AgentTurn.compressAndRetry(retryPayload)
@@ -1480,17 +1553,8 @@ function _M.show(startDraft)
             end
 
             errViews.editButton.onClick = function()
-              if AgentTurn.isActive() then return end
-              local message = messages()[item.messageIndex]
-              if not message or message.role ~= "user" then return end
-              editingMessageIndex = item.messageIndex
-              message.request_error = nil
-              message.request_error_kind = nil
-              saveHistory()
-              refreshMessageList()
-              if views.msgInput then
-                views.msgInput.setText(message.content or "")
-                views.msgInput.requestFocus()
+              editUserMessage(item.message)
+              if views.msgInput and editingMessage == item.message then
                 pcall(function()
                   local imm = activity.getSystemService("input_method")
                   if imm then imm.showSoftInput(views.msgInput, 0) end
@@ -1531,6 +1595,20 @@ function _M.show(startDraft)
           elseif vt == 7 then
             -- 子代理实时任务进度卡片
             cardView = BubbleRenderer.createSubtaskView(item.subtask)
+          elseif vt == 8 then
+            cardView = loadlayout({
+              MaterialButton, text = item.title, contentDescription = item.title .. ". " .. item.text,
+              styleAttr = "?attr/borderlessButtonStyle", allCaps = false, gravity = "start|center_vertical",
+              layout_width = "match", layout_height = "wrap", minHeight = "48dp", textSize = "13sp",
+              textColor = (item.failed > 0 or item.unconfirmed > 0) and ColorError or ColorText,
+              icon = res.drawable(item.expanded and "s_up" or "s_down"),
+              iconTint = ColorStateList.valueOf(ColorText), iconSize = dp(18),
+              onClick = function()
+                followLatest = false
+                expandedTools[item.stableId] = not expandedTools[item.stableId] or nil
+                refreshMessageList()
+              end,
+            })
           end
           if cardView then
             itemView.addView(cardView)
@@ -1551,20 +1629,13 @@ function _M.show(startDraft)
       chatAdapter = AgentChatAdapter(activity, delegate)
       views.msgRecycler.setAdapter(chatAdapter)
 
-      -- 监听 RecyclerView 滚动，动态切换“跳到最新”悬浮按钮
-      pcall(function()
-        local listener = luajava.createProxy("androidx.recyclerview.widget.RecyclerView$OnScrollListener", {
-          onScrolled = function(recyclerView, dx, dy)
-            updateJumpLatest(not isNearBottom())
-          end,
-        })
-        views.msgRecycler.addOnScrollListener(listener)
-      end)
+      detachScroll = bindMessageScroll(views.msgRecycler, layoutManager)
     end
   end)
 
   dialog = BottomSheetDialog(activity)
   dialog.setContentView(content)
+  local panel = dialog
   local savedNav = nil
 
   -- 去掉底部间距
@@ -1590,10 +1661,13 @@ function _M.show(startDraft)
 
   -- 关闭面板只保存会话，不取消后台请求；停止按钮和上下文切换负责取消。
   dialog.setOnDismissListener(function()
+    if detachScroll then pcall(detachScroll) end
+    if dialog ~= panel then return end
     saveHistory()
     streamView = {}
     chatAdapter = nil
     views = {}
+    dialog = nil
     if savedNav ~= nil then
       pcall(function()
         activity.getWindow().setNavigationBarColor(savedNav)
@@ -1612,15 +1686,11 @@ function _M.show(startDraft)
   -- 停止按钮
   if views.btnStop then
     views.btnStop.onClick = function()
+      if not AgentTurn.isActive() then return end
       views.btnStop.setEnabled(false)
       -- Keep this generation alive until the cancel callback stores partial text.
       AgentTurn.requestStop()
     end
-  end
-
-  -- 设置按钮
-  if views.btnSettings then
-    views.btnSettings.onClick = function() showSettings() end
   end
 
   -- 模型标签点击切换
@@ -1656,11 +1726,9 @@ function _M.show(startDraft)
     views.ctxChip.onClick = function()
       local context = AgentChat.buildContext()
       if context == "" then return end
-      local preview = context
-      if #preview > 1500 then preview = preview:sub(1, 1500) .. "\n…" end
       MaterialAlertDialogBuilder(activity)
         .setTitle(S.ai_ctx_preview_title)
-        .setMessage(preview)
+        .setMessage(context)
         .setPositiveButton(skipContext and S.ai_ctx_resume or S.ai_ctx_skip, function()
           skipContext = not skipContext
           updateContextChip()
@@ -1670,16 +1738,10 @@ function _M.show(startDraft)
     end
   end
 
-  if views.btnClear then
-    views.btnClear.onClick = function()
-      newConversation()
-    end
-  end
-
   if views.btnJumpLatest then
     views.btnJumpLatest.onClick = function()
       scrollDown(true)
-      updateJumpLatest(false)
+      views.btnJumpLatest.setVisibility(GONE)
     end
   end
 
@@ -1691,18 +1753,18 @@ function _M.show(startDraft)
   end
 
   -- 标题点击切换会话
-  if views.aiTitle then
-    views.aiTitle.setContentDescription(S.ai_cd_switch_conv)
-    views.aiTitle.onClick = function() showConvList() end
-    local conv = AgentChat.getCurrentConv()
-    if conv then views.aiTitle.setText(convName(conv)) end
-  end
+  views.sessionHeader.onClick = function() showConvList() end
   if updateProjectLabel then updateProjectLabel() end
 
   -- 更新模型标签
   updateModelLabel()
 
   if views.msgInput then
+    views.msgInput.addTextChangedListener({
+      beforeTextChanged = function() end,
+      onTextChanged = function() end,
+      afterTextChanged = function() updateComposer() end,
+    })
     pcall(function()
       views.msgInput.setOnEditorActionListener({
         onEditorAction = function(v, actionId, event)
@@ -1720,7 +1782,7 @@ function _M.show(startDraft)
 
   -- 恢复上次会话。显式新建只进入草稿，第一条消息才落盘。
   if startDraft then
-    newConversation()
+    if not newConversation() then loadHistory(false) end
   else
     local keepWorkset = AgentTurn.isActive() or AgentTurn.hasPendingFileResult()
     loadHistory(not keepWorkset)
@@ -1732,14 +1794,8 @@ function _M.show(startDraft)
   end)
   dialog.show()
   expandSheet(dialog, content)
-  if AgentTurn.isActive() then showLoading() end
+  updateComposer()
   AgentTurn.rerenderStream()
-
-  if not AgentChat.hasApiKey() then
-    content.post(function()
-      showModelPicker()
-    end)
-  end
 
   return dialog
 end
@@ -1757,7 +1813,9 @@ function _M.refreshProjectContext()
   loadHistory(true)
   local conv = AgentChat.getCurrentConv()
   if views.aiTitle then views.aiTitle.setText(conv and convName(conv) or S.ai_new_conv) end
-  if updateProjectLabel then updateProjectLabel() end
+  updateProjectLabel()
+  updateContextChip()
+  if views.msgInput then views.msgInput.setText("") end
 end
 
 function _M.saveCurrentConversation()
@@ -1774,12 +1832,19 @@ function _M.openConversation(id)
     if item.id == id then target = item.conversation break end
   end
   if not target then return false end
+  local projectPath = AgentChat.getCurrentProjectPath()
+  if Session.loaded() and Session.id() == id and Session.projectPath() == projectPath then
+    if not isPanelVisible() then _M.show() end
+    return true
+  end
+  if waitingForFile() then print(S.ai_file_result_pending); return false end
   if isPanelVisible() then
-    switchToConversation(target)
+    return switchToConversation(target)
   else
+    if Session.loaded() and not saveHistory() then return false end
+    if not AgentChat.setCurrentConv(target.id) then return false end
     AgentTurn.invalidate()
-    AgentChat.setCurrentConv(target.id)
-    Session.select(target.id, AgentChat.getCurrentProjectPath())
+    Session.beginSwitch(target.id, projectPath)
     _M.show()
   end
   return true
@@ -1823,15 +1888,14 @@ ConvUi.configure({
     -- 只有删除的是当前活跃会话时，才重置当前会话内存状态与视图
     if convId == Session.id() then
       loadHistory(true)
-      if views.aiTitle then
-        local c = AgentChat.getCurrentConv()
-        if c then views.aiTitle.setText(convName(c)) end
-      end
     end
   end,
   onRenamed = function(convId)
     local c = AgentChat.getCurrentConv()
-    if views.aiTitle and c and c.id == convId then views.aiTitle.setText(convName(c)) end
+    if views.aiTitle and c and c.id == convId then
+      views.aiTitle.setText(convName(c))
+      updateProjectLabel()
+    end
   end,
 })
 
@@ -1858,9 +1922,9 @@ SubagentRunner.configure({
 })
 
 AgentTurn.configure({
-  showViews = showLoadingViews,
-  hideViews = hideLoadingViews,
-  setLoadingStatusView = setLoadingStatusView,
+  showViews = function() composerNotice = nil; updateComposer() end,
+  hideViews = function() updateComposer(); refreshMessageList() end,
+  setLoadingStatusView = function() updateComposer() end,
   isPanelVisible = isPanelVisible,
   scrollDown = scrollDown,
   updateContextUsage = updateContextUsage,
@@ -1878,10 +1942,13 @@ AgentTurn.configure({
     if Session.loaded() then saveHistory({ running = running == true }) end
   end,
   onRequestError = function(err)
+    local latest = MessageItemFlattener.latestUserIndex(messages())
+    if not latest or not messages()[latest].request_error then
+      composerNotice = tostring(err or S.ai_context_preparation_failed)
+    end
     if not isRefreshing then
       refreshMessageList()
     end
-    print(tostring(err or "请求失败"))
   end,
   onStreamChanged = function(streamState)
       if not streamState then
@@ -1895,11 +1962,7 @@ AgentTurn.configure({
 
       -- Update the adapter's source of truth, not a possibly recycled TextView.
       if chatAdapter and chatAdapter.updateStreamingText(streamState.id, streamState.text or "") then
-        local now = (os.clock and os.clock()) or os.time()
-        if not streamView.lastScroll or (now - streamView.lastScroll) >= 0.1 then
-          streamView.lastScroll = now
-          scrollDown()
-        end
+        scrollDown()
       else
         refreshMessageList()
       end

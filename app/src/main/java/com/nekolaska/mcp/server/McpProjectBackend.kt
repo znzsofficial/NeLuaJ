@@ -66,7 +66,7 @@ class McpProjectBackend(
         add("server_info", "Connection capabilities; call project_info to obtain the explicitly authorized project handle.", emptyMap(), emptyList())
         add("project_info", "Get this connection's authorized project and opaque projectHandle.", emptyMap(), emptyList())
         addSchema("search_docs", "Find NeLuaJ+ documentation bundled in the installed app. Search titles, catalog keywords, headings and section text; omit query to browse. Pass a hit's docId, language and section.id to read_doc. No projectHandle needed.", searchDocsSchema())
-        addSchema("read_doc", "Read a bundled NeLuaJ+ documentation section by docId from search_docs. Omit section to get the first section and its outline. Follow nextOffset within a section or nextSection after finishing it. No projectHandle needed.", readDocSchema())
+        addSchema("read_doc", "Read a bundled NeLuaJ+ documentation section by docId from search_docs. Omit section for the first section and its outline. Follow nextOffset or nextSection to continue and relatedDocs for linked bundled articles. No projectHandle needed.", readDocSchema())
         add("list_files", "List one directory, with bounded offset pagination. Paths are project-relative.", path + mapOf("offset" to "integer", "limit" to "integer"), listOf("projectHandle"))
         addSchema("read_file", "Read one path and its whole-file SHA-256 version. Use format=text or an inclusive line range for compact UTF-8 reads, or format=base64 for binary. Missing paths return a version for conditional creation.", readSchema(withHandle = true))
         val batch = inputSchema(handle + ("files" to "array"), listOf("projectHandle", "files"))

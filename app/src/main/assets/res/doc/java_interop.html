@@ -14,7 +14,7 @@
 
       <h2>调用特点</h2>
       <ul>
-        <li>Java 数组、List、Map 的下标遵循 Java 规则，从 <code>0</code> 开始；Lua table 的数组部分仍从 <code>1</code> 开始。</li>
+        <li>Java 数组和 List 的下标从 <code>0</code> 开始，Map 按键访问；Lua table 的数组部分从 <code>1</code> 开始。</li>
         <li>Java/Kotlin 方法使用点调用，例如 <code>view.setText(&quot;hello&quot;)</code>。冒号调用会将接收者作为首个 Java 参数，因而具有不同的参数数量语义。</li>
         <li>普通调用带有自动重载选择；<code>luajava.constructor()</code> 与 <code>luajava.method()</code> 提供对应的精确签名入口，适用于 <code>nil</code>、数值宽度、数组或相近接口类型等场景。</li>
       </ul>
@@ -55,6 +55,7 @@ local javaMap = luajava.toMap({name = "Lua", version = 1})
 print(javaList[0], javaMap["name"])
 
 -- 创建 Java 数组
+local Integer = luajava.bindClass("java.lang.Integer")
 local a = int[10]
 local b = int{1, 2, 3}
 local c = Integer[10]
@@ -195,9 +196,9 @@ local text = textView.getText()
 text = textView.text
 
 -- isXxx 简写
-textView.isActivated()
+local activated = textView.isActivated()
 -- 可写作
-textView.Activated
+activated = textView.Activated
 
 -- 批量设置属性
 local Button = luajava.bindClass("android.widget.Button")
@@ -241,15 +242,17 @@ end
       <p>Kotlin 的 <code>object</code> 与 companion object 在 JVM 上分别会生成 <code>INSTANCE</code> 与 <code>Companion</code> 字段。可以直接读这些字段，也可以用下面的函数取得。</p>
       <pre><code class="language-lua">-- Kotlin object
 local LuaFileUtil = luajava.kotlinObject("com.nekolaska.io.LuaFileUtil")
-LuaFileUtil.writeOrCreate(path, content)
+print(LuaFileUtil.isEmpty(activity.getLuaDir()))
 
 -- Kotlin companion object
-local Tool = luajava.kotlinCompanion("com.example.Tool")
-Tool.run()
+local File = luajava.bindClass("java.io.File")
+local pageName = File(activity.getLuaPath()).getName()
+local companion = luajava.kotlinCompanion("com.androlua.LuaActivity")
+print(companion.getActivity(pageName))
 
 -- companion 内标注 @JvmStatic 的方法可直接通过类调用
-local ToolClass = luajava.bindClass("com.example.Tool")
-ToolClass.runStatic()
+local LuaActivity = luajava.bindClass("com.androlua.LuaActivity")
+print(LuaActivity.getActivity(pageName))
 </code></pre>
       <p>Java 和 Kotlin 成员均使用点调用 <code>object.method(...)</code>。Kotlin 默认参数不会自动生成 Java 重载；<code>@JvmOverloads</code> 会生成可从 Lua 调用的重载，而未生成重载的方法以完整 Java 参数签名出现。</p>
 
@@ -302,6 +305,8 @@ local putExtra = luajava.method(intent, "putExtra", {String, StringArray})
 putExtra("names", String.array({"one", "two"}))
 
 -- 独立 iterator：数组、Map、Iterable、Iterator 与 Kotlin Sequence
+local javaSet = luajava.toSet({"one", "two"})
+local javaMap = luajava.toMap({name = "Lua", version = 1})
 for index, value in luajava.iterate(javaSet) do
   print(index, value) -- index 从 0 开始
 end

@@ -360,6 +360,16 @@ return {
             settingItem("MinimapCodeAlphaItem", res.string.minimap_code_alpha, res.string.minimap_code_alpha_desc, "article")
         ),
 
+        -- ── 调试 ──
+        sectionTitle(res.string.debug, "bug_report"),
+        card(
+            settingItem("RunKeyModeItem", res.string.run_key_mode, res.string.run_key_mode_desc, "play"),
+            divider(),
+            settingItem("RunWindowModeItem", res.string.run_window_mode, res.string.run_window_mode_desc, "dashboard"),
+            divider(),
+            settingItem("CustomApp", res.string.debug_app, res.string.settings_debug_app_summary, "android_studio")
+        ),
+
         sectionTitle(res.string.editor_highlight_color, "format"),
         card(
             colorItem("BaseWord", res.string.hl_baseword, nil, "code"),
@@ -401,16 +411,6 @@ return {
             colorItem("MinimapMask", res.string.minimap_mask_desc, nil, "article"),
             divider(),
             colorItem("MinimapBg", res.string.minimap_bg_desc, nil, "article")
-        ),
-
-        -- ── 调试 ──
-        sectionTitle(res.string.debug, "bug_report"),
-        card(
-            settingItem("RunKeyModeItem", res.string.run_key_mode, res.string.run_key_mode_desc, "play"),
-            divider(),
-            settingItem("RunWindowModeItem", res.string.run_window_mode, res.string.run_window_mode_desc, "dashboard"),
-            divider(),
-            settingItem("CustomApp", res.string.debug_app, "设置外部调试应用包名", "android_studio")
         ),
 
         -- ── 关于 ──

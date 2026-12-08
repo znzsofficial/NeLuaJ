@@ -1,331 +1,240 @@
 ---@diagnostic disable: undefined-global
-return function()
-  local Snackbar = bindClass "com.google.android.material.snackbar.Snackbar"
+local EditorUtil = require "mods.utils.EditorUtil"
+local Session = require "mods.editor.EditorSession"
+local Pattern = bindClass "java.util.regex.Pattern"
+local JString = bindClass "java.lang.String"
+local Character = bindClass "java.lang.Character"
+-- The bridge can otherwise choose the char overload for a Lua number.
+local isLetterOrDigit = luajava.method(Character, "isLetterOrDigit", { "int" })
+local characterType = luajava.method(Character, "getType", { "int" })
+
+local M = {}
+local cache
+local matchCase, wholeWord = false, false
+local VISIBLE, GONE = 0, 8
+local MAX_DOCUMENT_UNITS = 1572864
+
+local wordTypes = {
+  [Character.NON_SPACING_MARK] = true,
+  [Character.COMBINING_SPACING_MARK] = true,
+  [Character.ENCLOSING_MARK] = true,
+  [Character.LETTER_NUMBER] = true,
+  [Character.OTHER_NUMBER] = true,
+  [Character.CONNECTOR_PUNCTUATION] = true,
+}
+
+local function isWord(codePoint)
+  return isLetterOrDigit(codePoint) or codePoint == 0x200C or codePoint == 0x200D
+    or wordTypes[characterType(codePoint)] == true
+end
+
+local function findMatches(text, keyword, matchCase, wholeWord)
+  local expression = Pattern.quote(keyword)
+  -- A rejected candidate must not hide an overlapping, valid whole-word match.
+  -- Check boundaries on code points: a regex lookbehind can split a surrogate pair.
+  local source = wholeWord and JString(text) or nil
+  local size = wholeWord and source.length() or 0
+  local group = wholeWord and 1 or 0
+  if wholeWord then expression = "(?=(" .. expression .. "))" end
+  local flags = matchCase and 0 or (Pattern.CASE_INSENSITIVE + Pattern.UNICODE_CASE)
+  local matcher = Pattern.compile(expression, flags).matcher(text)
+  local starts, ends = {}, {}
+  local acceptedEnd = 0
+  -- Both the matcher and LuaEditor use UTF-16 offsets.
+  while matcher.find() do
+    local start, finish = matcher.start(group), matcher["end"](group)
+    if not wholeWord or (start >= acceptedEnd
+        and (start == 0 or not isWord(source.codePointBefore(start)))
+        and (finish == size or not isWord(source.codePointAt(finish)))) then
+      local index = #starts + 1
+      starts[index], ends[index] = start, finish
+      acceptedEnd = finish
+    end
+  end
+  return starts, ends
+end
+
+local function atOrAfter(starts, offset)
+  local low, high = 1, #starts + 1
+  while low < high do
+    local middle = math.floor((low + high) / 2)
+    if starts[middle] < offset then low = middle + 1 else high = middle end
+  end
+  return low
+end
+
+local function selectedMatch(scan)
+  local start, finish = mLuaEditor.getSelectionStart(), mLuaEditor.getSelectionEnd()
+  local index = atOrAfter(scan.starts, start)
+  if scan.starts[index] == start and scan.ends[index] == finish then return index end
+end
+
+local function updateCount(scan)
+  local count = scan and #scan.starts or 0
+  local index = scan and selectedMatch(scan) or 0
+  local label = string.format("%d/%d", index, count)
+  if search_count.text ~= label then search_count.setText(label) end
+end
+
+function M.refresh(text)
+  if mSearch.getVisibility() ~= VISIBLE then return end
+  local keyword = tostring(mSearchEdit.text)
+  if EditorUtil.currentFile() == "" or keyword == "" then
+    cache = nil
+    updateCount()
+    return
+  end
+
+  text = text or EditorUtil.bufferText()
+  local binding = Session.identity(text)
+  if not cache or not Session.isBinding(cache.binding) or cache.binding.bufferRevision ~= binding.bufferRevision
+      or cache.keyword ~= keyword or cache.matchCase ~= matchCase or cache.wholeWord ~= wholeWord then
+    local starts, ends = findMatches(text, keyword, matchCase, wholeWord)
+    cache = { binding = binding, text = text, keyword = keyword, matchCase = matchCase, wholeWord = wholeWord,
+      starts = starts, ends = ends }
+  end
+  updateCount(cache)
+  return cache
+end
+
+function M.clear()
+  cache = nil
+end
+
+local function snack(message)
+  require("activities.main.Actions").snack(message)
+end
+
+local function matchesForAction()
+  if EditorUtil.currentFile() == "" then
+    snack(res.string.no_file)
+  elseif tostring(mSearchEdit.text) == "" then
+    snack(res.string.search_empty)
+  else
+    local scan = M.refresh()
+    if scan and #scan.starts > 0 then return scan end
+    snack(res.string.search_no_result)
+  end
+end
+
+local function move(direction)
+  local scan = matchesForAction()
+  if not scan then return end
+  local index = selectedMatch(scan)
+  if index then
+    index = index + direction
+  elseif direction == 1 then
+    index = atOrAfter(scan.starts, mLuaEditor.getSelectionStart())
+  else
+    index = atOrAfter(scan.starts, mLuaEditor.getSelectionStart()) - 1
+  end
+  index = (index - 1) % #scan.starts + 1
+  local start = scan.starts[index]
+  mLuaEditor.setSelection(start, scan.ends[index] - start)
+  updateCount(scan)
+end
+
+local function replace(all)
+  local scan = matchesForAction()
+  if not scan then return end
+  local starts, ends = scan.starts, scan.ends
+  local first, last = 1, #starts
+  if not all then
+    first = selectedMatch(scan) or atOrAfter(starts, mLuaEditor.getSelectionStart())
+    if first > last then first = 1 end
+    last = first
+  end
+
+  local text = JString(scan.text)
+  local replacement = tostring(mReplaceEdit.text)
+  local replacementLength = JString(replacement).length()
+  local start, finish = starts[first], ends[last]
+  local newSize = text.length()
+  for index = first, last do newSize = newSize + replacementLength - (ends[index] - starts[index]) end
+  -- Reject a bulk expansion before allocating the replacement or changing the document.
+  if newSize > math.max(text.length(), MAX_DOCUMENT_UNITS) then
+    snack(res.string.editor_replace_too_large)
+    return
+  end
+  local parts, cursor = {}, start
+  local caret, delta = mLuaEditor.getSelectionEnd(), 0
+  for index = first, last do
+    local from, to = starts[index], ends[index]
+    if from > cursor then parts[#parts + 1] = tostring(text.substring(cursor, from)) end
+    parts[#parts + 1] = replacement
+    cursor = to
+    if caret >= to then
+      delta = delta + replacementLength - (to - from)
+    elseif caret >= from then
+      delta = delta + replacementLength - (caret - from)
+    end
+  end
+
+  local nextCaret = all and (caret + delta) or (start + replacementLength)
+  local changed, reason = EditorUtil.replaceBufferRange(scan.binding, scan.text, start, finish - start,
+    table.concat(parts), nextCaret)
+  if not changed then
+    M.refresh()
+    snack(reason == "stale" and res.string.editor_search_changed or res.string.editor_replace_failed)
+    return
+  end
+  M.refresh()
+  if all then snack(res.string.search_replaced_n:format(last - first + 1)) end
+end
+
+function M.install()
   local TextWatcher = bindClass "android.text.TextWatcher"
   local KeyEvent = bindClass "android.view.KeyEvent"
   local EditorInfo = bindClass "android.view.inputmethod.EditorInfo"
-  local JString = bindClass "java.lang.String"
-  import "res"
+  local PopupMenu = bindClass "androidx.appcompat.widget.PopupMenu"
 
-  local VISIBLE, GONE = 0, 8
-
-  local state = {
-    keyword = "",
-    results = {}, -- { {start, length}, ... } Java char index
-    index = 0,
-    matchCase = false,
-    wholeWord = false,
-    replaceOpen = false,
-  }
-
-  local function toast(msg)
-    Snackbar.make(coordinatorLayout, msg, Snackbar.LENGTH_SHORT)
-      .setAnchorView(ps_bar)
-      .show()
-  end
-
-  local function hasEditor()
-    return mLuaEditor and mLuaEditor.getVisibility() ~= 4
-  end
-
-  local function isWordChar(c)
-    if c == nil or c < 0 then return false end
-    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
-  end
-
-  ---@return table
-  local function findAll(text, key, matchCase, wholeWord)
-    local out = {}
-    if text == nil or key == nil then return out end
-    local src = tostring(text)
-    local needle = tostring(key)
-    if needle == "" then return out end
-    -- 大文件限制扫描量，避免输入时卡 UI
-    local scan = src
-    if #scan > 4000000 then
-      scan = scan:sub(1, 4000000)
+  search_down.onClick = function() move(1) end
+  search_up.onClick = function() move(-1) end
+  search_replace_all.setContentDescription(res.string.editor_replace_all_in_file)
+  search_replace_all.setTooltipText(res.string.editor_replace_all_in_file)
+  search_close.onClick = function() require("activities.main.Actions").hideSearchBar() end
+  search_replace_one.onClick = function() replace(false) end
+  search_replace_all.onClick = function() replace(true) end
+  search_options.onClick = function(anchor)
+    local popup = PopupMenu(activity, anchor)
+    local menu = popup.getMenu()
+    local replaceOpen = search_replace_row.getVisibility() == VISIBLE
+    menu.add(replaceOpen and res.string.search_hide_replace or res.string.replace).onMenuItemClick = function()
+      search_replace_row.setVisibility(replaceOpen and GONE or VISIBLE)
+      return true
     end
-    local jHay = JString(matchCase and scan or scan:lower())
-    local jNeedle = JString(matchCase and needle or needle:lower())
-    local nlen = jNeedle.length()
-    if nlen == 0 then return out end
-    local jOrig = JString(scan) -- 全词边界用原始字符
-    local from = 0
-    local max = jHay.length()
-    while from <= max - nlen do
-      local idx = jHay.indexOf(jNeedle, from)
-      if idx < 0 then break end
-      local ok = true
-      if wholeWord then
-        local before = idx > 0 and jOrig.charAt(idx - 1) or -1
-        local after = (idx + nlen < jOrig.length()) and jOrig.charAt(idx + nlen) or -1
-        if isWordChar(before) or isWordChar(after) then
-          ok = false
-        end
-      end
-      if ok then
-        out[#out + 1] = { idx, nlen }
-      end
-      from = idx + 1
+    menu.add(res.string.search_match_case).setCheckable(true).setChecked(matchCase).onMenuItemClick = function()
+      matchCase = not matchCase
+      M.refresh()
+      return true
     end
-    return out
-  end
-
-  local function updateCount()
-    if not search_count then return end
-    local n = #state.results
-    if n == 0 then
-      search_count.setText("0/0")
-    else
-      search_count.setText(tostring(state.index) .. "/" .. tostring(n))
+    menu.add(res.string.search_whole_word).setCheckable(true).setChecked(wholeWord).onMenuItemClick = function()
+      wholeWord = not wholeWord
+      M.refresh()
+      return true
     end
-  end
-
-  --- jumpToEditor：仅点上/下一个或替换后跳转；输入时只更新计数，不抢焦点
-  local function selectAt(i, jumpToEditor)
-    if i < 1 or i > #state.results then return end
-    state.index = i
-    if jumpToEditor then
-      local item = state.results[i]
-      pcall(function()
-        mLuaEditor.setSelection(item[1], item[2])
-      end)
-    end
-    updateCount()
-  end
-
-  --- silent：输入过程中 true，只刷新结果列表/计数
-  local function runSearch(keepIndex, silent)
-    if not hasEditor() then
-      state.results = {}
-      state.index = 0
-      updateCount()
-      return
-    end
-    local key = mSearchEdit.text
-    state.keyword = key
-    if key == "" then
-      state.results = {}
-      state.index = 0
-      updateCount()
-      return
-    end
-    state.results = findAll(mLuaEditor.getText(), key, state.matchCase, state.wholeWord)
-    local n = #state.results
-    if n == 0 then
-      state.index = 0
-      updateCount()
-      return
-    end
-    local idx = keepIndex and state.index or 1
-    if not idx or idx < 1 then idx = 1 end
-    if idx > n then idx = n end
-    state.index = idx
-    if not silent then
-      selectAt(idx, true)
-    else
-      updateCount()
-    end
-  end
-
-  local function goNext()
-    if not hasEditor() then
-      toast(res.string.no_file)
-      return
-    end
-    local key = mSearchEdit.text
-    if key == "" then
-      toast(res.string.search_empty)
-      return
-    end
-    if key ~= state.keyword or #state.results == 0 then
-      runSearch(false, false)
-      if #state.results == 0 then
-        toast(res.string.search_no_result)
-      else
-        selectAt(state.index, true)
-      end
-      return
-    end
-    local n = #state.results
-    local next = state.index + 1
-    if next > n then next = 1 end
-    selectAt(next, true)
-  end
-
-  local function goPrev()
-    if not hasEditor() then
-      toast(res.string.no_file)
-      return
-    end
-    local key = mSearchEdit.text
-    if key == "" then
-      toast(res.string.search_empty)
-      return
-    end
-    if key ~= state.keyword or #state.results == 0 then
-      runSearch(false, false)
-      if #state.results == 0 then
-        toast(res.string.search_no_result)
-      else
-        selectAt(state.index, true)
-      end
-      return
-    end
-    local n = #state.results
-    local prev = state.index - 1
-    if prev < 1 then prev = n end
-    selectAt(prev, true)
-  end
-
-  local function replaceOne()
-    if not hasEditor() then
-      toast(res.string.no_file)
-      return
-    end
-    if #state.results == 0 or state.index < 1 then
-      runSearch(false, true)
-      if #state.results == 0 then
-        toast(res.string.search_no_result)
-        return
-      end
-      state.index = 1
-    end
-    local item = state.results[state.index]
-    local repl = mReplaceEdit and mReplaceEdit.text or ""
-    local jFull = JString(tostring(mLuaEditor.getText()))
-    local start = item[1]
-    local len = item[2]
-    local jRepl = JString(repl)
-    local newText = jFull.substring(0, start) .. tostring(jRepl) .. jFull.substring(start + len)
-    mLuaEditor.setText(newText)
-    mLuaEditor.setSelection(start + jRepl.length())
-    runSearch(true, true)
-    if #state.results == 0 then toast(res.string.search_no_result) end
-  end
-
-  local function replaceAll()
-    if not hasEditor() then
-      toast(res.string.no_file)
-      return
-    end
-    local key = mSearchEdit.text
-    if key == "" then
-      toast(res.string.search_empty)
-      return
-    end
-    runSearch(false, true)
-    local n = #state.results
-    if n == 0 then
-      toast(res.string.search_no_result)
-      return
-    end
-    local repl = mReplaceEdit and mReplaceEdit.text or ""
-    local jFull = JString(tostring(mLuaEditor.getText()))
-    local jRepl = JString(repl)
-    for i = n, 1, -1 do
-      local item = state.results[i]
-      local start = item[1]
-      local len = item[2]
-      jFull = JString(jFull.substring(0, start) .. tostring(jRepl) .. jFull.substring(start + len))
-    end
-    mLuaEditor.setText(tostring(jFull))
-    state.results = {}
-    state.index = 0
-    updateCount()
-    toast(string.format(res.string.search_replaced_n, n))
-  end
-
-  local function setOptStyle(btn, on)
-    if not btn then return end
-    pcall(function()
-      btn.setAlpha(on and 1 or 0.5)
-    end)
-  end
-
-  local function toggleReplace()
-    state.replaceOpen = not state.replaceOpen
-    if search_replace_row then
-      search_replace_row.setVisibility(state.replaceOpen and VISIBLE or GONE)
-    end
-    pcall(function()
-      if search_toggle_replace then
-        if state.replaceOpen then
-          search_toggle_replace.setText(res.string.search_hide_replace)
-        else
-          search_toggle_replace.setText(res.string.replace)
-        end
-      end
-    end)
-  end
-
-  if search_down then search_down.onClick = goNext end
-  if search_up then search_up.onClick = goPrev end
-  if search_close then
-    search_close.onClick = function()
-      pcall(function()
-        local Init = package.loaded["activities.main.Init"]
-        if Init and Init.Actions and Init.Actions.hideSearchBar then
-          Init.Actions.hideSearchBar()
-        elseif mSearch then
-          mSearch.setVisibility(GONE)
-        end
-      end)
-    end
-  end
-  if search_clear then
-    search_clear.onClick = function()
+    menu.add(res.string.clear).onMenuItemClick = function()
       mSearchEdit.setText("")
-      state.results = {}
-      state.index = 0
-      state.keyword = ""
-      updateCount()
       mSearchEdit.requestFocus()
+      return true
     end
-  end
-  if search_replace_one then search_replace_one.onClick = replaceOne end
-  if search_replace_all then search_replace_all.onClick = replaceAll end
-  if search_toggle_replace then search_toggle_replace.onClick = toggleReplace end
-
-  if search_opt_case then
-    setOptStyle(search_opt_case, state.matchCase)
-    search_opt_case.onClick = function()
-      state.matchCase = not state.matchCase
-      setOptStyle(search_opt_case, state.matchCase)
-      runSearch(false, true)
-    end
-  end
-  if search_opt_word then
-    setOptStyle(search_opt_word, state.wholeWord)
-    search_opt_word.onClick = function()
-      state.wholeWord = not state.wholeWord
-      setOptStyle(search_opt_word, state.wholeWord)
-      runSearch(false, true)
-    end
+    popup.show()
   end
 
-  pcall(function()
-    mSearchEdit.addTextChangedListener(TextWatcher({
-      beforeTextChanged = function() end,
-      onTextChanged = function() end,
-      afterTextChanged = function()
-        -- 输入时只更新匹配数，不跳转编辑器，避免抢焦点
-        runSearch(false, true)
-      end,
-    }))
+  mSearchEdit.addTextChangedListener(TextWatcher({
+    beforeTextChanged = function() end,
+    onTextChanged = function() end,
+    afterTextChanged = function() M.refresh() end,
+  }))
+  mSearchEdit.setOnEditorActionListener(function(_, action, event)
+    if action == EditorInfo.IME_ACTION_SEARCH
+        or (event and event.getAction() == KeyEvent.ACTION_DOWN and event.getKeyCode() == KeyEvent.KEYCODE_ENTER) then
+      move(1)
+      return true
+    end
+    return false
   end)
-
-  pcall(function()
-    mSearchEdit.setOnEditorActionListener(function(v, actionId, event)
-      if actionId == EditorInfo.IME_ACTION_SEARCH
-        or (event and event.getAction() == KeyEvent.ACTION_DOWN
-          and event.getKeyCode() == KeyEvent.KEYCODE_ENTER) then
-        goNext()
-        return true
-      end
-      return false
-    end)
-  end)
-
   updateCount()
 end
+
+return M

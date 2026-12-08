@@ -1,0 +1,21 @@
+return {
+  id = "network_data", version = 1,
+  titleKey = "template_network_data_title", descriptionKey = "template_network_data_description",
+  scenario = "An offline example feed and an explicit HTTPS load with empty, error and retry states.",
+  themeFamilies = { "m3", "dynamic" },
+  defaults = { useInternet = true, debugMode = true },
+  requiredPermissions = { "INTERNET" }, optionalCapabilities = { "debug", "modules" },
+  files = {
+    { source = "main.lua.tpl", path = "main.lua" },
+    { source = "app/request.lua.tpl", path = "app/request.lua" },
+    { source = "app/feed.lua.tpl", path = "app/feed.lua" },
+    { source = "app/state.lua.tpl", path = "app/state.lua" },
+    { source = "app/example.json", path = "app/example.json", raw = true },
+    { source = "res/layout/main.lua.tpl", path = "res/layout/main.lua" },
+    { source = "res/layout/row.lua.tpl", path = "res/layout/row.lua" },
+    { source = "res/string/init.lua", path = "res/string/init.lua" },
+    { source = "res/string/zh.lua", path = "res/string/zh.lua" },
+    { source = "README.md.tpl", path = "README.md" },
+    { source = "templates/shared/screen.lua.tpl", path = "app/screen.lua" },
+  },
+}

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -13,11 +13,11 @@
 <p>NeLuaJ+ 使用 <strong>Material 3 Expressive</strong> (MD3E) 设计规范。本文档介绍如何在 Lua 布局中正确使用 MD3 组件和主题。</p>
 <hr>
 <h2>1. 主题与取色（摘要）</h2>
-<pre><code class="language-lua">-- init.lua
-NeLuaJ_Theme = "Theme_NeLuaJ_Material3_NoActionBar_ActionOverlay"
-
--- main.lua（setContentView 之前）
-activity.dynamicColor()
+<p>在项目的 <code>init.lua</code> 中选择主题：</p>
+<pre><code class="language-lua">NeLuaJ_Theme = "Theme_NeLuaJ_Material3_NoActionBar_ActionOverlay"
+</code></pre>
+<p>需要动态配色时，在 <code>main.lua</code> 中、<code>setContentView</code> 之前调用：</p>
+<pre><code class="language-lua">activity.dynamicColor()
 </code></pre>
 <ul>
 <li>布局颜色：<code>"?attr/colorPrimary"</code></li>
@@ -32,39 +32,42 @@ activity.dynamicColor()
 </nav>
 <hr>
 <h2>2. 常用 MD3 组件</h2>
+<p>以下每段都可单独保存为 <code>res/layout/</code> 下的布局文件，返回的表交给 <code>loadlayout</code>。</p>
 <h3>MaterialToolbar — 顶部工具栏</h3>
 <pre><code class="language-lua">import "com.google.android.material.appbar.MaterialToolbar"
 
-{
+return {
     MaterialToolbar,
     id = "toolbar",
+    title = "示例",
     layout_width = "match",
     layout_height = "?attr/actionBarSize",
     BackgroundColor = "?attr/colorBackground",
 }
 </code></pre>
 <h3>MaterialButton — 按钮</h3>
-<pre><code class="language-lua">import "com.google.android.material.button.MaterialButton"
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.button.MaterialButton"
 
--- 填充按钮（默认）
-{ MaterialButton, text = "确定" }
-
--- 轮廓按钮
-{ MaterialButton, text = "取消",
-  style = "?attr/materialButtonOutlinedStyle" }
-
--- 文字按钮
-{ MaterialButton, text = "跳过",
-  style = "?attr/borderlessButtonStyle" }
+return {
+    LinearLayout,
+    orientation = "vertical",
+    -- 填充按钮（默认）
+    { MaterialButton, text = "确定" },
+    -- 轮廓按钮
+    { MaterialButton, text = "取消", styleAttr = "?attr/materialButtonOutlinedStyle" },
+    -- 文字按钮
+    { MaterialButton, text = "跳过", styleAttr = "?attr/borderlessButtonStyle" },
+}
 </code></pre>
 <h3>MaterialCardView — 卡片</h3>
 <pre><code class="language-lua">import "com.google.android.material.card.MaterialCardView"
+import "android.widget.TextView"
 
-{
+return {
     MaterialCardView,
     layout_width = "match",
     layout_height = "wrap",
-    layout_margin = "8dp",
     radius = "16dp",           -- 专用键 → setRadius（支持 dp）
     strokeWidth = "1dp",
     strokeColor = "?attr/colorOutlineVariant",
@@ -72,20 +75,22 @@ activity.dynamicColor()
     cardElevation = 0,         -- 专用键；MD3 推荐 0
     checkable = false,         -- 可选：可选中卡片
     {
-        -- 卡片内容
-    }
+        TextView,
+        text = "卡片内容",
+        padding = "16dp",
+    },
 }
 </code></pre>
 <h3>TextInputLayout — 输入框</h3>
 <pre><code class="language-lua">import "com.google.android.material.textfield.TextInputLayout"
 import "com.google.android.material.textfield.TextInputEditText"
 
-{
+return {
     TextInputLayout,
     layout_width = "match",
     layout_height = "wrap",
-    Hint = "请输入内容",
-    style = "?attr/textInputOutlinedStyle",  -- 轮廓样式
+    hint = "请输入内容",
+    styleAttr = "?attr/textInputOutlinedStyle",  -- 轮廓样式
     {
         TextInputEditText,
         layout_width = "match",
@@ -94,48 +99,54 @@ import "com.google.android.material.textfield.TextInputEditText"
 }
 </code></pre>
 <h3>MaterialTextView — 文本</h3>
-<pre><code class="language-lua">import "com.google.android.material.textview.MaterialTextView"
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.textview.MaterialTextView"
 
-{ MaterialTextView,
-  text = "标题",
-  textSize = "24sp",
-  textColor = "?attr/colorOnSurface" }
-
-{ MaterialTextView,
-  text = "正文内容",
-  textSize = "14sp",
-  textColor = "?attr/colorOnSurfaceVariant" }
+return {
+    LinearLayout,
+    orientation = "vertical",
+    { MaterialTextView, text = "标题", textSize = "24sp", textColor = "?attr/colorOnSurface" },
+    { MaterialTextView, text = "正文内容", textSize = "14sp", textColor = "?attr/colorOnSurfaceVariant" },
+}
 </code></pre>
 <h3>TabLayout — 标签页</h3>
 <pre><code class="language-lua">import "com.google.android.material.tabs.TabLayout"
 
-{
+return {
     TabLayout,
     id = "tabs",
     layout_width = "match",
     layout_height = "wrap",
-    TabMode = 1,           -- 0=fixed, 1=scrollable, 2=auto
-    TabGravity = 0,        -- 0=fill, 1=center, 2=start
+    TabMode = TabLayout.MODE_FIXED,
+    TabGravity = TabLayout.GRAVITY_FILL,
 }
 </code></pre>
+<p>加载后可用 <code>addTab</code> 添加标签，也可和 ViewPager 配合使用。</p>
 <h3>FloatingActionButton — 浮动按钮</h3>
-<pre><code class="language-lua">import "com.google.android.material.floatingactionbutton.FloatingActionButton"
+<pre><code class="language-lua">import "android.widget.FrameLayout"
+import "com.google.android.material.floatingactionbutton.FloatingActionButton"
 
-{
-    FloatingActionButton,
-    id = "fab",
-    layout_width = "wrap",
-    layout_height = "wrap",
-    layout_gravity = "bottom|end",
-    layout_margin = "16dp",
-    src = "icon.png",
+return {
+    FrameLayout,
+    layout_width = "match",
+    layout_height = "match",
+    {
+        FloatingActionButton,
+        id = "fab",
+        layout_width = "wrap",
+        layout_height = "wrap",
+        layout_gravity = "bottom|end",
+        layout_margin = "16dp",
+        src = "@drawable/add",
+        contentDescription = "添加",
+    },
 }
 </code></pre>
 <h3>Chip / ChipGroup — 标签</h3>
 <pre><code class="language-lua">import "com.google.android.material.chip.Chip"
 import "com.google.android.material.chip.ChipGroup"
 
-{
+return {
     ChipGroup,
     layout_width = "match",
     layout_height = "wrap",
@@ -150,15 +161,18 @@ import "com.google.android.material.chip.ChipGroup"
 <h3>MaterialDivider — 分割线</h3>
 <pre><code class="language-lua">import "com.google.android.material.divider.MaterialDivider"
 
-{ MaterialDivider, layout_width = "match", layout_height = "wrap" }
+return { MaterialDivider, layout_width = "match", layout_height = "wrap" }
 </code></pre>
 <hr>
 <h2>3. 常用布局模式</h2>
 <h3>AppBarLayout + 滚动内容</h3>
+<p>保存为布局文件；加载后再给 <code>list</code> 设置 LayoutManager 和 Adapter（见 <a class="doc-link" href="layout_reference.html">布局表属性参考</a>）。</p>
 <pre><code class="language-lua">import "com.google.android.material.appbar.AppBarLayout"
+import "com.google.android.material.appbar.MaterialToolbar"
 import "androidx.coordinatorlayout.widget.CoordinatorLayout"
+import "androidx.recyclerview.widget.RecyclerView"
 
-{
+return {
     CoordinatorLayout,
     layout_width = "match",
     layout_height = "match",
@@ -177,6 +191,7 @@ import "androidx.coordinatorlayout.widget.CoordinatorLayout"
     },
     {
         RecyclerView,
+        id = "list",
         layout_width = "match",
         layout_height = "match",
         layout_behavior = "@string/appbar_scrolling_view_behavior",
@@ -184,10 +199,12 @@ import "androidx.coordinatorlayout.widget.CoordinatorLayout"
 }
 </code></pre>
 <h3>BottomSheet — 底部弹出</h3>
+<p>在 Activity 的 <code>main.lua</code> 中创建并显示：</p>
 <pre><code class="language-lua">import "com.google.android.material.bottomsheet.BottomSheetDialog"
+import "android.widget.TextView"
 
 local dialog = BottomSheetDialog(activity)
-dialog.setContentView(loadlayout(sheetLayout))
+dialog.setContentView(loadlayout({ TextView, text = "更多操作", padding = "16dp" }))
 dialog.show()
 </code></pre>
 <hr>
@@ -225,5 +242,4 @@ dialog.show()
     </main>
   </body>
 </html>
-
 

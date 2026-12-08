@@ -36,7 +36,7 @@ local function filteredRows(query, category)
   local rows = {}
   for index, group in ipairs(catalog) do
     if category == 0 or category == index then
-      local heading = group.title
+      local heading = category == 0 and group.title or nil
       for _, item in ipairs(group.items) do
         if isMatch(item, group, query) then
           rows[#rows + 1] = { item = item, heading = heading }
@@ -54,7 +54,11 @@ function M.build(title, state)
   local colors, S = this.themeUtil, res.string
   local onSurface, secondary = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
   local cardColor = colors.getColorSurfaceContainer()
+  local attrs = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
+  local ripple = attrs.getResourceId(0, 0)
+  attrs.recycle()
   local hint = S.help_search_hint or catalog.localize("搜索帮助文档", "Search help docs")
+  local allTopics = S.help_category_all or catalog.localize("全部分类", "All topics")
   local header = { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
     paddingLeft = "20dp", paddingRight = "20dp", paddingTop = title and 0 or "8dp" }
   if title then header[#header + 1] = Style.header(title) end
@@ -73,15 +77,20 @@ function M.build(title, state)
     },
   }
   header[#header + 1] = { HorizontalScrollView, id = "categoryStrip", layout_width = "match", layout_height = "wrap",
-    horizontalScrollBarEnabled = false, overScrollMode = 2,
+    horizontalScrollBarEnabled = true, overScrollMode = 2,
     { ChipGroup, id = "categories", layout_width = "wrap", layout_height = "wrap",
       singleLine = true, singleSelection = true, selectionRequired = true, chipSpacingHorizontal = "8dp" },
   }
+  header[#header + 1] = { TextView, id = "docResults", textSize = "14sp", textColor = secondary,
+    accessibilityLiveRegion = 1, paddingTop = "8dp", paddingBottom = "8dp",
+    layout_width = "match", layout_height = "wrap", visibility = 8 }
   header[#header + 1] = { TextView, id = "docEmpty", textSize = "14sp", textColor = secondary,
     text = S.help_no_results or catalog.localize("没有匹配的文档。请更换关键词或分类。",
       "No matching articles. Try a different search or category."),
-    accessibilityLiveRegion = 1, paddingTop = "12dp", paddingBottom = "12dp",
+    accessibilityLiveRegion = 1, paddingTop = "4dp", paddingBottom = "8dp",
     layout_width = "match", layout_height = "wrap", visibility = 8 }
+  header[#header + 1] = UI.button { id = "resetCategory", text = allTopics, variant = "text",
+    props = { visibility = 8 } }
 
   local views = {}
   local list = { RecyclerView, id = "docList", layout_width = "match", clipToPadding = false, paddingBottom = "24dp" }
@@ -96,8 +105,7 @@ function M.build(title, state)
   views.categoryStrip.setId(0x00d2f004) -- Standalone Help restores the horizontal scroll position.
   views.docSearch.setFreezesText(true)
   for index = 0, #catalog do
-    local label = index == 0 and (S.help_category_all or catalog.localize("全部分类", "All topics"))
-      or catalog[index].title
+    local label = index == 0 and allTopics or catalog[index].title
     local chip = loadlayout(UI.choiceChip { text = label }, {})
     -- ChipGroup records the ID when the chip is added. Stable IDs let Android restore checks.
     chip.setId(categoryId + index)
@@ -114,18 +122,15 @@ function M.build(title, state)
   end
 
   local rowLayout = { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
-    layout_marginBottom = "12dp",
     { TextView, id = "section", textSize = "14sp", textStyle = "bold", textColor = secondary,
-      layout_width = "match", layout_height = "wrap", paddingTop = "12dp", paddingBottom = "12dp", visibility = 8 },
-    { Card, id = "docRow", radius = "16dp", cardElevation = 0, strokeWidth = 0,
-      CardBackgroundColor = cardColor, layout_width = "match", layout_height = "wrap",
-      minHeight = "72dp", clickable = true, focusable = true,
-      { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "16dp",
-        { TextView, id = "title", textSize = "16sp", textStyle = "bold", textColor = onSurface,
-          layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
-        { TextView, id = "description", textSize = "13sp", textColor = secondary,
-          layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "6dp" },
-      },
+      layout_width = "match", layout_height = "wrap", paddingTop = "16dp", paddingBottom = "4dp", visibility = 8 },
+    { LinearLayout, id = "docRow", orientation = "vertical", gravity = "center_vertical",
+      layout_width = "match", layout_height = "wrap", backgroundResource = ripple, padding = "8dp",
+      minHeight = "64dp", clickable = true, focusable = true,
+      { TextView, id = "title", textSize = "16sp", textColor = onSurface,
+        layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
+      { TextView, id = "description", textSize = "13sp", textColor = secondary,
+        layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "4dp" },
     },
   }
   local data = {}
@@ -149,7 +154,12 @@ function M.build(title, state)
   local function render()
     local changed = updates.submit(filteredRows(query, category))
     views.clearSearch.setVisibility(query == "" and 8 or 0)
+    local filtering = category ~= 0 or query:find("%S") ~= nil
+    local topic = category ~= 0 and catalog[category].title or allTopics
+    views.docResults.setVisibility(filtering and 0 or 8)
+    views.docResults.setText(filtering and S.help_result_count:format(topic, #data) or "")
     views.docEmpty.setVisibility(#data == 0 and 0 or 8)
+    views.resetCategory.setVisibility(#data == 0 and category ~= 0 and 0 or 8)
     -- Hierarchy restoration applies the saved LayoutManager state after the first render.
     if changed and views.docList.getHeight() > 0 then
       if #data > 0 then views.docList.scrollToPosition(0) end
@@ -174,6 +184,7 @@ function M.build(title, state)
     return true
   end)
   views.clearSearch.onClick = function() views.docSearch.setText("") end
+  views.resetCategory.onClick = function() views.categories.check(categoryId) end
   views.categories.setOnCheckedStateChangeListener(function(_, checked)
     if checked.size() == 0 then return end
     category = checked.get(0) - categoryId
@@ -185,6 +196,7 @@ function M.build(title, state)
     views.docSearch.removeTextChangedListener(watcher)
     views.docSearch.setOnEditorActionListener(nil)
     views.clearSearch.setOnClickListener(nil)
+    views.resetCategory.setOnClickListener(nil)
     views.categories.setOnCheckedStateChangeListener(nil)
     views.docList.setAdapter(nil)
   end

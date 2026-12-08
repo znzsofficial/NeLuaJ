@@ -196,4 +196,105 @@ local function checkSp(node)
 end
 SymbolBarItem.onClick(); CustomApp.onClick()
 for _,node in ipairs(layouts)do checkSp(node) end
+
+do
+  local projectDir = "/Projects/Alpha"
+  local iconExists, canDelete, notification = true, false, nil
+  local lock
+  local oldBindClass = luajava.bindClass
+  luajava.bindClass = function(name)
+    if name == "java.io.File" then return function(path)
+      return {
+        isDirectory = function() return path == projectDir end,
+        isFile = function() return path == projectDir .. "/init.lua" or (path == projectDir .. "/icon.png" and iconExists) end,
+        delete = function()
+          assert(lock == "project-icon" and path == projectDir .. "/icon.png")
+          if canDelete then iconExists = false end
+          return canDelete
+        end,
+      }
+    end end
+    if name == "android.text.TextWatcher" then return function(listener) return listener end end
+    if name == "com.google.android.material.snackbar.Snackbar" then return {
+      make = function(_, message) notification = message return { show = function() end } end,
+    } end
+    return oldBindClass(name)
+  end
+  luajava.kotlinObject = function(name)
+    if name == "com.nekolaska.io.AtomicFile" then return {} end
+    assert(name == "com.nekolaska.io.FileMutationEngine")
+    return {
+      tryAcquire = function(owner) lock = owner return "icon-lock" end,
+      release = function(token) assert(token == "icon-lock") lock = nil end,
+    }
+  end
+  for _, name in ipairs({ "java.io.File", "java.io.ByteArrayOutputStream", "android.content.Intent", "android.app.Activity",
+    "android.graphics.Bitmap", "android.graphics.BitmapFactory", "android.graphics.drawable.ColorDrawable", "android.widget.LinearLayout",
+    "android.content.pm.PermissionInfo", "android.text.TextWatcher", "com.google.android.material.snackbar.Snackbar",
+    "com.google.android.material.dialog.MaterialAlertDialogBuilder", "vinx.material.textfield.MaterialTextField" }) do
+    package.loaded[name] = luajava.bindClass(name)
+  end
+  local savedProject = {
+    ok = true, version = "init-1", diagnostics = {},
+    values = { app_name = "Alpha", package_name = "example.alpha", ver_name = "1.0", ver_code = 1,
+      min_sdk = 26, target_sdk = 36, debug_mode = false, NeLuaJ_Theme = "", user_permission = {} },
+  }
+  local conflict = false
+  package.loaded["mods.bootstrap"] = true
+  package.loaded["mods.utils.SystemBars"] = { apply = function() end }
+  package.loaded["mods.utils.ActivityUtil"] = {}
+  package.loaded["mods.project.InitLuaUtil"] = {
+    open = function() return savedProject end,
+    save = function(path, version, fields)
+      assert(path == projectDir and version == "init-1")
+      if conflict then return { ok = false, code = "busy" } end
+      savedProject.values, savedProject.version, savedProject.changed = fields, "init-2", true
+      return savedProject
+    end,
+  }
+  this.dynamicColor = function() end
+  this.addOnBackPressedCallback = function() end
+  activity.getWindow = function() return { setSoftInputMode = function() end } end
+  setmetatable(activity, { __call = function(_, props)
+    local start = #views
+    loadlayout(props.ContentView)
+    for index = start + 1, #views do
+      local v = views[index]
+      v.setText = function(value)
+        v.text = value
+        local watcher = rawget(v, "watcher")
+        if watcher then watcher.afterTextChanged(value) end
+      end
+      v.getText = function() return rawget(v, "text") or "" end
+      v.setEnabled = function(value) v.enabled = value end
+      v.setChecked = function(value)
+        v.checked = value
+        local listener = rawget(v, "listener")
+        if listener then listener() end
+      end
+      v.setOnCheckedChangeListener = function(listener) v.listener = listener end
+      v.addTextChangedListener = function(watcher) v.watcher = watcher end
+    end
+    return { supportActionBar = function() end }
+  end })
+  res.layout = { project_settings_layout = assert(loadfile(assets .. "res/layout/project_settings_layout.lua"))() }
+  assert(loadfile(assets .. "activities/projectsettings/ProjectSettingsActivity.lua"))(projectDir)
+  onResume()
+  assert(ps_ver_code.layout_width == "match" and ps_target_sdk.layout_width == "match", "long fields stay full width")
+  assert(ps_save_status.text == "project_settings_saved" and ps_save.enabled == false)
+  ps_debug.setChecked(true)
+  assert(ps_save_status.text == "project_settings_unsaved" and ps_save.enabled == true)
+  ps_clear_icon.onClick()
+  assert(iconExists and notification == "project_icon_remove_failed", "a failed delete must not report a cleared icon")
+  canDelete = true
+  ps_clear_icon.onClick()
+  assert(not iconExists and not ps_clear_icon.enabled and notification == "project_icon_cleared")
+  assert(ps_save_status.text == "project_settings_unsaved", "immediate icon edits do not clear init.lua's dirty state")
+  conflict = true
+  ps_save.onClick()
+  assert(ps_save.enabled and ps_debug.checked and notification == "project_init_busy", "a busy save preserves the draft")
+  conflict = false
+  ps_save.onClick()
+  assert(ps_save_status.text == "project_settings_saved" and not ps_save.enabled and savedProject.values.debug_mode)
+end
 print("ALL-PASS")

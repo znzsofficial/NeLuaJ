@@ -6,6 +6,7 @@
 
 - [首页与工程管理（中文）](../app/src/main/assets/res/doc/home_zh.html) / [Home and projects (English)](../app/src/main/assets/res/doc/home_en.html)：创建、打开、搜索、会话、保存失败和改名恢复。
 - [应用内 API 文档完整目录](../app/src/main/assets/res/doc/agent_docs.md)：LuaJ++、Java 互操作、资源、布局、网络和组件。HTML 在应用帮助页或本地浏览器阅读，GitHub 可能仅显示源码。
+- [工程开发约定](../app/src/main/assets/res/doc/project_development.md)：供内置 Agent 与外部 MCP 共用的入口、模块、验证和打包参考。
 - [LuaLayout AI 编写规范](../app/src/main/assets/res/doc/layout_ai.md)：单位、父容器、绑定表与布局检查的边界。
 - 用户 Lua 工程的 APK 打包需要配套 Builder，不等同于构建 IDE 自身；见 [Builder 交接](./BuilderHandoff.md)。
 
@@ -16,7 +17,7 @@
 | 从源码构建 IDE、找 APK、维护版本号 | [BUILDING.md](./BUILDING.md) | 当前构建配方 |
 | 修改前确认兼容性底线和验证范围 | [MAINTENANCE.md](./MAINTENANCE.md) | 维护约束 |
 | 跑 Lua/JVM 测试、添加套件、查宿主桩限制 | [tests/README.md](../tests/README.md) | 测试说明与清单 |
-| 验证首页、返回、主题重建、TalkBack 与分屏 | [HOME_VALIDATION.md](./HOME_VALIDATION.md) | 待执行的设备验收清单，不是通过记录 |
+| 验证首页、返回、主题重建、TalkBack 与分屏 | [HOME_VALIDATION.md](./HOME_VALIDATION.md) | 模拟器记录与剩余设备清单 |
 | 更新内置二进制、核对来源与接管过滤 | [app/libs/README.md](../app/libs/README.md) | JAR 清单、未知来源与更新步骤 |
 
 ## 当前实现
@@ -39,7 +40,7 @@
 
 ## 开发接续
 
-- [发版前收口](./AGENT_REFACTORING_MASTER.md#发版前收口)：创建工程页、布局助手与配套候选包的顺序；[本批候选包联验](./HOME_VALIDATION.md#本批候选包联验)记录设备检查路径。
+- [当前交接：工作台与 Builder](./AGENT_REFACTORING_MASTER.md#工作台与-builder-交接)：两仓状态、候选包以及下一步边界；实测覆盖单列在[模拟器联验记录](./HOME_VALIDATION.md#2026-12-07-工作台与-builder-模拟器联验)。
 - [Agent／MCP 开发接续](./AGENT_REFACTORING_MASTER.md#下一轮接续)：四协议、工具目录、检查点、入站授权及代码阅读工具的当前基线；[下一轮优先项](./AGENT_REFACTORING_MASTER.md#下一轮优先项)记录真机验收范围。
 - MCP 显示失败后仍等待时，按[入站回包](./MCP_SERVER.md#工具失败后助手仍在等待)或[内置 Agent 回合](./TOOL_TASKS.md#内置-agent-的工具与回合状态)的对应入口排查；[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)列出各验收包的构建时间。
 

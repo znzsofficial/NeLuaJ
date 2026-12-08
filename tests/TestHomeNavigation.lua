@@ -16,6 +16,7 @@ activity = { getLuaDir = function() return "/assets" end }
 local nav = require "mods.utils.ActivityUtil"
 local project = "/project # %20"
 local opens, refreshes, failures = 0, 0, {}
+local chatOpens, launchChatFails = 0, false
 local alive, permission, mainExists = true, true, true
 local home = require("activities.home.HomeNavigation").new {
   navigation = nav, alive = function() return alive end,
@@ -24,7 +25,13 @@ local home = require("activities.home.HomeNavigation").new {
   isFile = function(path) return mainExists and path == project .. "/main.lua" end,
   refresh = function() refreshes = refreshes + 1 end,
   open = function(path, entry)
-    assert(path == project and entry == project .. "/main.lua")
+    assert(path == project)
+    if not entry then
+      if launchChatFails then return false end
+      chatOpens = chatOpens + 1
+      return true
+    end
+    assert(entry == project .. "/main.lua")
     opens = opens + 1
     return true
   end,
@@ -64,4 +71,25 @@ assert(home.process(true, p) and opens == 3 and not nav.peekPending(), "ack retr
 nav.setPending("project_created", project)
 alive = false
 assert(not home.process(false) and refreshes == 1 and nav.peekPending())
+alive = true
+assert(home.process(false))
+
+nav.setPending("open_agent_new", project)
+p = nav.peekPending()
+assert(home.process(false) and home.result(p.action, p.payload, p.id) and chatOpens == 1)
+assert(nav.peekPending().token == p.token, "Home must leave the original request for the editor")
+assert(nav.consumePending(function(action, path) return action == "open_agent_new" and path == project end))
+assert(home.result(p.action, p.payload, p.id) and chatOpens == 1 and not nav.peekPending())
+
+launchChatFails = true
+nav.setPending("open_agent_new", project)
+p = nav.peekPending()
+assert(not home.process(false) and nav.peekPending().blocked and failures[#failures][2] == "failed")
+launchChatFails = false
+assert(not home.process(false) and chatOpens == 1)
+assert(home.process(true, p) and chatOpens == 2)
+local renewed = nav.peekPending()
+assert(renewed.token ~= p.token and not renewed.blocked and renewed.payload == project,
+  "an explicit retry hands the editor a usable request")
+assert(home.result(p.action, p.payload, p.id) and chatOpens == 2)
 print("ALL-PASS TestHomeNavigation pending/result identity, retry, ownership and disposal")

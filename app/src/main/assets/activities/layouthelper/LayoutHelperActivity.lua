@@ -25,12 +25,12 @@ local ActivityUtil = require "mods.utils.ActivityUtil"
 local Session = require "activities.layouthelper.LayoutEditSession"
 local DraftStore = require "activities.layouthelper.LayoutDraftStore"
 local Screen = require "activities.layouthelper.LayoutHelperActivity$screen"
+local Copy = require "activities.layouthelper.LayoutHelperStrings"
 local session, screen, mounted, prepared, drafts, pendingDraft, adoptedDraft
-local projectResources, projectPackages, failedSave, leaving
-local offerDraft
+local projectResources, projectPackages, failedSave, leaving, draftRecoveryReason
 
 local function draftLocked()
-  return pendingDraft and canSave and pendingDraft.ticket == ticket
+  return pendingDraft ~= nil and canSave and pendingDraft.ticket == ticket
 end
 
 local function message(text)
@@ -65,33 +65,9 @@ local function update(current)
   end
   local state = current.state()
   if state.selected and not canSave then state.selected.line = nil end
+  state.draftLocked = draftLocked()
+  state.draftIssue = draftRecoveryReason
   screen.update(state)
-end
-
-local function run(name, ...)
-  if not session then return false end
-  if draftLocked() and name ~= "select" and name ~= "setEditing" then
-    offerDraft(pendingDraft, S.layout_helper_draft_unavailable)
-    return false
-  end
-  local ok, changed, detail = pcall(session[name], ...)
-  if not ok or (not changed and detail) then
-    screen.error(tostring(ok and detail or changed))
-    return false
-  end
-  if changed then update(session) end
-  return true
-end
-
-local function openCompatibility()
-  local function launch()
-    local ok, opened = pcall(ActivityUtil.open, "layouthelper_legacy", layoutPath, projectDir)
-    if not ok or not opened then screen.error(S.layout_helper_wrong_format) end
-  end
-  MaterialAlertDialogBuilder(activity).setTitle(S.layout_helper_legacy)
-    .setMessage(S.layout_helper_dynamic_warning)
-    .setPositiveButton(S.layout_helper_run_dynamic, launch)
-    .setNegativeButton(android.R.string.cancel, nil).show()
 end
 
 local function clearDraft(record)
@@ -107,7 +83,8 @@ local function clearAdoptedDraft()
   if cleared or reason == "draft_changed" then adoptedDraft = nil end
 end
 
-offerDraft = function(record, reason)
+local function offerDraft(record, reason)
+  draftRecoveryReason = reason
   local choices, actions = {}, {}
   local function add(label, callback)
     choices[#choices + 1], actions[#actions + 1] = label, callback
@@ -118,13 +95,46 @@ offerDraft = function(record, reason)
     add(S.layout_helper_copy_candidate, function() copy(saved.text) end)
   end
   if type(field) == "table" and type(field.text) == "string" then
-    add(S.layout_helper_copy_draft, function() copy(field.text) end)
+    add(Copy.copyField, function() copy(field.text) end)
   end
   add(S.layout_helper_draft_discard, function()
-    if clearDraft(record) then pendingDraft = nil else message(S.layout_helper_draft_write_failed) end
+    if pendingDraft ~= record then return end
+    if clearDraft(record) then
+      pendingDraft, draftRecoveryReason = nil, nil
+      if session then update(session) else screen.setDraftIssue(nil) end
+    else
+      message(S.layout_helper_draft_write_failed)
+    end
   end)
   MaterialAlertDialogBuilder(activity).setTitle(reason)
     .setItems(choices, function(_, position) actions[position + 1]() end)
+    .setNegativeButton(android.R.string.cancel, nil).show()
+  if session then update(session) else screen.setDraftIssue(reason) end
+end
+
+local function run(name, ...)
+  if not session or leaving then return false end
+  if draftLocked() and name ~= "select" and name ~= "setEditing" then
+    offerDraft(pendingDraft, draftRecoveryReason or S.layout_helper_draft_unavailable)
+    return false
+  end
+  local ok, changed, detail = pcall(session[name], ...)
+  if not ok or (not changed and detail) then
+    screen.error(tostring(ok and detail or changed))
+    return false
+  end
+  if changed then update(session) end
+  return changed == true
+end
+
+local function openCompatibility()
+  local function launch()
+    local ok, opened = pcall(ActivityUtil.open, "layouthelper_legacy", layoutPath, projectDir)
+    if not ok or not opened then screen.error(S.layout_helper_wrong_format) end
+  end
+  MaterialAlertDialogBuilder(activity).setTitle(S.layout_helper_legacy)
+    .setMessage(S.layout_helper_dynamic_warning .. "\n\n" .. S.layout_helper_legacy_hint)
+    .setPositiveButton(S.layout_helper_run_dynamic, launch)
     .setNegativeButton(android.R.string.cancel, nil).show()
 end
 
@@ -140,20 +150,19 @@ end
 local function persistBeforeLeaving()
   local written, reason = writeDraft(session.getDraft(), screen.getDraft())
   if written then return true end
-  if reason == "pending_draft" then offerDraft(pendingDraft, S.layout_helper_draft_unavailable)
+  if reason == "pending_draft" then offerDraft(pendingDraft, draftRecoveryReason or S.layout_helper_draft_unavailable)
   else screen.error(S.layout_helper_draft_write_failed) end
   return false
 end
 
 local function pendingEdit()
-  if not session or leaving then return nil end
+  if not session or leaving or draftLocked() then return nil end
   local candidate = session.getReview()
   if #candidate.changes > 0 then return candidate end
 end
 
 local function save(candidate)
-  if not candidate or leaving then return end
-  if not canSave then copy(candidate.text); return end
+  if not canSave or not candidate or leaving then return end
   if not persistBeforeLeaving() then return end
   leaving = true
   local ok, detail = pcall(function()
@@ -165,11 +174,16 @@ end
 
 local function reviewChanges()
   local candidate = pendingEdit()
-  if candidate then screen.review(candidate.changes, function() save(candidate) end) end
+  if candidate then screen.review(candidate.changes) end
+end
+
+local function copyChanges()
+  local candidate = pendingEdit()
+  if candidate then copy(candidate.text) end
 end
 
 local function returnLocation(action, version, value, ...)
-  if screen.hasUnappliedChanges() and not persistBeforeLeaving() then return false end
+  if screen.hasUnsavedChanges() and not persistBeforeLeaving() then return false end
   leaving = true
   local delivered, reason = pcall(this.result, { action, layoutPath, ticket, version, value, ... })
   if not delivered then leaving = false; screen.error(tostring(reason)) end
@@ -202,19 +216,23 @@ local function openString(name)
 end
 
 screen = Screen.new({
+  canSave = canSave,
   mode = function(editing) return run("setEditing", editing) end,
   select = function(path) return run("select", path) end,
   change = function(name, value) return run("change", name, value) end,
   reset = function(name) return run("reset", name) end,
   undo = function() return run("undo") end,
   redo = function() return run("redo") end,
-  saveText = canSave and S.layout_helper_save_source or S.layout_helper_copy_candidate,
   save = function() save(pendingEdit()) end,
+  copy = copyChanges,
   review = reviewChanges,
   structure = structure,
   openString = canSave and openString or nil,
   transform = function(mode) return run("setTransform", mode) end,
   legacy = openCompatibility,
+  recoverDraft = function()
+    if pendingDraft and draftRecoveryReason then offerDraft(pendingDraft, draftRecoveryReason) end
+  end,
 })
 
 local function close()
@@ -233,10 +251,10 @@ local function close()
     if not finished then screen.error(tostring(detail))
     elseif discard and leaving then clearAdoptedDraft() end
   end
-  if not screen.hasUnappliedChanges() then finish(false); return end
+  if not screen.hasUnsavedChanges() then finish(false); return end
   MaterialAlertDialogBuilder(activity)
     .setTitle(S.layout_helper)
-    .setMessage(S.layout_helper_discard_message)
+    .setMessage(Copy.discardChanges)
     .setPositiveButton(S.layout_helper_discard, function() finish(true) end)
     .setNegativeButton(S.layout_helper_keep_editing, nil)
     .show()
@@ -284,12 +302,10 @@ local function startPreview()
   if not ok or not opened then
     prepared = snapshot
     local failure = tostring(ok and detail or opened)
+    screen.showDynamicPreview(failure, startPreview, true)
     if pendingDraft then
-      screen.showDynamicPreview(failure, startPreview)
       offerDraft(pendingDraft, pendingDraft.session.version ~= snapshot.version and S.layout_helper_draft_source_changed
         or S.layout_helper_draft_unavailable)
-    else
-      screen.error(failure)
     end
     return
   end
@@ -299,6 +315,10 @@ local function startPreview()
   if record then
     -- Keep the tentative session out of lifecycle callbacks and write actions until recovery finishes.
     restored, reason, rollbackFailed = restoreDraft(opened, record)
+    if restored then
+      if record.ticket ~= ticket then adoptedDraft = record end
+      pendingDraft, draftRecoveryReason = nil, nil
+    end
   end
   if rollbackFailed then
     mounted = nil
@@ -312,12 +332,11 @@ local function startPreview()
     end
     update(opened)
     session = opened
+    session.setCanvasActions(screen.selectWidget, screen.canTransformCanvas, screen.error)
     session.setOnSelectionChanged(function() update(opened) end)
   end
 
   if restored then
-    if record.ticket ~= ticket then adoptedDraft = record end
-    pendingDraft = nil
     message(S.layout_helper_draft_restored)
   elseif record then
     offerDraft(record, reason == "source_changed" and S.layout_helper_draft_source_changed or S.layout_helper_draft_unavailable)
@@ -350,7 +369,6 @@ function onPause()
   if leaving or not session then return end
   if draftLocked() then return end
   local draft, ui = session.getDraft(), screen.getDraft()
-  if not screen.hasUnappliedChanges() then ui.field = nil end
   if not draft.dirty and not ui.field then
     failedSave = not clearDraft()
     return

@@ -26,6 +26,7 @@ import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.IntInsnNode;
+import org.objectweb.asm.tree.TryCatchBlockNode;
 
 import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
@@ -46,6 +47,7 @@ public final class RuntimeJarPatch {
     private static final Map<String, Consumer<ClassNode>> APP_PATCHES = Map.of(
             EDITOR_COMPILER + "FuncState", RuntimeCompilerPatch::apply,
             EDITOR_COMPILER + "LexState", RuntimeCompilerPatch::apply,
+            EDITOR_COMPILER + "LuaParser", RuntimeJarPatch::guardEditorHighlighting,
             "org/luaj/Globals", RuntimeGlobalsPatch::apply,
             "org/luaj/LuaTable", RuntimeTablePatch::apply);
 
@@ -173,6 +175,23 @@ public final class RuntimeJarPatch {
         type.fields.add(new FieldNode(constant, "TCALL_TRANSFER", "I", null, 0x100));
         type.fields.add(new FieldNode(constant, "TRY_BREAK", "I", null, 1));
         type.fields.add(new FieldNode(constant, "TRY_CONTINUE", "I", null, 2));
+    }
+
+    private static void guardEditorHighlighting(ClassNode type) {
+        var parser = type.methods.stream().filter(method -> method.name.equals("lexer")
+                && method.desc.equals("(Ljava/lang/CharSequence;Lorg/luaj/Globals;L"
+                    + EDITOR_COMPILER + "Flag;)Z")).findFirst().orElseThrow();
+        var failure = parser.tryCatchBlocks.stream()
+                .filter(handler -> "java/lang/Exception".equals(handler.type)).toList();
+        if (failure.size() != 2 || failure.get(0).handler != failure.get(1).handler) {
+            throw new IllegalStateException("Unexpected TextWarrior parser failure path");
+        }
+        // The parser already returns false for a failed analysis; use that path for an
+        // exhausted lexer stack as well, rather than terminating the Android process.
+        for (var handler : failure) {
+            parser.tryCatchBlocks.add(new TryCatchBlockNode(
+                    handler.start, handler.end, handler.handler, "java/lang/StackOverflowError"));
+        }
     }
 
     private record Member(boolean method, String name, String descriptor, int access) {}

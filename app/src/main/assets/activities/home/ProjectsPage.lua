@@ -1,7 +1,7 @@
 --- Native project home: IO-only scans, retained results, recycled searchable rows.
 local M = {}
+local File = luajava.bindClass("java.io.File")
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
-local HorizontalScrollView = luajava.bindClass("android.widget.HorizontalScrollView")
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
 local MaterialCardView = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local EditText = luajava.bindClass("androidx.appcompat.widget.AppCompatEditText")
@@ -22,11 +22,12 @@ local built, adapter, job, directoryJob, directoryDialog
 local views, projects, adapterData = {}, {}, {}
 local generation, directoryGeneration = 0, 0
 local state, query, disposed = "loading", "", false
-local onSurface, secondary, surfaceCard
-local rowUpdates, renderedRecent
+local onSurface, secondary, ripple, moreIcon
+local rowUpdates, renderedRecent, renderedHistory
+local recent, recentExpanded, recentFailed = {}, false, false
 local hasLoaded = false
 local projectFields = { "path", "name", "appName", "pkg", "icon", "mtime" }
-local recentFields = { "path", "name", "appName", "openedAt" }
+local recentFields = { "path", "name", "appName" }
 
 local function snack(message)
   if built and not disposed then Snackbar.make(built, tostring(message), Snackbar.LENGTH_LONG).show() end
@@ -44,26 +45,58 @@ end
 local function alive(token)
   return not disposed and generation == token and not activity.isFinishing() and not activity.isDestroyed()
 end
-local function openProject(path, openMain)
-  local ok, opened = pcall(function()
-    -- Ordinary project/folder opens must restore their workspace, not force main.lua
-    -- or replace an unrelated pending request. Only newly created projects opt in.
-    if openMain == true and ActivityUtil.setPending("open_file", path .. "/main.lua") ~= true then return false end
-    return ActivityUtil.open("editor", path)
-  end)
+local function openProject(path)
+  if not permission() then requestPermission() return false end
+  if not File(path).isDirectory() then snack(S.home_invalid_project) return false end
+  local ok, opened = pcall(ActivityUtil.open, "editor", path)
   if not ok or opened == false then snack(S.home_open_failed) return false end
-  -- Metadata writes also stay off the UI thread. Editor can call record on successful open too.
-  xTask(function() return Recent.record(path) end, nil, "io")
+  pcall(function() xTask(function() return Recent.record(path) end, nil, "io") end)
   return true
 end
+
+local function isSearching() return query:find("%S") ~= nil end
+
+local function renderStatus()
+  local search = isSearching()
+  local permitted = state ~= "permission"
+  local text
+  if not permitted then text = S.need_manage_permission
+  elseif state == "error" then text = hasLoaded and S.home_scan_failed or S.home_projects_unreadable
+  elseif state == "root_not_directory" then text = S.home_root_not_directory
+  elseif state == "rename_pending" then text = S.home_rename_pending
+  elseif state == "loading" and not hasLoaded then text = S.home_loading
+  elseif #adapterData == 0 then text = search and S.home_no_search_results or S.home_no_projects end
+
+  local historyMessage
+  if permitted and not search and recentFailed then
+    historyMessage = #recent > 0 and S.home_recent_read_failed_retained or S.home_recent_read_failed
+  end
+  views.status.setText(text or "")
+  views.status.setVisibility(text and 0 or 8)
+  views.historyStatus.setText(historyMessage or "")
+  views.historyStatus.setVisibility(historyMessage and 0 or 8)
+  views.statusBlock.setVisibility((text or historyMessage) and 0 or 8)
+  local recovery = historyMessage or not permitted or state == "error" or state == "root_not_directory" or state == "rename_pending"
+  views.retry.setVisibility(recovery and 0 or 8)
+  views.retry.setText(not permitted and S.home_grant_storage or S.home_retry)
+  views.retry.setEnabled(state ~= "loading")
+  views.clear.setVisibility(query == "" and 8 or 0)
+  views.recentBlock.setVisibility(permitted and not search and #recent > 0 and 0 or 8)
+  views.allProjects.setVisibility(permitted and not search and #adapterData > 0 and 0 or 8)
+  local count = search and hasLoaded and permitted
+  views.resultCount.setVisibility(count and 0 or 8)
+  views.resultCount.setText(count and S.home_project_results:format(#adapterData) or "")
+  if state ~= "loading" and _G.__homeUi and _G.__homeUi.pageContentReady then
+    _G.__homeUi.pageContentReady("projects")
+  end
+end
+
 local function showProjectMenu(project)
+  if not permission() then requestPermission() return end
+  if not File(project.path).isDirectory() then snack(S.home_invalid_project) return end
   require("mods.project.ProjectMenu").show(project.path, project.name, {
     snack = snack,
     open = openProject,
-    afterRename = function(oldPath, newPath, detail)
-      -- Persistence service owns migration/status messaging, including pending failures.
-      M.refresh()
-    end,
     refresh = function() M.refresh() end,
     renameFailed = function(detail)
       -- Rejected requests (live editor/name conflict) did not start a migration.
@@ -71,53 +104,67 @@ local function showProjectMenu(project)
       if not detail or not detail.retryable then return end
       if not disposed then
         state = "rename_pending"
-        views.status.setText(S.home_rename_pending)
-        views.status.setVisibility(0)
-        views.statusBlock.setVisibility(0)
-        views.retry.setVisibility(0)
-        views.retry.setEnabled(true)
-        if _G.__homeUi and _G.__homeUi.pageContentReady then _G.__homeUi.pageContentReady("projects") end
+        renderStatus()
       end
     end,
   })
 end
+
+local function projectActions(project)
+  local open = function() openProject(project.path) end
+  local menu = function() showProjectMenu(project) end
+  return open, menu, function() menu() return true end
+end
+
 local function rowData(project)
+  local title = project.appName or project.name
+  local packageName = project.pkg or ""
+  local metadata = packageName
+  if project.name ~= title then
+    metadata = project.name .. (packageName ~= "" and (" · " .. packageName) or "")
+  end
+  local open, menu, longClick = projectActions(project)
   return {
-    title = project.appName or project.name,
-    metadata = project.name .. (project.pkg and (" · " .. project.pkg) or ""),
+    title = title,
+    metadata = { text = metadata, visibility = metadata == "" and 8 or 0 },
     icon = project.icon or res.drawable("android_studio", secondary),
     projectRow = {
-      contentDescription = (project.appName or project.name) .. "\n" .. project.path,
-      onClick = function() openProject(project.path) end,
-      onLongClick = function() showProjectMenu(project) return true end,
+      contentDescription = title .. "\n" .. project.path,
+      onClick = open,
+      onLongClick = longClick,
     },
+    projectMore = { onClick = menu },
   }
 end
-local function renderStatus()
-  local text = ""
-  if state == "permission" then text = S.need_manage_permission
-  elseif state == "error" then text = S.home_scan_failed
-  elseif state == "root_not_directory" then text = S.home_root_not_directory
-  elseif state == "rename_pending" then text = S.home_rename_pending
-  elseif state == "loading" and not hasLoaded then text = S.home_loading
-  elseif #adapterData == 0 then text = query ~= "" and S.home_no_search_results or S.home_no_projects end
-  views.status.setText(text)
-  views.status.setVisibility(text == "" and 8 or 0)
-  views.statusBlock.setVisibility(text == "" and 8 or 0)
-  local recovery = state == "permission" or state == "error" or state == "root_not_directory" or state == "rename_pending"
-  views.retry.setVisibility(recovery and 0 or 8)
-  views.retry.setText(state == "permission" and S.home_grant_storage or S.home_retry)
-  views.retry.setEnabled(state ~= "loading")
-  views.clear.setVisibility(query == "" and 8 or 0)
-  if state ~= "loading" and _G.__homeUi and _G.__homeUi.pageContentReady then
-    _G.__homeUi.pageContentReady("projects")
-  end
-end
+
 local function renderList()
-  rowUpdates.submit(Data.filter(projects, query))
+  rowUpdates.submit(state == "permission" and {} or Data.filter(projects, query))
   renderStatus()
 end
-local function renderRecent(recent)
+
+local function renderHistoryRows()
+  views.recentToggle.setChecked(recentExpanded)
+  views.recentToggle.setIcon(res.drawable(recentExpanded and "s_up" or "s_down"))
+  views.recentRow.setVisibility(recentExpanded and 0 or 8)
+  if not recentExpanded or renderedHistory == renderedRecent then return end
+  renderedHistory = renderedRecent
+  views.recentRow.removeAllViews()
+  for i = 2, #recent do
+    local project = recent[i]
+    local title = project.appName or project.name
+    local open, menu, longClick = projectActions(project)
+    views.recentRow.addView(loadlayout({ LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+      minHeight = "48dp", backgroundResource = ripple, layout_width = "match", layout_height = "wrap",
+      focusable = true, clickable = true, longClickable = true, contentDescription = title .. "\n" .. project.path,
+      onClick = open, onLongClick = longClick,
+      { MaterialTextView, text = title, textSize = "14sp", textColor = onSurface, layout_marginStart = "12dp",
+        layout_width = "0dp", layout_weight = 1, layout_height = "wrap", maxLines = 2, ellipsize = "end" },
+      UI.iconButton { icon = moreIcon, description = S.more, props = { onClick = menu } },
+    }))
+  end
+end
+
+local function renderRecent()
   local equal = renderedRecent and #renderedRecent == #recent
   if equal then
     for i, project in ipairs(recent) do
@@ -126,48 +173,44 @@ local function renderRecent(recent)
   end
   if equal then return end
   renderedRecent = recent
-  views.recentRow.removeAllViews()
-  views.recentBlock.setVisibility(#recent == 0 and 8 or 0)
-  for _, project in ipairs(recent) do
-    local card = loadlayout({ MaterialCardView, radius = "16dp", cardElevation = 0, strokeWidth = 0,
-      CardBackgroundColor = surfaceCard, layout_width = "184dp", layout_height = "wrap",
-      minHeight = "80dp", clickable = true, focusable = true, longClickable = true,
-      contentDescription = (project.appName or project.name) .. "\n" .. project.path,
-      { LinearLayout, orientation = "vertical", padding = "16dp", layout_width = "match", layout_height = "wrap",
-        { MaterialTextView, text = project.appName or project.name, textSize = "16sp", textColor = onSurface,
-          maxLines = 1, ellipsize = "end" },
-        { MaterialTextView, text = os.date("%Y-%m-%d %H:%M", (project.openedAt or 0) / 1000),
-           textSize = "12sp", textColor = secondary, layout_marginTop = "8dp" },
-      },
-    })
-    card.onClick = function() openProject(project.path) end
-    card.onLongClick = function() showProjectMenu(project) return true end
-    -- Root loadlayout params have no parent. Supply width AND spacing here.
-    local lp = LinearLayout.LayoutParams(this.dpToPx(184), -2)
-    lp.setMarginEnd(this.dpToPx(12))
-    views.recentRow.addView(card, lp)
+  local project = recent[1]
+  if project then
+    local title = project.appName or project.name
+    local open, menu, longClick = projectActions(project)
+    views.continueName.setText(title)
+    views.continueProject.setContentDescription(S.home_continue_project .. "\n" .. title)
+    views.continueProject.onClick = open
+    views.continueProject.onLongClick = longClick
+    views.continueMore.onClick = menu
   end
+  views.recentToggle.setVisibility(#recent > 1 and 0 or 8)
+  renderHistoryRows()
 end
 function M.refresh()
   if not built or disposed then return end
   generation = generation + 1
   local token = generation
   if job then pcall(function() job.cancel() end) job = nil end
-  if not permission() then state = "permission" renderStatus() return end
+  if not permission() then state = "permission" renderList() return end
+  local restoringAccess = state == "permission"
   state = "loading"
-  renderStatus() -- A loading indicator must not invalidate/rebind successful rows.
+  if restoringAccess then renderList() else renderStatus() end
   local root = tostring(Bean.Path.app_root_pro_dir)
   local ok, launched = pcall(function()
     return xTask(function() return Data.scan(root) end, function(result)
       if not alive(token) or root ~= tostring(Bean.Path.app_root_pro_dir) then return end
       job = nil
-      if not permission() then state = "permission" renderStatus() return end
+      if not permission() then state = "permission" renderList() return end
       result = type(result) == "table" and result or { status = "error" }
       state = result.status
       -- Never turn a failed refresh into a successful empty dataset.
       if result.projects then
         projects, hasLoaded = result.projects, true
-        renderRecent(result.recent or {})
+        recentFailed = result.recentError ~= nil
+        if result.recent then
+          recent = result.recent
+          renderRecent()
+        end
         renderList()
       else renderStatus() end
     end, "io")
@@ -241,68 +284,86 @@ function M.dispose()
   M.pause()
   disposed = true
   built, adapter, views, adapterData = nil, nil, {}, {}
-  rowUpdates, renderedRecent = nil, nil
+  rowUpdates, renderedRecent, renderedHistory = nil, nil, nil
 end
 M.onDispose = M.dispose
 function M.build()
   if built then return built end
   disposed = false
-  onSurface, secondary, surfaceCard = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant(), colors.getColorSurfaceContainer()
+  onSurface, secondary = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
+  local attrs = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
+  ripple = attrs.getResourceId(0, 0)
+  attrs.recycle()
+  moreIcon = activity.getDrawable(android.R.drawable.ic_menu_more)
+  local surfaceCard = colors.getColorSurfaceContainer()
   local create = Style.action("btnNew", S.home_create_project)
-  local folder = UI.iconButton { id = "openDirectory", icon = res.drawable("folder"),
-    description = S.home_open_directory,
-    props = { layout_marginStart = "12dp", backgroundTint = colors.getColorSecondaryContainer(),
-      iconTint = colors.getColorOnSecondaryContainer() },
-  }
+  local folder = Style.action("openDirectory", S.home_open_directory, "quiet")
   local clear = UI.iconButton { id = "clear", icon = res.drawable("close"), description = S.clear,
     props = { iconTint = secondary, visibility = 8 },
   }
+  local allProjects = Style.section(S.home_all_projects)
+  allProjects.id = "allProjects"
   built = loadlayout(Style.listPage({ LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
     backgroundColor = colors.getColorSurface(), paddingLeft = "20dp", paddingRight = "20dp",
     Style.header(S.home_tab_projects, create),
-    { LinearLayout, orientation = "horizontal", gravity = "center_vertical", layout_width = "match", layout_height = "wrap",
-      { MaterialCardView, radius = "16dp", cardElevation = 0, strokeWidth = 0,
-        CardBackgroundColor = surfaceCard, layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
-        { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
-          layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "4dp",
-          { ImageView, src = res.drawable("search", secondary), layout_width = "20dp", layout_height = "20dp",
-            importantForAccessibility = 2 },
-          { EditText, id = "search", hint = S.home_search_projects, contentDescription = S.home_search_projects,
-            textSize = "14sp", singleLine = true, textColor = onSurface, hintTextColor = secondary,
-            backgroundColor = 0, paddingStart = "12dp", paddingEnd = "8dp", minHeight = "56dp",
-            layout_width = "0dp", layout_weight = 1, layout_height = "wrap" },
-          clear,
+    { MaterialCardView, radius = "16dp", cardElevation = 0, strokeWidth = 0,
+      CardBackgroundColor = surfaceCard, layout_width = "match", layout_height = "wrap",
+      { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
+        layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "4dp",
+        { ImageView, src = res.drawable("search", secondary), layout_width = "20dp", layout_height = "20dp",
+          importantForAccessibility = 2 },
+        { EditText, id = "search", hint = S.home_search_projects, contentDescription = S.home_search_projects,
+          textSize = "14sp", singleLine = true, textColor = onSurface, hintTextColor = secondary,
+          backgroundColor = 0, paddingStart = "12dp", paddingEnd = "8dp", minHeight = "56dp",
+          layout_width = "0dp", layout_weight = 1, layout_height = "wrap" },
+        clear,
+      },
+    },
+    folder,
+    { MaterialTextView, id = "resultCount", textSize = "14sp", textStyle = "bold", textColor = secondary,
+      accessibilityLiveRegion = 1, layout_width = "match", layout_height = "wrap", paddingBottom = "8dp", visibility = 8 },
+    { LinearLayout, orientation = "vertical", id = "recentBlock", visibility = 8,
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+      { MaterialCardView, id = "continueProject", radius = "16dp", cardElevation = 0, strokeWidth = 0,
+        CardBackgroundColor = surfaceCard, clickable = true, focusable = true, longClickable = true,
+        layout_width = "match", layout_height = "wrap", minHeight = "64dp",
+        { LinearLayout, orientation = "horizontal", gravity = "center_vertical", layout_width = "match", layout_height = "wrap",
+          paddingStart = "16dp", paddingEnd = "4dp", paddingTop = "8dp", paddingBottom = "8dp",
+          { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+            { MaterialTextView, text = S.home_continue_project, textSize = "14sp", textColor = colors.getColorPrimary(),
+              layout_width = "match", layout_height = "wrap" },
+            { MaterialTextView, id = "continueName", textSize = "16sp", textStyle = "bold", textColor = onSurface,
+              layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
+          },
+          UI.iconButton { id = "continueMore", icon = moreIcon, description = S.more },
         },
       },
-      folder,
+      UI.button { id = "recentToggle", text = S.home_recent_projects, variant = "text", props = { checkable = true } },
+      { LinearLayout, id = "recentRow", orientation = "vertical", layout_width = "match", layout_height = "wrap", visibility = 8 },
     },
-    { LinearLayout, orientation = "vertical", id = "recentBlock", visibility = 8,
-      layout_width = "match", layout_height = "wrap",
-      Style.section(S.home_recent_projects),
-      { HorizontalScrollView, layout_width = "match", layout_height = "wrap", overScrollMode = 2, horizontalScrollBarEnabled = false,
-        { LinearLayout, id = "recentRow", orientation = "horizontal", layout_width = "wrap", layout_height = "wrap" } },
-    },
-    Style.section(S.home_all_projects),
     { LinearLayout, id = "statusBlock", orientation = "vertical", layout_width = "match", layout_height = "wrap",
-      paddingBottom = "12dp", visibility = 8,
+      visibility = 8,
       { MaterialTextView, id = "status", textSize = "14sp", textColor = secondary,
+        accessibilityLiveRegion = 1, layout_width = "match", layout_height = "wrap", paddingTop = "8dp", paddingBottom = "8dp" },
+      { MaterialTextView, id = "historyStatus", textSize = "14sp", textColor = secondary,
         accessibilityLiveRegion = 1, layout_width = "match", layout_height = "wrap", paddingTop = "8dp", paddingBottom = "8dp" },
       Style.action("retry", S.home_retry, "tonal"),
     },
+    allProjects,
   }, { RecyclerView, id = "projectList", layout_width = "match",
       clipToPadding = false, paddingBottom = "24dp" }), views)
   views.pageHeader.setId(0x00d0f002)
-  local rowLayout = { MaterialCardView, id = "projectRow", radius = "16dp", cardElevation = 0, strokeWidth = 0,
-    CardBackgroundColor = surfaceCard, layout_width = "match", layout_height = "wrap", layout_marginBottom = "12dp",
-    minHeight = "80dp", clickable = true, focusable = true, longClickable = true,
-    { LinearLayout, orientation = "horizontal", gravity = "center_vertical", padding = "16dp",
-      layout_width = "match", layout_height = "wrap",
-      { ImageView, id = "icon", layout_width = "44dp", layout_height = "44dp", scaleType = "fitCenter", importantForAccessibility = 2 },
-      { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1, layout_height = "wrap", layout_marginStart = "16dp",
-        { MaterialTextView, id = "title", textSize = "16sp", textStyle = "bold", textColor = onSurface, maxLines = 1, ellipsize = "end" },
-        { MaterialTextView, id = "metadata", textSize = "12sp", textColor = secondary, maxLines = 2, ellipsize = "end", layout_marginTop = "4dp" },
-      },
+  local rowLayout = { LinearLayout, id = "projectRow", orientation = "horizontal", gravity = "center_vertical",
+    layout_width = "match", layout_height = "wrap", minHeight = "64dp", paddingStart = "8dp",
+    paddingTop = "6dp", paddingBottom = "6dp", backgroundResource = ripple,
+    clickable = true, focusable = true, longClickable = true,
+    { ImageView, id = "icon", layout_width = "32dp", layout_height = "32dp", scaleType = "fitCenter", importantForAccessibility = 2 },
+    { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+      layout_marginStart = "12dp", layout_marginEnd = "8dp",
+      { MaterialTextView, id = "title", textSize = "16sp", textColor = onSurface, maxLines = 2, ellipsize = "end" },
+      { MaterialTextView, id = "metadata", textSize = "12sp", textColor = secondary, maxLines = 2, ellipsize = "end" },
     },
+    UI.iconButton { id = "projectMore", icon = moreIcon, description = S.more },
   }
   adapter = LuaRecyclerAdapter(activity, adapterData, rowLayout)
   rowUpdates = Rows.new(adapterData, adapter, function(row) return row.path end,
@@ -319,6 +380,10 @@ function M.build()
     afterTextChanged = function(text) query = tostring(text or "") renderList() end,
   }))
   views.clear.onClick = function() views.search.setText("") end
+  views.recentToggle.onClick = function()
+    recentExpanded = not recentExpanded
+    renderHistoryRows()
+  end
   views.retry.onClick = function()
     if not permission() then requestPermission()
     elseif state == "rename_pending" then retryPendingRename()
@@ -327,11 +392,10 @@ function M.build()
   views.openDirectory.onClick = openDirectoryDialog
   views.btnNew.onClick = function()
     if not permission() then requestPermission() return end
-    require("activities.main.CreateProject").show({ snack = snack,
-      onCreated = function(path, openAfter) M.refresh() end,
-      openProject = function(path) return openProject(path, true) end })
+    require("activities.main.CreateProject").show({ snack = snack })
   end
   state = permission() and "loading" or "permission"
+  renderRecent()
   if query ~= "" then views.search.setText(query) else renderList() end
   -- Shell owns refresh scheduling, including the initial visible-page scan.
   return built

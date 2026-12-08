@@ -92,7 +92,7 @@ activity = {
 
 assert(loadfile(assets .. "activities/home/HomeActivity.lua"))()
 onCreate()
-assert(dialogCount == 1 and prepareCount == 0)
+assert(dialogCount == 0 and prepareCount == 0, "Home does not prompt for storage on entry")
 assert(next(loads) == nil and next(refreshes) == nil, "shell creation must not load/scan offscreen pages")
 assert(shell.bound and #shell.destinations == 4)
 for i, key in ipairs(keys) do
@@ -106,7 +106,7 @@ assert(refreshes.projects == 1 and prepareCount == 0)
 __homeUi.requestStoragePermission()
 assert(permissionRequests == 1)
 onStorageRequestResult(false)
-assert(dialogCount == 1, "denial must not immediately reopen forced dialog")
+assert(dialogCount == 0, "denial must not immediately open a dialog")
 permission = true
 onStorageRequestResult(true)
 onResume()
@@ -118,6 +118,12 @@ local created = nav.peekPending()
 assert(onResult("creator", created.action, created.payload, created.id) and not nav.peekPending())
 assert(editorLaunch.path == nav.path("editor") and editorLaunch.args[1] == createdDir
   and editorLaunch.args[2] == createdDir .. "/main.lua")
+assert(nav.setPending("open_agent_new", createdDir))
+local conversation = nav.peekPending()
+assert(onResult("creator", conversation.action, conversation.payload, conversation.id))
+assert(editorLaunch.path == nav.path("editor") and editorLaunch.args[1] == createdDir and #editorLaunch.args == 1)
+assert(nav.peekPending().token == conversation.token, "the editor owns completion of new-chat navigation")
+assert(nav.ackPending(conversation))
 __homeUi.selectPage("settings")
 assert(shell.selected == 4)
 __homeUi.selectTab(2)
@@ -264,6 +270,7 @@ res.string.clear = "Clear"
 res.string.help_search_hint = "Search help docs"
 res.string.help_category_all = "All topics"
 res.string.help_no_results = "No matching articles"
+res.string.help_result_count = "%s · Results: %d"
 local sampleCatalog = {
   { title = "Start", items = {
     { title = "Projects", desc = "A longer guide description", file = "home_en.html" },
@@ -323,13 +330,15 @@ assert(populatedHelp.children[1] == docList, "Home must keep its existing saved-
 assert(docList.node.paddingLeft == "20dp")
 local docs, docLayout = docList.adapter.data, docList.adapter.layout
 assert(#docs == 3 and docs[1].section.visibility == 0 and docs[2].section.visibility == 8 and docs[3].section.text == "Code")
-assert(docLayout.layout_marginBottom == "12dp" and docLayout[3].radius == "16dp")
-assert(docLayout[3][2][3].maxLines == 2, "help descriptions retain their two-line space")
+assert(docLayout[3].minHeight == "64dp" and docLayout[3].backgroundResource == 73)
+assert(docLayout[3][3].maxLines == 2, "help descriptions retain their two-line space")
 local shellInflations = helpInflations
 local search = findView(populatedHelp, "docSearch")
 local categories = findView(populatedHelp, "categories")
 assert(categories.children[1].node.styleAttr == "?attr/chipStyle" and categories.children[1].node.checkable)
 local empty = findView(populatedHelp, "docEmpty")
+local docResults = findView(populatedHelp, "docResults")
+local resetCategory = findView(populatedHelp, "resetCategory")
 search.setText("  config ")
 assert(#docs == 1 and docs[1].title == "Config" and docs[1].section.text == "Start")
 search.setText(" LONGER GUIDE ")
@@ -338,6 +347,10 @@ search.setText(" sdk ")
 assert(#docs == 1 and docs[1].title == "Config", "search matches tags after trim and ASCII case-folding")
 categories.check(categories.children[3].id)
 assert(#docs == 0 and empty.visibility == 0 and search.text == " sdk ", "category and query intersect")
+assert(docResults.text == "Code · Results: 0" and resetCategory.visibility == 0)
+resetCategory.onClick()
+assert(#docs == 1 and docs[1].title == "Config" and docResults.text == "All topics · Results: 1")
+categories.check(categories.children[3].id)
 findView(populatedHelp, "clearSearch").onClick()
 assert(#docs == 1 and docs[1].title == "Layouts" and empty.visibility == 8, "clear retains category")
 categories.check(categories.children[1].id)
@@ -445,7 +458,15 @@ assert(client.shouldOverrideUrlLoading(nil, docRoot .. "home_zh.html#项目") ==
 assert(client.shouldOverrideUrlLoading(nil, "file:///other/home_en.html") == true)
 assert(client.shouldOverrideUrlLoading(nil, docRoot .. "doc.js") == true and not external)
 assert(client.shouldOverrideUrlLoading(nil, "https://example.org/guide") == true and external == "https://example.org/guide")
-client.onPageFinished()
+client.onPageStarted(nil, docRoot .. "home_zh.html#项目")
+client.onReceivedError(nil, -1, "missing", docRoot .. "doc.js")
+assert(findView(content, "webFailure").visibility == 8, "subresource errors do not cover the article")
+client.onReceivedError(nil, -2, "missing", docRoot .. "home_zh.html")
+client.onPageFinished(nil, docRoot .. "home_zh.html#项目")
+assert(findView(content, "webFailure").visibility == 0, "a finish callback does not clear a main document error")
+findView(content, "retryArticle").onClick()
+assert(loaded == docRoot .. "home_zh.html#项目" and findView(content, "webLoading").visibility == 0)
+client.onPageFinished(nil, loaded)
 assert(findView(content, "webLoading").visibility == 8)
 keyListener(nil, 4, { getAction = function() return 1 end, isCanceled = function() return false end })
 assert(finishes == 1, "article Back finishes even after following links")

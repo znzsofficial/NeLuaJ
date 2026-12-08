@@ -1,0 +1,26 @@
+local S = res.string
+
+return {
+  pick = S.layout_helper_mode_pick or "Select widgets",
+  test = S.layout_helper_mode_test or "Test interactions",
+  testHint = S.layout_helper_mode_test_hint or "Try widget interactions. Layout-table callbacks aren’t attached.",
+  content = S.layout_helper_group_content or "Content",
+  sizing = S.layout_helper_group_sizing or "Size and spacing",
+  advanced = S.layout_helper_advanced or "Advanced properties",
+  hideAdvanced = S.layout_helper_hide_advanced or "Hide advanced properties",
+  writable = S.layout_helper_capability_write or "Can save to source",
+  previewOnly = S.layout_helper_capability_preview or "Preview edits · Copy source",
+  inspectCopy = S.layout_helper_capability_inspect_copy or "Inspect · Copy widget source",
+  inspect = S.layout_helper_capability_inspect or "Inspect only",
+  sourcePending = S.layout_helper_source_pending or "Preview changes are pending save to the source file.",
+  copyPending = S.layout_helper_copy_pending or "Applied to the preview. You can copy the edited source.",
+  applyPreview = S.layout_helper_apply_preview or "Apply to preview",
+  resolveInput = S.layout_helper_resolve_input or "Apply this value to the preview or cancel the input to continue.",
+  applyPreviewFailed = S.layout_helper_apply_preview_failed or "Could not apply this value to the preview.",
+  reviewCount = S.layout_helper_preview_change_count or "Changes applied to the preview: %d",
+  retryPreview = S.layout_helper_retry_preview or "Retry project preview",
+  recoverDraft = S.layout_helper_recover_draft or "Draft options",
+  copyField = S.layout_helper_copy_field or "Copy unapplied value",
+  discardChanges = S.layout_helper_discard_unsaved or "Discard unsaved layout changes and leave?",
+  showSnippet = S.layout_helper_show_snippet or "View layout snippet",
+}

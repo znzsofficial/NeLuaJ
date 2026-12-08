@@ -1,7 +1,6 @@
 require "mods.bootstrap"
 import "android.view.View"
 import "android.view.WindowManager"
-import "android.graphics.Color"
 this.dynamicColor()
 
 activity.getSupportActionBar().hide()
@@ -14,20 +13,23 @@ if not path or path == "" then
 end
 
 local ColorUtils = luajava.bindClass("androidx.core.graphics.ColorUtils")
+local headerColor = this.themeUtil.getColorSurface()
 
--- 图片铺满系统栏。导航栏透明，露出当前背景色。
+-- Keep the controls in the window's safe area; the two bars follow their adjacent surfaces.
 local function applyPhotoBars(color)
     local window = activity.getWindow()
     window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
     window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
     window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-    window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
-    window.setStatusBarColor(Color.TRANSPARENT)
-    window.setNavigationBarColor(Color.TRANSPARENT)
+    window.setStatusBarColor(headerColor)
+    window.setNavigationBarColor(color)
     pcall(function() window.setNavigationBarContrastEnforced(false) end)
-    local flags = View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    local flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+    if ColorUtils.calculateLuminance(headerColor) > 0.5 then
+        flags = flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+    end
     if ColorUtils.calculateLuminance(color) > 0.5 then
-        flags = flags | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        flags = flags | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
     end
     window.getDecorView().setSystemUiVisibility(flags)
 end
@@ -36,10 +38,8 @@ pcall(function() applyPhotoBars(0xff000000) end)
 
 local binding = {}
 activity.setContentView(loadlayout(res.layout.photo_layout, binding))
-
--- 直接用 res.drawable 获取着色图标，无需 Coil 异步加载
-local iconColor = this.themeUtil.getColorOnPrimaryContainer()
-binding.switchBg.setImageDrawable(res.drawable("sync", iconColor))
+binding.fileName.setText(tostring(path):match("[^/]+$") or tostring(path))
+binding.closePhoto.onClick = function() activity.finish() end
 
 -- 加载图片（Coil 支持 file path / uri / url）
 this.loadImageWithCrossFade(path, binding.mPhotoView)

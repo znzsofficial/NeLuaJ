@@ -5,12 +5,12 @@
 
 ## 快速开始
 
-1. 从编辑器打开 **项目 → MCP 连接**，面板预选当前工程目录。也可从 **首页 → 设置 → MCP 连接** 打开同一面板。
+1. 从编辑器打开 **项目 → 外部助手访问本工程**，面板预选当前工程目录。首页设置也有同名入口。这是入站服务；Agent 设置中的「Agent 使用外部工具」管理出站授权。
 2. 核对「授权工程」里的完整目录。如果没有预选工程，或要选另一个工程，可按应用名、目录名或包名搜索并选择。
 3. 选择权限：**只读**允许查看工程文件和内置文档；**读写**还允许修改、删除工程文件和撤销操作，执行时不会逐次询问。
 4. 选择是否使用令牌验证，然后点击 **开启 MCP 服务**。
 
-「服务已开启」表示助手现在可以连接。刷新「最近 5 次工具操作」，可按工具名、时间、回包编号、HTTP 状态和可用错误码核对本次调用。手机切换工程不会改变已经授权的工程；更换工程或权限、切换令牌验证，需先停止服务。
+「本机监听中」表示服务可接收连接，不表示已有外部客户端连入。刷新「最近 5 次工具操作」，可按工具名、时间、回包编号、HTTP 状态和可用错误码核对本次调用。手机切换工程不会改变已经授权的工程；更换工程或权限、切换令牌验证，需先停止服务。
 
 ### 从编辑器打开连接面板
 
@@ -119,9 +119,12 @@ adb -s SERIAL forward tcp:8765 tcp:8765
 - `search_docs({query?, language?, offset?, limit?})`：按字面量匹配文档 ID、标题、目录说明、章节标题和正文，不区分大小写。空格分隔的关键词须都出现在文档元数据、同一章节及其上级标题的范围内；省略 `query` 可浏览目录。`limit` 默认 8、最多 20；用相同查询和 `nextOffset` 翻页，`truncated` 表示还有结果。每份文档返回一个命中，含 `docId`、`title`、`section`（含上级章节标题）、`source` 和短 `snippet`。
 - `read_doc({docId, language?, section?, offset?, maxChars?})`：将命中的 `docId`、`language` 和 `section.id` 分别传入 `docId`、`language` 和 `section`。省略 `section` 时读第一节并返回至多 40 个章节标题；`sectionsTruncated` 标记目录是否省略。单次正文默认最多 4000 个 UTF-16 码元，上限 12000。`truncated: true` 时用同一章节及 `nextOffset` 续读；读完后可用 `nextSection` 阅读后续章节。
 - `language` 可选 `zh` 或 `en`。包含汉字的搜索默认偏好中文，其余搜索和直接读取默认偏好英文；若只有其他语言的可用版本或只有其他版本命中，返回实际语言。`docId` 对同一主题的中英文版本相同，章节编号属于对应语言的当前随包版本。
+- HTML 正文和导航链接中，指向目录内文章的引用在每页 `relatedDocs` 中列出，最多 16 项，含 `docId`、`asset` 和可用的 `language`。用 `docId` 和可用语言继续 `read_doc`。Markdown 链接保留在正文原格式中。
 - 正文取自 APK 的 `res/doc/agent_docs.md` 所列 Markdown 和 HTML。`source` 提供随包文件引用、原始 MIME 和 UTF-8 字符编码，`mimeType` 指正文表示：Markdown 保留原文格式，HTML 提取为 `text/plain` 的章节、表格及代码示例。工具不打开任意 asset 路径、不联网、不执行文档脚本或示例。工程 `read_file` 继续只读授权工程内的文件。
 
 例如查 `xTask` 的取消用法，先用 `search_docs({"query":"xTask 取消","language":"zh"})` 找到相应章节，再把命中的文档 ID、实际语言和章节号传给 `read_doc`。
+
+判断工程入口、布局与模块放置，或区分 IDE、沙盒与 APK 的行为时，先查 `project_development`（[工程开发约定](../app/src/main/assets/res/doc/project_development.md)），再核对实际项目结构。
 
 ### 查找和读取代码
 
@@ -189,7 +192,11 @@ SDK 选型：官方 Kotlin SDK 的 Ktor JVM 示例没有 Android server 兼容�
 
 ## 验证记录与剩余边界
 
-### 最新桌面回归（2026-11-29）
+### 工作台改版（2026-12-07）
+
+本批调整入站状态与权限文案，并将[工程开发约定](../app/src/main/assets/res/doc/project_development.md)加入 `search_docs`／`read_doc` 目录。已通过文档查询与面板接线的桌面回归；没有用真实客户端复验整条连接及编辑器同步流程。最新构建和待验范围见[工作台交接](./AGENT_REFACTORING_MASTER.md#工作台与-builder-交接)。
+
+### 桌面回包回归（2026-11-29）
 
 针对手机本地 Agent 在工具失败后继续等待的报告，统一了 JSON 回包的编码、媒体类型和 `Content-Length`。23 项入站 JVM／loopback 回归及 Debug 构建通过，覆盖中文失败、请求接受 gzip、保留 JSON-RPC ID 和 `isError`。已在最新本地 Release 的 DEX 中核对该修正，构建标识见[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)。
 

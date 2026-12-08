@@ -1,4 +1,5 @@
 local assets = ASSETS or "app/src/main/assets/"
+local java = luajava
 package.path = assets .. "?.lua;" .. package.path
 local session = assert(loadfile(assets .. "mods/editor/EditorSession.lua"))()
 
@@ -493,4 +494,171 @@ buffer = "cannot write with missing native"
 local nativeSaved, nativeError = editor.save()
 assert(nativeSaved == false and nativeError and disk[movedPath] == source)
 print("PASS draft failure and oversize defer refresh and tab changes; clean buffers and verified recovery still synchronize")
+
+-- The real search controller uses JVM Unicode matching with an editor double
+-- that exposes the native UTF-16 range and records one undo batch per edit.
+do
+  luajava = java
+  local function javaString(text) return java.newInstance("java.lang.String", text) end
+  local function widget()
+    local view = {text = "", visibility = 0}
+    view.setText = function(value) view.text = value; if view.watcher then view.watcher.afterTextChanged() end end
+    view.getVisibility = function() return view.visibility end
+    view.setVisibility = function(value) view.visibility = value end
+    view.addTextChangedListener = function(watcher) view.watcher = watcher end
+    view.setOnEditorActionListener = function() end
+    view.setContentDescription = function() end
+    view.setTooltipText = function() end
+    return view
+  end
+  local popupItems, message, undo = {}, nil, {}
+  bindClass = function(name)
+    if name == "android.text.TextWatcher" then return function(watcher) return watcher end end
+    if name == "androidx.appcompat.widget.PopupMenu" then
+      return function()
+        popupItems = {}
+        local menu = { add = function(label)
+          local item = {}; popupItems[label] = item
+          item.setCheckable = function() return item end
+          item.setChecked = function() return item end
+          return item
+        end }
+        return { getMenu = function() return menu end, show = function() end }
+      end
+    end
+    if name == "java.lang.String" then return javaString end
+    if name == "java.util.regex.Pattern" or name == "java.lang.Character" then return java.bindClass(name) end
+    return {}
+  end
+  package.loaded["activities.main.Actions"] = { snack = function(value) message = value end }
+  local S = res.string
+  S.search_replaced_n, S.search_whole_word, S.search_match_case = "Replaced %d", "Word", "Case"
+  S.search_empty, S.search_no_result, S.clear, S.replace = "Enter a term", "No matches", "Clear", "Replace"
+  mSearch, mSearchEdit, mReplaceEdit, search_options = widget(), widget(), widget(), widget()
+  search_count, search_up, search_down, search_close = widget(), widget(), widget(), widget()
+  search_replace_row, search_replace_one, search_replace_all = widget(), widget(), widget()
+  local a, b = 0, 0
+  local batch
+  mLuaEditor.getText = function()
+    local text = javaString(buffer)
+    return { length = function() return text.length() end,
+      subSequence = function(start, length) return text.substring(start, start + length) end,
+      isBatchEdit = function() return batch ~= nil end,
+      beginBatchEdit = function() batch = {before = buffer} end,
+      endBatchEdit = function() undo[#undo + 1] = batch; batch = nil end,
+      deleteAt = function(start, length, timestamp)
+        assert(a == b and batch and timestamp == java.bindClass("java.lang.Long").MIN_VALUE)
+        batch.at, batch.length = start, length
+        buffer = text.substring(0, start) .. text.substring(start + length)
+      end,
+      insertBefore = function(chars, start, timestamp)
+        assert(batch and timestamp == java.bindClass("java.lang.Long").MIN_VALUE)
+        local remaining = javaString(buffer)
+        buffer = remaining.substring(0, start) .. java.newInstance("java.lang.String", chars).toString()
+          .. remaining.substring(start)
+      end,
+    }
+  end
+  mLuaEditor.getSelectionStart = function() return a end
+  mLuaEditor.getSelectionEnd = function() return b end
+  mLuaEditor.setSelection = function(start, length) a, b = start, start + (length or 0) end
+  mLuaEditor.moveCaret = mLuaEditor.setSelection
+  mLuaEditor.selectText = function() a = b end
+  mLuaEditor.setText = function() error("search must not replace the document or its undo history") end
+  mLuaEditor.setEdited, mLuaEditor.respan, mLuaEditor.invalidate = function() end, function() end, function() end
+  local Search = require "mods.functions.SearchCode"
+  -- The desktop compiler's source reader can encode literal surrogate pairs in
+  -- two UTF-8 triples. Supply the real UTF-8 bytes that Android views return.
+  local emoji = string.char(240, 159, 152, 128)
+  local orange = string.char(240, 159, 141, 138)
+  local deseret = string.char(240, 144, 144, 128)
+  local function loadBuffer(path, text, caret)
+    session.setCurrent(path)
+    buffer = text
+    mLuaEditor.setSelection(caret or 0)
+  end
+  Search.install()
+  loadBuffer("/search/a.lua", emoji .. " CAFÉ ____ café")
+  mSearchEdit.setText("café")
+  assert(search_count.text == "0/2")
+  search_down.onClick()
+  assert(a == 3 and b == 7 and search_count.text == "1/2", "first navigation uses the first UTF-16 match")
+  loadBuffer("/search/b.lua", emoji .. " new café")
+  search_down.onClick()
+  assert(a == 7 and b == 11, "navigation cannot use cached offsets from another binding")
+  buffer = "café at start; selection no longer matches"
+  mLuaEditor.setSelection(20, 3)
+  mReplaceEdit.setText(orange)
+  search_replace_one.onClick()
+  assert(buffer == orange .. " at start; selection no longer matches" and a == 2 and b == 2)
+  assert(#undo == 1 and undo[1].at == 0 and undo[1].length == 4)
+  local stale = session.identity(buffer)
+  loadBuffer("/search/a.lua", buffer)
+  loadBuffer("/search/b.lua", buffer)
+  assert(not editor.replaceBufferRange(stale, buffer, 0, 2, "never", 0) and #undo == 1,
+    "an A-B-A transition invalidates replacement even when the buffer is identical")
+
+  loadBuffer("/search/c.lua", "BEGIN aaaaa END")
+  mSearchEdit.setText("aa")
+  mReplaceEdit.setText("$\\")
+  mLuaEditor.setSelection(0, 5)
+  search_replace_all.onClick()
+  assert(buffer == "BEGIN $\\$\\a END" and message == "Replaced 2" and #undo == 2)
+  assert(undo[2].at == 6 and undo[2].length == 4 and undo[2].before == "BEGIN aaaaa END")
+
+  loadBuffer("/search/d.lua", deseret .. "é 中é é_ é́ É " .. emoji .. "é")
+  mSearchEdit.setText("é")
+  search_options.onClick(search_options)
+  popupItems.Word.onMenuItemClick()
+  assert(search_count.text == "0/2", "wrong Unicode word boundaries at UTF-16 offsets: " .. table.concat(Search.refresh().starts, ", "))
+  search_options.onClick(search_options)
+  popupItems.Case.onMenuItemClick()
+  assert(search_count.text == "0/1")
+  loadBuffer("/search/e.lua", "ba-a-a")
+  mSearchEdit.setText("a-a")
+  mReplaceEdit.setText("")
+  search_replace_all.onClick()
+  assert(buffer == "ba-", "a rejected overlapping candidate cannot hide a valid whole-word match")
+  mSearchEdit.setText("")
+  search_replace_all.onClick()
+  assert(message == "Enter a term" and #undo == 3)
+end
+print("PASS search checks the current binding and selection, matches Unicode whole words, and bulk replacement uses one range")
+
+do
+  local function menu()
+    return { add = function() return {} end, addSubMenu = menu }
+  end
+  luajava = {bindClass = function(name)
+    if name == "androidx.appcompat.widget.PopupMenu" then
+      return function() return {getMenu = menu, getDragToOpenListener = function() end} end
+    end
+    return bindClass(name)
+  end}
+  local openTabs = 0
+  mTab = {
+    newTab = function()
+      local tab = {view = {setOnTouchListener = function() end}}
+      tab.setText = function(text) tab.title = text end
+      tab.setContentDescription = function(value) tab.description = value end
+      return tab
+    end,
+    addTab = function() openTabs = openTabs + 1 end,
+    removeTab = function() openTabs = openTabs - 1 end,
+    getTabCount = function() return openTabs end,
+  }
+  package.loaded["activities.main.Workspace"] = {saveFor = function() end}
+  local labels = assert(loadfile(assets .. "mods/utils/TabUtil.lua"))()
+  local a, b, c = "/Projects/A/src/main.lua", "/Projects/B/src/main.lua", "/Projects/B/tests/main.lua"
+  local tab = labels.add(a, {select = false})
+  assert(tab.title == "main.lua" and tab.description == a)
+  labels.add(c, {select = false})
+  assert(labels.label(a) == "main.lua · src" and labels.label(c) == "main.lua · tests")
+  labels.add(b, {select = false})
+  assert(labels.label(a) == "main.lua · A/src" and labels.label(b) == "main.lua · B/src")
+  assert(labels.label(c) == "main.lua · tests")
+  labels.remove(b)
+  assert(labels.label(a) == "main.lua · src")
+end
+print("PASS same-name tabs gain the shortest distinguishing parent label and shorten again on close")
 print("ALL-PASS")

@@ -1,7 +1,7 @@
 ---@diagnostic disable: undefined-global
 --- IDE 首页：底栏四 tab（项目 / 会话 / 帮助 / 设置）+ ViewPager2 分页。
---- 作为应用的根页面（根 main.lua import 本文件），权限门禁与首次目录准备
---- 在此完成；打开工程跳转编辑器页（activities/main/MainActivity.lua）。
+--- 作为应用的根页面（根 main.lua import 本文件），在授权后准备工程目录。
+--- 需要文件访问的页面提供授权入口；其他页面可直接使用。
 require "mods.bootstrap"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 
@@ -30,9 +30,8 @@ local ready = false
 
 local function ensureReady()
   if ready then return true end
-  AppInit.prepareDirs()
-  ready = true
-  return true
+  ready = pcall(AppInit.prepareDirs)
+  return ready
 end
 
 -- Named host functions survive FragmentManager restoration by being rebound in the new
@@ -103,13 +102,21 @@ navigation = require("activities.home.HomeNavigation").new {
   hasPermission = function() return this.checkStoragePermission() end,
   isDirectory = function(path) return File(path).isDirectory() end,
   isFile = function(path) return File(path).isFile() end,
-  open = function(path, entry) return ActivityUtil.open("editor", path, entry) end,
+  open = function(path, entry)
+    if not ActivityUtil.open("editor", path, entry) then return false end
+    pcall(function() xTask(function() return require("mods.project.RecentProjects").record(path) end, nil, "io") end)
+    return true
+  end,
   refresh = refreshVisiblePage,
   failure = showNavigationFailure,
 }
 
 function onResult(name, action, path, requestId)
   return navigation.result(action, path, requestId)
+end
+
+function __homeOpenConversation(path)
+  return navigation.result("open_agent_new", path) or navigationDialog ~= nil
 end
 
 local function setupWindow()
@@ -128,19 +135,7 @@ function onCreate()
   activity.setContentView(res.layout.home_layout)
   setupWindow()
 
-  if this.checkStoragePermission() then
-    ensureReady()
-  else
-    MaterialAlertDialogBuilder(activity)
-      .setTitle(res.string.tip)
-      .setMessage(res.string.need_manage_permission)
-      .setPositiveButton(android.R.string.ok, function()
-        this.requestStoragePermission()
-      end)
-      .setNegativeButton(android.R.string.cancel, nil)
-      .setCancelable(false)
-      .show()
-  end
+  if this.checkStoragePermission() then ensureReady() end
 end
 
 function onStorageRequestResult(isGranted)

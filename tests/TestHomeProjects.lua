@@ -21,7 +21,7 @@ local util = {
 }
 local allViews, jobs, adapters, notices, nav = {}, {}, {}, {}, {}
 local inflations, drawables = 0, 0
-local pendingWritable, createDeps, shownDialog = true, nil, nil
+local createDeps, shownDialog
 local function view()
   local v = { text = "", visibility = 0, children = {} }
   v.setText = function(t) v.text = t if v.watcher then v.watcher.afterTextChanged(t) end end
@@ -29,6 +29,9 @@ local function view()
   v.getText = function() return v.text end
   v.setVisibility = function(x) v.visibility = x end
   v.setEnabled = function(x) v.enabled = x end
+  v.setChecked = function(x) v.checked = x end
+  v.setIcon = function(x) v.icon = x end
+  v.setContentDescription = function(x) v.description = x end
   v.setHint = function() end
   v.setTextSize = function() end
   v.setSingleLine = function() end
@@ -108,10 +111,13 @@ Bean = { Path = { app_root_pro_dir = "/Projects", agent_root_dir = "/agents" } }
 this = { checkStoragePermission = function() return permission end, requestStoragePermission = function() error("use shell permission action") end,
   dpToPx = function(n) return n end,
   themeUtil = setmetatable({}, { __index = function() return function() return 0 end end }) }
-activity = { isFinishing = function() return false end, isDestroyed = function() return false end }
+activity = { isFinishing = function() return false end, isDestroyed = function() return false end,
+  getDrawable = function(id) return id end,
+  obtainStyledAttributes = function() return { getResourceId = function() return 7 end, recycle = function() end } end }
 __homeUi = { requestStoragePermission = function() denied = denied + 1 end }
-android = { R = { string = { cancel = "cancel" } } }
-res = { string = setmetatable({}, { __index = function(_, k) return k end }), drawable = function() drawables = drawables + 1 return {} end }
+android = { R = { string = { cancel = "cancel" }, attr = { selectableItemBackground = 1 }, drawable = { ic_menu_more = 2 } } }
+res = { string = setmetatable({ home_project_results = "Results: %d" }, { __index = function(_, k) return k end }),
+  drawable = function() drawables = drawables + 1 return {} end }
 loadlayout = function(layout, binding)
   inflations = inflations + 1
   local v = view()
@@ -137,10 +143,7 @@ local function finish(index)
   return result
 end
 package.loaded["mods.utils.ActivityUtil"] = {
-  setPending = function(action, payload)
-    if not pendingWritable then return false end
-    nav.action, nav.payload = action, payload return true
-  end,
+  setPending = function() error("project list must not change another pending route") end,
   open = function(route, path) nav.route, nav.path = route, path return true end,
 }
 package.loaded["activities.main.CreateProject"] = { show = function(deps) createDeps = deps end }
@@ -198,14 +201,13 @@ Page.build()
 assert(allViews.btnNew.layout.text == "home_create_project")
 assert(allViews.btnNew.layout.allCaps == false and allViews.btnNew.layout.textAllCaps == nil,
   "use the native setAllCaps property, not the XML-only textAllCaps attribute")
-assert(allViews.openDirectory.layout.contentDescription == "home_open_directory" and
-  allViews.openDirectory.layout.styleAttr == "?attr/materialIconButtonStyle" and
-  allViews.openDirectory.layout.layout_width == "wrap")
+assert(allViews.openDirectory.layout.text == "home_open_directory" and
+  allViews.openDirectory.layout.styleAttr == "?attr/borderlessButtonStyle")
 assert(allViews.search.layout.backgroundColor == 0 and allViews.search.layout.minHeight == "56dp")
 assert(allViews.pageHeader.layout[2].layout_scrollFlags == 5 and allViews.projectList.layout.layout_height == "match",
   "headers must scroll away rather than reducing a short viewport to a zero-height list")
 assert(allViews.projectList.layout.layout_behavior == "@string/appbar_scrolling_view_behavior")
-assert(adapters[1].layout.layout_marginBottom == "12dp" and adapters[1].layout[2].padding == "16dp")
+assert(adapters[1].layout.minHeight == "64dp" and adapters[1].layout[4].contentDescription == "more")
 assert(#jobs == 0, "shell owns initial loading")
 permission = false
 Page.refresh()
@@ -220,15 +222,20 @@ assert(allViews.retry.visibility == 8, "no retry button while loading")
 finish(1)
 assert(#adapters[1].data == 2)
 assert(allViews.statusBlock.visibility == 8 and allViews.retry.visibility == 8, "successful list has no leftover status/actions")
-assert(allViews.recentRow.children[1].params.width == 184 and allViews.recentRow.children[1].params.marginEnd == 12,
-  "recent cards need explicit root width and spacing when attached")
+assert(allViews.continueName.text == "Writer" and allViews.recentBlock.visibility == 0)
+assert(allViews.recentToggle.visibility == 0 and allViews.recentRow.visibility == 8 and #allViews.recentRow.children == 0)
+allViews.recentToggle.onClick()
+assert(allViews.recentRow.visibility == 0 and #allViews.recentRow.children == 1)
 allViews.search.setText("WRITER")
 assert(#adapters[1].data == 1 and adapters[1].data[1].title == "Writer")
+assert(allViews.recentBlock.visibility == 8 and allViews.resultCount.text == "Results: 1" and allViews.clear.visibility == 0)
 allViews.search.setText("missing")
 assert(#adapters[1].data == 0 and allViews.status.text == "home_no_search_results")
+assert(allViews.resultCount.text == "Results: 0")
 assert(allViews.retry.visibility == 8, "empty search is not a recoverable read failure")
 allViews.clear.onClick()
 assert(#adapters[1].data == 2)
+assert(allViews.recentBlock.visibility == 0 and allViews.recentRow.visibility == 0 and allViews.resultCount.visibility == 8)
 scanFails = true
 Page.refresh()
 finish(2)
@@ -245,12 +252,17 @@ adapters[1].data[1].projectRow.onClick()
 assert(nav.action == "unrelated" and nav.payload == "keep" and nav.route == "editor",
   "ordinary project without main.lua preserves workspace and unrelated pending")
 allViews.btnNew.onClick()
-assert(createDeps.openProject("/Projects/Created"))
-assert(nav.action == "open_file" and nav.payload == "/Projects/Created/main.lua")
-pendingWritable, nav.route = false, nil
-assert(createDeps.openProject("/Projects/FailedPending") == false)
-assert(nav.route == nil and notices[#notices] == "home_open_failed", "pending failure must stop navigation")
-pendingWritable = true
+assert(createDeps.snack and not createDeps.openProject and not createDeps.openConversation,
+  "creator returns through HomeNavigation; no callback crosses an Activity")
+do
+  local previousMenu, targets = package.loaded["mods.project.ProjectMenu"], {}
+  package.loaded["mods.project.ProjectMenu"] = { show = function(path) targets[#targets + 1] = path end }
+  local row = adapters[1].data[1]
+  row.projectMore.onClick()
+  assert(row.projectRow.onLongClick())
+  assert(#targets == 2 and targets[1] == nav.path and targets[1] == targets[2])
+  package.loaded["mods.project.ProjectMenu"] = previousMenu
+end
 Page.refresh()
 local pending = #jobs
 Page.pause()
@@ -306,6 +318,14 @@ finish(#jobs)
 assert(#adapters[3].data == 1 and adapters[3].data[1].title == "Writer")
 local savedRecent = memory["/kv/home/recent-projects.json"]
 memory["/kv/home/recent-projects.json"] = "corrupt"
+Recreated.refresh()
+local partial = finish(#jobs)
+assert(partial.status == "ready" and #partial.projects == 2 and partial.recentError == "recent_corrupt" and partial.recent == nil)
+assert(#adapters[3].data == 1 and allViews.historyStatus.visibility == 8, "history errors must not obscure search")
+allViews.clear.onClick()
+assert(#adapters[3].data == 2 and allViews.continueName.text == "Writer" and allViews.recentBlock.visibility == 0)
+assert(allViews.historyStatus.text == "home_recent_read_failed_retained" and allViews.retry.visibility == 0)
+allViews.search.setText("Writer")
 local migrated, migrationError = Recent.rename("/Projects/Older", "/Projects/Again")
 assert(migrated == false and migrationError == "recent_corrupt", "do not discard corrupt history during rename")
 local oldRead, oldGet, oldExists = KV.read, KV.get, KV.exists
@@ -340,13 +360,12 @@ memory["/kv/home/recent-projects.json"] = savedRecent
 Recreated.refresh(); finish(#jobs)
 local currentAdapter = adapters[3]
 local beforeNotify, beforeInflate, beforeDrawable = currentAdapter.notifications, inflations, drawables
-local keptRow, keptCard = currentAdapter.data[1], allViews.recentRow.children[1]
+local keptRow = currentAdapter.data[1]
 for _ = 1, 20 do Recreated.refresh(); finish(#jobs) end
 allViews.search.setText("  WRITER  ")
 assert(currentAdapter.notifications == beforeNotify and currentAdapter.data[1] == keptRow,
   "unchanged refreshes and equivalent searches do not rebind project rows")
-assert(inflations == beforeInflate and allViews.recentRow.children[1] == keptCard,
-  "unchanged recent history creates zero replacement Views")
+assert(inflations == beforeInflate, "unchanged recent history creates zero replacement Views")
 assert(drawables == beforeDrawable, "unchanged data creates zero replacement placeholder drawables")
 assert(allViews.statusBlock.visibility == 8, "cached refresh does not flash a loading header")
 print("PERF project: 20 unchanged refreshes -> 0 adapter notifications, 0 View inflations, 0 placeholder drawables")

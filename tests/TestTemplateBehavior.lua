@@ -15,6 +15,18 @@ end
 local function run(source, env, ...)
   return assert(load(assert(source), "generated", "t", setmetatable(env, { __index = _G })))(...)
 end
+local empty = files("empty")
+local emptyLayout = run(empty["res/layout/main.lua"], {
+  luajava = { bindClass = function(name) return name end },
+})
+assert(emptyLayout[1] == "android.widget.LinearLayout" and #emptyLayout == 1)
+local shownLayout
+run(empty["main.lua"], {
+  res = { layout = { main = emptyLayout } },
+  activity = { setContentView = function(layout) shownLayout = layout end },
+})
+assert(shownLayout == emptyLayout, "the empty project must display its layout directly")
+
 local strings = setmetatable({}, { __index = function(_, key) return key end })
 local function widget()
   local value = { text = "", checked = false, enabled = true }
@@ -273,4 +285,4 @@ assert(table.concat(events, ",") == "pause,resume,canGoBack,back,stop,destroy")
 webEnv.onPause(); webEnv.onResume(); back(); webEnv.onDestroy()
 assert(webViews.web == nil)
 
-print("ALL-PASS TestTemplateBehavior (generated blank, form, persistence, list, navigation, WebView)")
+print("ALL-PASS TestTemplateBehavior (generated empty, blank, form, persistence, list, navigation, WebView)")

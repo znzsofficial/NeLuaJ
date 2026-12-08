@@ -24,6 +24,7 @@ local hooks = {}
 
 local state = {
   loading = false,
+  loadingStatus = nil,
   generation = 0,
   stopRequested = false,
   activeStream = nil,
@@ -108,18 +109,21 @@ end
 function _M.showLoading()
   local was = state.loading
   state.loading = true
+  if not was then state.loadingStatus = S.ai_generating end
   -- 会话级“任务进行中”标记：进程被杀后用于中断提示；仅在状态翻转时落盘
   if not was and hooks.setConversationRunning then pcall(hooks.setConversationRunning, true) end
   if hooks.showViews then pcall(hooks.showViews) end
 end
 
 function _M.setLoadingStatus(text)
+  if state.loading then state.loadingStatus = text end
   if hooks.setLoadingStatusView then pcall(hooks.setLoadingStatusView, text, state.loading) end
 end
 
 function _M.hideLoading()
   local was = state.loading
   state.loading = false
+  state.loadingStatus = nil
   keepAliveRelease()
   if was and hooks.setConversationRunning then pcall(hooks.setConversationRunning, false) end
   -- 回合从进行中转为空闲时通知 UI（会话标题生成等收尾动作）
@@ -128,8 +132,13 @@ function _M.hideLoading()
 end
 
 function _M.isActive() return state.loading end
+function _M.loadingStatus() return state.loadingStatus end
 
 function _M.hasPendingFileResult()
+  -- Delegated file work shares the turn scope, even when only the parent tool
+  -- has a message. Its native transaction can outlive parent cancellation.
+  if AgentChat.hasPendingFileMutation and isCurrentScope(state.scope)
+      and AgentChat.hasPendingFileMutation(state.scope) then return true end
   if not AgentChat.getTaskSnapshot then return false end
   local messages = getMessages()
   for i = #messages, 1, -1 do
@@ -180,11 +189,18 @@ end
 
 -- 用户主动停止：保持当前 generation，让取消回调能保存已生成的部分文本。
 function _M.requestStop()
+  local duringPreparation = state.loading and state.activeModelRequest and state.activeModelRequest.preparingTurn
   state.stopRequested = true
   finishActiveTool()
   pcall(SubagentRunner.cancel)
   if hooks.cancelToolConfirm then pcall(hooks.cancelToolConfirm) end
   cancelModelRequest()
+  if duringPreparation and isCurrentScope(state.scope) then
+    local messages = getMessages()
+    messages[#messages + 1] = { role = "assistant", content = "", continuation_state = "stopped" }
+    hooks.saveHistory()
+    hooks.refreshMessageList()
+  end
   if AgentChat.cancelPendingTools then pcall(AgentChat.cancelPendingTools) end
   _M.hideLoading()
 end
@@ -210,7 +226,7 @@ end
 
 local executeToolCalls
 
-local function appendStoppedTools(toolCalls, index, pendingText, taskInfo, remainingText)
+local function appendStoppedTools(toolCalls, index, pendingText, taskInfo, remainingText, pendingState)
   local messages = getMessages()
   local placeholder
   -- Responses API 要求每个 function_call 都有配对的 function_call_output，
@@ -222,6 +238,7 @@ local function appendStoppedTools(toolCalls, index, pendingText, taskInfo, remai
       tool_call_id = call.id,
       content = remaining == index and pendingText or remainingText or S.ai_stopped,
       tool_ok = false,
+      tool_state = remaining == index and pendingState or "not_run",
       task_info = remaining == index and taskInfo or nil,
     }
     if remaining == index then placeholder = messages[#messages] end
@@ -299,9 +316,13 @@ local function executeToolCallsParallel(calls, toolCalls, results, onAllDone, ge
       local content = entry and tostring(entry.result or "") or S.ai_stopped
       local toolOk, fileResult = false, nil
       if entry then toolOk, fileResult = entry.ok, entry.fileResult end
+      local info = entry and entry.taskInfo or taskInfos[j]
+      local toolState
+      if info and info.waitState == "timed_out" then toolState = "unconfirmed"
+      elseif not entry then toolState = info and "unconfirmed" or "not_run" end
       messages[#messages + 1] = { role = "tool", tool_call_id = calls[j].id, content = content,
         tool_ok = toolOk, file_result = fileResult, file_read = entry and entry.readFact,
-        task_info = entry and entry.taskInfo or taskInfos[j] }
+        task_info = info, tool_state = toolState }
       results[#results + 1] = { tool_call_id = calls[j].id, content = content,
         tool_ok = toolOk, file_result = fileResult, task_info = entry and entry.taskInfo or taskInfos[j] }
       if entry then
@@ -465,12 +486,11 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       local entry = ToolRegistry.get(tc.name)
       local writing = started and ((entry and entry.fileMutation)
         or (taskInfo and taskInfo.fileMutation))
-      local pendingNote = "，文件事务结果待确认；请先核对文件，不要重复提交同一修改"
-      local text = pendingText or (writing and ("已请求取消" .. pendingNote) or nil)
+      local text = pendingText or (writing and S.ai_file_result_unconfirmed or (started and S.ai_tool_result_unconfirmed))
       if taskInfo and taskInfo.waitState == "timed_out" then
-        text = "等待超时，已请求取消" .. (writing and pendingNote or "")
+        text = writing and S.ai_file_timeout_unconfirmed or S.ai_tool_wait_timeout
       end
-      placeholder = appendStoppedTools(toolCalls, index, text, taskInfo)
+      placeholder = appendStoppedTools(toolCalls, index, text, taskInfo, nil, started and "unconfirmed" or nil)
       markToolsStopped()
       recordParent(placeholder)
       publishToolHistory()
@@ -478,8 +498,9 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     end
   end
 
-  local function proceedWithResult(resultStr, stopAfterResult, toolOk, fileResult, info, readFact)
+  local function proceedWithResult(resultStr, stopAfterResult, toolOk, fileResult, info, readFact, toolState)
     if not isCurrentScope(turnScope) then return end
+    if info and info.resultUnconfirmed then toolState = "unconfirmed" end
     -- The final file fact may arrive during cancellation. Keep it in the
     -- stopped output rather than advancing the batch.
     if state.stopRequested and not stopped and not accepted and fileResult then
@@ -498,6 +519,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
         accepted = true
         placeholder.content, placeholder.tool_ok = resultStr, toolOk
         placeholder.file_result, placeholder.task_info = fileResult, info or taskInfo
+        placeholder.tool_state = nil
         publishToolHistory()
       end
       return
@@ -513,6 +535,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       file_result = fileResult,
       file_read = readFact,
       task_info = info,
+      tool_state = toolState,
     }
     -- Persist each completed tool before proceeding. A later stop must not
     -- lose evidence of already-executed operations from the conversation.
@@ -525,6 +548,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       file_result = fileResult,
       file_read = readFact,
       task_info = info,
+      tool_state = toolState,
     }
     recordParent(messages[#messages])
     -- 任务计划状态在主线程提交：update 在工具线程只做规范化，
@@ -545,6 +569,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
       appendStoppedTools(toolCalls, index + 1, nil, nil, S.ai_tool_skipped_repeated_failure)
       messages[#messages + 1] = {
         role = "assistant",
+        local_notice = true,
         content = "工具调用已停止：相同的工具名和参数已失败，未继续重复执行。请检查上一次错误并修改请求。",
       }
       stopToolTurn(turnScope)
@@ -604,11 +629,13 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     executeCurrentTool()
   elseif (AgentChat.requiresConfirmation and AgentChat.requiresConfirmation(tc.name, args))
       or AgentChat.isDestructiveTool(tc.name) then
+    _M.setLoadingStatus(S.ai_waiting_for_approval .. " · " .. (named and displayName or tc.name))
     local shown = pcall(hooks.showToolConfirm, tc.name, args, function()
       if (generation and not isCurrent(generation)) or state.stopRequested then
         finish()
         return
       end
+      _M.setLoadingStatus(S.ai_tool_pending .. " · " .. (named and displayName or tc.name))
       executeCurrentTool()
     end, function()
       if started or accepted or stopped then return end
@@ -616,7 +643,7 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
         finish()
         return
       end
-      proceedWithResult(S.ai_user_denied, nil, false)
+      proceedWithResult(S.ai_user_denied, nil, false, nil, nil, nil, "denied")
     end)
     if not shown and not started and not accepted and not stopped and isCurrentScope(turnScope) then
       state.activeToolStop = nil
@@ -652,9 +679,10 @@ local function saveRequestError(message, err, retryPayload, kind, failedUsed)
   if hooks.onRequestError then hooks.onRequestError(err) end
 end
 
-local function prepareContext(history, options, force, onResult)
+local function prepareContext(history, options, force, onResult, preparingTurn)
   local generation = state.generation
   local preparation = beginModelRequest()
+  preparation.preparingTurn = preparingTurn
   local completed = false
   local function complete(messages, compressed, candidate, errorCode)
     if completed then return end
@@ -970,7 +998,7 @@ function _M.sendRaw(apiMessages, isContinue, request)
             return
           end
           _M.sendRaw(messages, isContinue, request)
-        end)
+        end, true)
         return
       end
       if code == "context_changed" then err = contextError(code) end
@@ -1006,7 +1034,7 @@ function _M.send(isContinue, userMsg)
       return
     end
     _M.sendRaw(apiMessages, isContinue, request)
-  end)
+  end, true)
 end
 
 function _M.compress(onDone)
@@ -1085,7 +1113,7 @@ function _M.compressAndRetry(payload)
       return
     end
     _M.sendRaw(apiMessages, false, request)
-  end)
+  end, true)
   return true
 end
 

@@ -26,6 +26,14 @@ function M.new(options)
     local r=records[id]; if not r then return nil end
     local s=copy(r); s.elapsedMs=math.max(0,(r.finishedAt or now())-r.createdAt); return s
   end
+  function api.hasPendingMutation(scope)
+    for _, task in pairs(records) do
+      if task.fileMutation and (task.executionState == 'queued' or task.executionState == 'running')
+          and task.scope.projectPath == scope.projectPath and task.scope.conversationId == scope.conversationId
+          and task.scope.generation == scope.generation then return true end
+    end
+    return false
+  end
   local function diagnostic(r,event)
     if cfg.onDiagnostic then
       local info=api.snapshot(r.taskId); info.event=event

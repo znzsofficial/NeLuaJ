@@ -6,7 +6,6 @@ import "android.os.Environment"
 import "android.view.View"
 import "android.content.Context"
 import "android.content.ClipData"
-import "android.content.Intent"
 import "android.graphics.drawable.ColorDrawable"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 import "com.google.android.material.snackbar.Snackbar"
@@ -14,7 +13,7 @@ import "com.androlua.adapter.LuaAdapter"
 import "android.widget.ImageView"
 import "androidx.appcompat.widget.AppCompatTextView"
 import "android.widget.LinearLayout"
-import "vinx.material.textfield.MaterialTextField"
+import "android.widget.ScrollView"
 
 this.dynamicColor()
 local res = res
@@ -22,6 +21,7 @@ local ColorUtil = this.themeUtil
 local primaryColor = ColorUtil.ColorPrimary
 local cOnSurface = ColorUtil.getColorOnSurface()
 local cOnSurfaceVar = ColorUtil.getColorOnSurfaceVariant()
+local ActivityUtil = require "mods.utils.ActivityUtil"
 
 local pageRoot = loadlayout(res.layout.media_browser)
 this.setContentView(pageRoot)
@@ -66,11 +66,6 @@ local entries = {} -- { path, name, isDir, size, mtime }
 local listData = {}
 local adapter
 
-local function ensureDir(path)
-  local f = File(path)
-  if not f.exists() then f.mkdirs() end
-end
-
 local function humanSize(n)
   n = tonumber(n) or 0
   if n < 1024 then return string.format("%d B", n) end
@@ -114,11 +109,13 @@ local function iconForEntry(e)
 end
 
 local TEXT_EXT = {
-  lua = true, luac = true, txt = true, log = true, md = true, json = true,
+  lua = true, txt = true, log = true, md = true, json = true,
   xml = true, html = true, htm = true, css = true, js = true, properties = true,
   conf = true, ini = true, csv = true, sh = true, bat = true, gradle = true,
   kts = true, java = true, kt = true, c = true, h = true, cpp = true,
 }
+local IMAGE_EXT = { png = true, jpg = true, jpeg = true, gif = true, webp = true,
+  bmp = true, svg = true, heif = true, heic = true, avif = true }
 
 local function isTextLike(name)
   return TEXT_EXT[extOf(name)] == true
@@ -169,7 +166,8 @@ local function readFileLimited(path, maxBytes)
   if not data then return "", false end
   local truncated = #data > maxBytes
   if truncated then data = data:sub(1, maxBytes) end
-  return data:gsub("%z", ""), truncated
+  if data:find("\0", 1, true) then return nil end
+  return data, truncated
 end
 
 local function openExternal(path, previewDialog)
@@ -188,7 +186,6 @@ local function showPreview(path, name)
   if truncated then
     title = title .. " · " .. res.string.media_truncated
   end
-  local binding = {}
   local content = loadlayout({
     LinearLayout,
     orientation = "vertical",
@@ -205,35 +202,19 @@ local function showPreview(path, name)
       maxLines = 2,
       paddingBottom = "6dp",
     },
-    {
-      MaterialTextField,
-      id = "previewBody",
-      layout_width = "match",
-      layout_height = "wrap",
-      minHeight = "220dp",
-      textSize = "12sp",
-      text = body,
-      singleLine = false,
-      minLines = 10,
-      gravity = "start|top",
-      textIsSelectable = true,
-      inputType = "textMultiLine",
-      TintColor = primaryColor,
-      style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
+    { ScrollView, layout_width = "match", layout_height = "wrap",
+      { AppCompatTextView, layout_width = "match", layout_height = "wrap", padding = "8dp",
+        text = body, textSize = "14sp", textColor = cOnSurface, textIsSelectable = true },
     },
-  }, binding)
+  }, {})
   MaterialAlertDialogBuilder(activity)
     .setTitle(title)
     .setView(content)
     .setPositiveButton(res.string.media_open_external, function(dialog)
       openExternal(path, dialog)
     end)
-    .setNeutralButton(res.string.media_copy_content, function(dialog)
-      local t = body
-      if binding.previewBody then
-        t = binding.previewBody.text
-      end
-      copyText(t, dialog)
+    .setNeutralButton(truncated and res.string.media_copy_visible or res.string.media_copy_content, function(dialog)
+      copyText(body, dialog)
     end)
     .setNegativeButton(android.R.string.cancel, nil)
     .show()
@@ -242,11 +223,10 @@ end
 local function listDir(dir)
   local list = {}
   local f = File(dir)
-  if not f.exists() or not f.isDirectory() or not f.canRead() then
-    return list
-  end
+  if not f.exists() then return list, res.string.media_missing_folder end
+  if not f.isDirectory() or not f.canRead() then return list, res.string.media_unreadable_folder end
   local arr = f.listFiles()
-  if not arr then return list end
+  if not arr then return list, res.string.media_unreadable_folder end
   for _, child in (arr) do
     if child then
       local isDir = child.isDirectory()
@@ -327,6 +307,8 @@ local function ensureAdapter()
     if not e then return end
     if e.isDir then
       navigate(e.path)
+    elseif IMAGE_EXT[extOf(e.name)] then
+      ActivityUtil.open("photo", e.path)
     elseif isTextLike(e.name) then
       showPreview(e.path, e.name)
     else
@@ -341,7 +323,7 @@ local function ensureAdapter()
   end
 end
 
-local function refreshList()
+local function refreshList(message)
   ensureAdapter()
   for i = #listData, 1, -1 do
     listData[i] = nil
@@ -361,6 +343,8 @@ local function refreshList()
   adapter.notifyDataSetChanged()
   local empty = #entries == 0
   emptyView.setVisibility(empty and View.VISIBLE or View.GONE)
+  emptyStatus.setText(message or res.string.media_empty)
+  emptyHint.setVisibility(not message and currentKey == "all" and View.VISIBLE or View.GONE)
   fileList.setVisibility(empty and View.GONE or View.VISIBLE)
   pathText.setText(currentDir)
   local atRoot = currentDir == rootPathFor(currentKey)
@@ -371,20 +355,17 @@ end
 function navigate(dir)
   dir = tostring(dir or "")
   if dir == "" then return end
-  ensureDir(dir)
   currentDir = dir
   pathText.setText(currentDir)
-  -- 目录一般不大：主线程 list，避免 xTask/Recycler 动画与点击竞态
-  entries = listDir(dir)
-  refreshList()
+  local message
+  entries, message = listDir(dir)
+  refreshList(message)
 end
 
 local function setRoot(key)
   if not ROOTS[key] then key = "all" end
   currentKey = key
-  local path = ROOTS[key].path
-  ensureDir(path)
-  navigate(path)
+  navigate(ROOTS[key].path)
 end
 
 local function goUp()
@@ -400,25 +381,15 @@ end
 
 function onOptionsItemSelected(m)
   if m.getItemId() == android.R.id.home then
-    if currentDir ~= rootPathFor(currentKey) then
-      goUp()
-    else
-      activity.finish()
-    end
+    activity.finish()
+    return true
   end
-end
-
-function onKeyDown(keyCode, event)
-  if keyCode == 4 then
-    if currentDir ~= rootPathFor(currentKey) then
-      goUp()
-      return true
-    end
-  end
+  return false
 end
 
 btnUp.onClick = function() goUp() end
 btnRefresh.onClick = function() navigate(currentDir) end
+pathText.onLongClick = function() copyText(currentDir) return true end
 
 local function bindChip(chip, key)
   if not chip then return end

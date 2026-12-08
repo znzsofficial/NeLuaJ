@@ -21,10 +21,14 @@
 </nav>
 <hr>
 <h2>1. 基本结构</h2>
-<pre><code class="language-lua">return {
-    ViewClass,              -- 第一个元素：View 类
-    属性名 = 属性值,          -- 视图属性
-    { ChildViewClass, ... } -- 子视图
+<p>例如在 <code>res/layout/main.lua</code> 中返回布局表：</p>
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "android.widget.TextView"
+
+return {
+    LinearLayout,                    -- 第一个元素：View 类
+    orientation = "vertical",       -- 视图属性
+    { TextView, text = "标题" },     -- 子视图
 }
 </code></pre>
 <hr>
@@ -44,15 +48,21 @@
 <li><code>layout_marginStart</code>/<code>End</code> 走 <code>setMarginStart/End</code>；物理边写入 <code>leftMargin</code> 等字段。</li>
 <li><code>layout_alignWithParentIfMissing</code> 设置 RelativeLayout 的 <code>alignWithParent</code> 字段（不是 addRule）。</li>
 </ul>
-<pre><code class="language-lua">{
-  MaterialTextView,
-  text = "标题",
-  paddingStart = "16dp",
-  paddingEnd = "16dp",
-  paddingTop = "12dp",
-  paddingBottom = "12dp",
-  layout_marginStart = "8dp",
-  layout_marginEnd = "8dp",
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.textview.MaterialTextView"
+
+return {
+  LinearLayout,
+  {
+    MaterialTextView,
+    text = "标题",
+    paddingStart = "16dp",
+    paddingEnd = "16dp",
+    paddingTop = "12dp",
+    paddingBottom = "12dp",
+    layout_marginStart = "8dp",
+    layout_marginEnd = "8dp",
+  },
 }
 </code></pre>
 <h3>可见性</h3>
@@ -74,7 +84,10 @@
 <tr><td><code>Checked</code> / <code>checked</code></td><td>任意 <code>android.widget.Checkable</code>（Switch、CheckBox、Chip、RadioButton、MaterialCardView…）</td><td><code>true</code></td></tr>
 <tr><td><code>checkable</code> / <code>Checkable</code></td><td>有 <code>setCheckable(boolean)</code> 的控件（Chip、MaterialCardView、MaterialButton…）；反射结果按 Class 缓存</td><td><code>true</code></td></tr>
 </tbody></table></div>
-<pre><code class="language-lua">{
+<pre><code class="language-lua">import "com.google.android.material.card.MaterialCardView"
+import "com.google.android.material.textview.MaterialTextView"
+
+return {
   MaterialCardView,
   layout_width = "match",
   layout_height = "wrap",
@@ -92,19 +105,21 @@
 }
 </code></pre>
 <h3>背景</h3>
-<pre><code class="language-lua">-- 颜色值
-background = 0xFFFF0000          -- 整数颜色
-background = "#FF0000"           -- 十六进制字符串
-background = "#80FF0000"         -- 带透明度
+<p>在布局文件中已有的控件表内，任选一个 <code>background</code> 字段：</p>
+<pre><code class="language-text">-- 颜色值
+background = 0xFFFF0000,         -- 整数颜色
+background = "#FF0000",          -- 十六进制字符串
+background = "#80FF0000",        -- 带透明度
 
 -- Drawable 对象
-background = drawable
+background = res.drawable("save"),
 
 -- 图片路径（自动加载）
-background = "bg.png"
+background = "bg.png",
 </code></pre>
 <h3>ID</h3>
-<pre><code class="language-lua">id = "myView"  -- 设置 ID，之后可通过变量名 myView 访问
+<p>把字段加在布局文件中已有的控件表里。若用 <code>loadlayout(layout, binding)</code> 加载，则用 <code>binding.myView</code> 访问；省略绑定表时使用全局 <code>myView</code>。</p>
+<pre><code class="language-text">id = "myView",
 </code></pre>
 <hr>
 <h2>3. 文本属性</h2>
@@ -121,13 +136,15 @@ background = "bg.png"
 <div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody>
 <tr><td><code>src</code></td><td>图片源：Drawable / 路径 / URL / <code>@drawable</code></td><td><code>res.drawable("save", color)</code></td></tr>
 <tr><td><code>scaleType</code></td><td>缩放类型</td><td><code>"centerCrop"</code></td></tr>
-<tr><td><code>iconTint</code> / <code>TintColor</code></td><td>图标着色（与 <code>src</code> 分开写）</td><td><code>ColorUtil.getColorPrimary()</code></td></tr>
+<tr><td><code>iconTint</code> / <code>TintColor</code></td><td>图标着色（与 <code>src</code> 分开写）</td><td><code>"?attr/colorPrimary"</code></td></tr>
 </tbody></table></div>
-<pre><code class="language-lua">{
+<pre><code class="language-lua">import "androidx.appcompat.widget.AppCompatImageView"
+
+return {
   AppCompatImageView,
   layout_width = "40dp",
   layout_height = "40dp",
-  src = res.drawable("save", ColorUtil.getColorPrimary()),
+  src = res.drawable("save", this.themeUtil.getColorPrimary()),
 }
 </code></pre>
 <p><code>@drawable/name</code> 本身不着色；工具栏图标优先 <code>res.drawable(name, color)</code>。找不到资源会报错。</p>
@@ -161,7 +178,10 @@ background = "bg.png"
 <p><strong>组合</strong>：用 <code>|</code> 连接，如 <code>"center_vertical|right"</code>, <code>"bottom|end"</code></p>
 <hr>
 <h2>6. RelativeLayout 规则</h2>
-<pre><code class="language-lua">{
+<pre><code class="language-lua">import "android.widget.RelativeLayout"
+import "android.widget.TextView"
+
+return {
     RelativeLayout,
     layout_width = "match",
     layout_height = "match",
@@ -191,7 +211,9 @@ background = "bg.png"
 <hr>
 <h2>8. 事件监听</h2>
 <p>所有以 <code>on</code> 开头的属性会被设置为事件监听器：</p>
-<pre><code class="language-lua">{
+<pre><code class="language-lua">import "com.google.android.material.button.MaterialButton"
+
+return {
     MaterialButton,
     text = "点击",
     onClick = function(view)
@@ -209,9 +231,13 @@ background = "bg.png"
 <h2>10. 列表与容器属性</h2>
 <h3>ListView / Spinner</h3>
 <div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>items</code></td><td>字符串数组，自动创建 Adapter</td><td><code>{ "选项1", "选项2" }</code></td></tr><tr><td><code>DividerHeight</code></td><td>分割线高度</td><td><code>0</code>, <code>1</code></td></tr><tr><td><code>FastScrollEnabled</code></td><td>快速滚动</td><td><code>true</code></td></tr></tbody></table></div>
-<pre><code class="language-lua">{
+<pre><code class="language-lua">import "android.widget.ListView"
+
+return {
     ListView,
     id = "list",
+    layout_width = "match",
+    layout_height = "match",
     items = { "苹果", "香蕉", "橙子" },
     DividerHeight = 0,
     onItemClick = function(parent, view, pos, id)
@@ -220,19 +246,23 @@ background = "bg.png"
 }
 </code></pre>
 <h3>ViewPager</h3>
-<div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>pages</code></td><td>View 列表</td><td><code>{ view1, view2, view3 }</code></td></tr><tr><td><code>pagesWithTitle</code></td><td>带标题的页面</td><td><code>{ {view1, view2}, {"标题1", "标题2"} }</code></td></tr></tbody></table></div>
-<pre><code class="language-lua">{
-    ViewPager,
-    id = "pager",
-    pages = { page1View, page2View },
+<div class="table-wrapper"><table><thead><tr><th>属性</th><th>说明</th><th>示例</th></tr></thead><tbody><tr><td><code>pages</code></td><td>页面列表，每项可为 View、布局表或可 <code>require</code> 的模块名</td><td><code>{ view1, view2 }</code></td></tr><tr><td><code>pagesWithTitle</code></td><td>页面列表与对应的标题列表</td><td><code>{ {view1, view2}, {"标题1", "标题2"} }</code></td></tr></tbody></table></div>
+<p>下面的布局文件使用带标题的页面，标题可供 TabLayout 使用。无需标题时，把 <code>pagesWithTitle</code> 字段换成 <code>pages = pageLayouts</code>；两者任选其一。</p>
+<pre><code class="language-lua">import "android.widget.TextView"
+import "androidx.viewpager.widget.ViewPager"
+
+local pageLayouts = {
+    { TextView, text = "首页内容" },
+    { TextView, text = "设置内容" },
 }
 
--- 带标题（配合 TabLayout）
-{
+return {
     ViewPager,
     id = "pager",
+    layout_width = "match",
+    layout_height = "match",
     pagesWithTitle = {
-        { page1View, page2View },
+        pageLayouts,
         { "首页", "设置" },
     },
 }
@@ -243,7 +273,7 @@ background = "bg.png"
 <p><code>ScrollView</code> 一般只放一个直接子视图，里面再放 <code>LinearLayout</code> 排布多个控件。</p>
 </blockquote>
 <h3>RecyclerView</h3>
-<p>RecyclerView 需要在 Lua 代码中设置 LayoutManager 和 Adapter：</p>
+<p>在 <code>main.lua</code> 中加载布局并创建 <code>adapter</code> 后，给绑定的 <code>recyclerView</code> 设置 LayoutManager 和 Adapter：</p>
 <pre><code class="language-lua">import "androidx.recyclerview.widget.LinearLayoutManager"
 
 recyclerView.setLayoutManager(LinearLayoutManager(activity))
@@ -257,17 +287,32 @@ recyclerView.setAdapter(adapter)
   <a class="doc-link" href="layout_style.html">布局 style / theme</a>
   <a class="doc-link" href="module_loadlayout.html">loadlayout</a>
 </nav>
-<pre><code class="language-lua">-- 按钮：主题 attr
-{ MaterialButton, text = "轮廓按钮",
-  styleAttr = "?attr/materialButtonOutlinedStyle" }
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "com.google.android.material.button.MaterialButton"
+import "vinx.material.textfield.MaterialTextField"
 
--- 输入框：Widget style（见 MaterialTextField）
-{ MaterialTextField, hint = "…",
-  style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox }
+local MDC_R = luajava.bindClass("com.google.android.material.R")
+
+return {
+  LinearLayout,
+  orientation = "vertical",
+  layout_width = "match",
+  -- 按钮：主题 attr
+  { MaterialButton, text = "轮廓按钮", styleAttr = "?attr/materialButtonOutlinedStyle" },
+  -- 输入框：Widget style
+  {
+    MaterialTextField,
+    layout_width = "match",
+    hint = "名称",
+    style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
+  },
+}
 </code></pre>
 <hr>
 <h2>12. 完整示例</h2>
-<pre><code class="language-lua">import "com.google.android.material.appbar.MaterialToolbar"
+<pre><code class="language-lua">import "android.widget.LinearLayout"
+import "android.widget.ScrollView"
+import "com.google.android.material.appbar.MaterialToolbar"
 import "com.google.android.material.textview.MaterialTextView"
 import "com.google.android.material.button.MaterialButton"
 import "com.google.android.material.card.MaterialCardView"
@@ -289,7 +334,8 @@ return {
     {
         ScrollView,
         layout_width = "match",
-        layout_height = "match",
+        layout_height = "0dp",
+        layout_weight = 1,
         {
             LinearLayout,
             orientation = "vertical",
@@ -345,4 +391,3 @@ return {
     </main>
   </body>
 </html>
-

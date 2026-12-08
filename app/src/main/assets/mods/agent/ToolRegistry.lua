@@ -72,13 +72,13 @@ local definitions = {
     parallelSafe = true, approval = "project_read", trustedDocs = true,
     ["function"] = {
       name = "read_file",
-      description = "读取文件内容。大文件按行分段读取：offset 指定从第几行开始（1 起），max 限制返回最大字符数（默认 8000）。返回带行号内容，便于后续 apply_patch。",
+      description = "读取文件内容。res/doc/<文件名> 读取应用随包文档；工程同名文件用 ./res/doc/<文件名>。大文件按行分段读取：offset 是起始行（1 起），max 限制返回长度（默认 8000）。返回带行号内容，便于继续读取或编辑工程源码。",
       parameters = {
         type = "object",
         properties = {
           path = { type = "string", description = "文件路径" },
           offset = { type = "integer", description = "起始行号（可选，默认 1）" },
-          max = { type = "integer", description = "返回最大字符数（可选，默认 8000）" },
+          max = { type = "integer", description = "每页正文的字节上限（可选，默认 8000）" },
         },
         required = { "path" },
       },
@@ -96,7 +96,7 @@ local definitions = {
         properties = {
           paths = { type = "array", items = { type = "string" }, description = "要读取的文件路径列表" },
           offset = { type = "integer", description = "起始行号（可选，默认 1）" },
-          max = { type = "integer", description = "每个文件返回最大字符数（可选，默认 4000）" },
+          max = { type = "integer", description = "每个文件正文的字节上限（可选，默认 4000）" },
         },
         required = { "paths" },
       },

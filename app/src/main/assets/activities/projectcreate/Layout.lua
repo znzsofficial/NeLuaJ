@@ -17,32 +17,38 @@ function M.build(templates, selectTemplate)
   }
   for _, template in ipairs(templates) do
     local item = template
-    local title, preview = S[item.titleKey], Preview.build(item.id)
-    preview.layout_width, preview.layout_weight = "0dp", 1.15
+    local title, description = S[item.titleKey], S[item.descriptionKey]
+    local preview = Preview.build(item.id)
+    preview.id, preview.layout_width = "template_sample_" .. item.id, "132dp"
+    preview.layout_marginStart = "12dp"
+    local copy = { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1,
+      layout_height = "wrap",
+      { TextView, text = title, textSize = "16sp", textStyle = "bold", importantForAccessibility = 2,
+        layout_width = "match", layout_height = "wrap", textColor = ink },
+    }
+    copy[#copy + 1] = { TextView, text = description, textSize = "14sp", textColor = muted,
+      layout_width = "match", layout_height = "wrap", layout_marginTop = "4dp", importantForAccessibility = 2 }
     list[#list + 1] = { Card, id = "project_template_" .. item.id,
       layout_width = "match", layout_height = "wrap",
       layout_marginBottom = "8dp", radius = "16dp", cardElevation = 0,
       cardBackgroundColor = colors.getColorSurfaceContainer(), strokeWidth = 0,
       clickable = true, focusable = true,
-      contentDescription = title .. "\n" .. S[item.descriptionKey],
+      contentDescription = title .. "\n" .. description,
       onClick = function() selectTemplate(item) end,
       { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
         layout_width = "match", layout_height = "wrap",
         padding = "16dp",
-        { TextView, text = title, textSize = "16sp", textStyle = "bold", importantForAccessibility = 2,
-          layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
-          layout_marginEnd = "8dp", textColor = ink },
-        preview,
+        copy, preview,
       },
     }
   end
-  local function summary(label, id, prominent, spaced)
+  local function summary(label, id, selectable, secondary)
     return { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
-      layout_marginBottom = spaced and "16dp" or nil,
+      layout_marginTop = "16dp",
       { TextView, text = label, textSize = "14sp", textColor = muted,
         layout_width = "match", layout_height = "wrap" },
-      { TextView, id = id, textSize = prominent and "22sp" or "16sp", textColor = ink,
-        textIsSelectable = prominent == true, layout_marginTop = "4dp",
+      { TextView, id = id, textSize = secondary and "14sp" or "16sp", textColor = secondary and muted or ink,
+        textIsSelectable = selectable == true, layout_marginTop = "4dp",
         layout_width = "match", layout_height = "wrap" },
     }
   end
@@ -50,14 +56,13 @@ function M.build(templates, selectTemplate)
     visibility = "gone", fillViewport = true,
     { LinearLayout, id = "review_body", orientation = "vertical", layout_width = "match",
       layout_height = "wrap", padding = "20dp", focusable = true, focusableInTouchMode = true,
-      { Card, layout_width = "match", layout_height = "wrap", layout_marginBottom = "12dp",
-        radius = "16dp", strokeWidth = 0, cardElevation = 0, cardBackgroundColor = colors.getColorSurfaceContainer(),
-        { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "16dp",
-          summary(S.project_path_label, "review_path", true, true),
-          summary(S.project_theme_family, "review_theme", false, true),
-          summary(S.project_permissions, "review_permissions"),
-        },
-      },
+      { TextView, id = "review_name", textSize = "22sp", textColor = ink, textStyle = "bold",
+        layout_width = "match", layout_height = "wrap" },
+      summary(S.package_name, "review_package", true),
+      summary(S.project_review_template, "review_template"),
+      summary(S.project_path_label, "review_path", true),
+      summary(S.project_theme_family, "review_theme", false, true),
+      summary(S.project_permissions, "review_permissions", false, true),
       UI.button { id = "review_files_toggle", text = S.project_preview_files, variant = "text",
         props = { checkable = true } },
       { TextView, id = "review_files", visibility = "gone", textIsSelectable = true,

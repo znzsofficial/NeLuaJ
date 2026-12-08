@@ -23,10 +23,15 @@ local function copyToAvailableName(fs, source, dir)
     end
 end
 
-local function pasteItem(clipboard, source, dir, fs, prepareCut)
+local function pasteItem(clipboard, source, dir, fs, prepareCut, resolveSource)
     local cut = clipboard.mode == "cut"
     local pending = clipboard.prepared[source]
     if pending and pending.dir ~= dir then return false end
+    local safeSource = source
+    if resolveSource then
+        safeSource = resolveSource(source)
+        if not safeSource then return false end
+    end
 
     local savedEditor
     if cut then
@@ -39,9 +44,9 @@ local function pasteItem(clipboard, source, dir, fs, prepareCut)
         local name, status
         if pending then
             name = pending.name
-            status = tostring(fs.copyNewChild(source, dir, name))
+            status = tostring(fs.copyNewChild(safeSource, dir, name))
         else
-            name, status = copyToAvailableName(fs, source, dir)
+            name, status = copyToAvailableName(fs, safeSource, dir)
         end
         if status == "incomplete" or (cut and status == "ok") then
             pending = { dir = dir, name = name, complete = status == "ok", editor = savedEditor }
@@ -52,17 +57,21 @@ local function pasteItem(clipboard, source, dir, fs, prepareCut)
 
     if cut then
         if savedEditor then pending.editor = savedEditor end
-        if fs.removeCopiedTree(source, dir, pending.name) ~= true then return false end
+        if resolveSource then
+            safeSource = resolveSource(source)
+            if not safeSource then return false end
+        end
+        if fs.removeCopiedTree(safeSource, dir, pending.name) ~= true then return false end
     end
     clipboard.prepared[source] = nil
     return true
 end
 
-function M.paste(clipboard, dir, fs, prepareCut)
+function M.paste(clipboard, dir, fs, prepareCut, resolveSource)
     local result = { done = 0, failed = 0, removed = {} }
     local remaining = {}
     for _, source in ipairs(clipboard.paths) do
-        local called, done = pcall(pasteItem, clipboard, source, dir, fs, prepareCut)
+        local called, done = pcall(pasteItem, clipboard, source, dir, fs, prepareCut, resolveSource)
         if called and done == true then
             result.done = result.done + 1
             if clipboard.mode == "cut" then result.removed[#result.removed + 1] = source end

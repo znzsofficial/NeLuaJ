@@ -92,7 +92,7 @@ local editor = {
   end,
 }
 local actions = { hideSearchBar = function() searchVisible = false end }
-local init = { Actions = actions, VISIBLE = 0, isTabletMode = function() return false end }
+local init = { Actions = actions, VISIBLE = 0, bindToolbarRun = noop, isTabletMode = function() return false end }
 package.loaded.environment = true
 package.loaded["activities.main.Init"] = init
 package.loaded["mods.utils.AppInit"] = {}

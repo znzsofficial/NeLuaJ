@@ -266,8 +266,14 @@ assert(not failedAsset and tostring(assetError):find("injected asset read except
 
 -- Integration: bundled manifests, every supported theme, every generated Lua file.
 local manifests = Registry.list()
-assert(#manifests == 6)
-local expectedIds = { blank = true, form = true, list = true, navigation = true, settings = true, webview = true }
+assert(manifests[1].id == "empty" and manifests[2].id == "blank")
+local expectedIds = {
+  empty = true, blank = true, form = true, list = true, navigation = true, settings = true, webview = true,
+  network_data = true, file_transfer = true, bottom_tabs = true, offline_library = true,
+}
+local directLayouts = { blank = true, form = true, network_data = true, file_transfer = true,
+  bottom_tabs = true, offline_library = true }
+local strictStringInventory = { blank = true, form = true, bottom_tabs = true }
 local dependencyPatterns = {
   [=[require%s*%(?%s*["']([^"']+)["']]=],
   [=[Screen%.show%s*%(%s*["']([^"']+)["']]=],
@@ -275,9 +281,10 @@ local dependencyPatterns = {
 local generatedCount, luaCount = 0, 0
 for _, manifest in ipairs(manifests) do
   assert(expectedIds[manifest.id]); expectedIds[manifest.id] = nil
-  local pilot = manifest.id == "blank" or manifest.id == "form"
+  local empty = manifest.id == "empty"
+  local direct = directLayouts[manifest.id]
   for _, theme in ipairs(Theme.OPTIONS) do
-    local supported = manifest.id == "blank" or not (Theme.isCompat(theme.value) or Theme.isMaterialComponent(theme.value))
+    local supported = empty or manifest.id == "blank" or not (Theme.isCompat(theme.value) or Theme.isMaterialComponent(theme.value))
     local family = Validator.themeFamily(manifest, theme.value)
     assert((family ~= nil) == supported, "unexpected creation theme: " .. manifest.id .. "/" .. theme.value)
     local disk = memory()
@@ -303,14 +310,18 @@ for _, manifest in ipairs(manifests) do
       assert(paths["main.lua"] and paths["init.lua"] and paths["README.md"] and paths["res/layout/main.lua"])
       local english, chinese, usedStrings = {}, {}, {}
       local locales = { ["res/string/init.lua"] = english, ["res/string/zh.lua"] = chinese }
-      for path, strings in pairs(locales) do
-        local name = manifest.id .. "/" .. path
-        assert(load(assert(project[path], "missing " .. name), name, "t", strings))()
+      if empty then
+        assert(#actual.files == 4, "the empty project must not generate helpers or sample resources")
+      else
+        for path, strings in pairs(locales) do
+          local name = manifest.id .. "/" .. path
+          assert(load(assert(project[path], "missing " .. name), name, "t", strings))()
+        end
       end
       for _, file in ipairs(actual.files) do
         if file.path:match("%.lua$") then
           local source = manifest.id .. "/" .. file.path
-          if not pilot and file.path:match("^res/layout/") then
+          if not empty and not direct and file.path:match("^res/layout/") then
             assert(file.content:find("return Screen.wrap(", 1, true), source .. " must retain its wrapped layout")
           end
           for _, pattern in ipairs(dependencyPatterns) do
@@ -321,7 +332,7 @@ for _, manifest in ipairs(manifests) do
           end
           for key in file.content:gmatch("res%.string%.([A-Za-z_][A-Za-z_0-9]*)") do
             -- The shared helper reads this key only for legacy wrapped layouts.
-            local optionalTitle = pilot and file.path == "app/screen.lua" and key == "app_title"
+            local optionalTitle = direct and file.path == "app/screen.lua" and key == "app_title"
             if not optionalTitle then
               assert(type(english[key]) == "string" and english[key] ~= "", source .. " missing English string " .. key)
               assert(key == "app_title" or (type(chinese[key]) == "string" and chinese[key] ~= ""),
@@ -331,33 +342,43 @@ for _, manifest in ipairs(manifests) do
           end
         end
       end
-      if pilot then
+      if direct then
         assert(english.app_title == nil and chinese.app_title == nil, manifest.id .. " must use the Activity title")
-        assert(next(usedStrings), manifest.id .. " must retain its localized copy")
-        for path in pairs(paths) do
-          if path:match("^res/string/") then
-            assert(locales[path], manifest.id .. " unexpected locale file " .. path)
+        assert(next(english) and next(chinese), manifest.id .. " must retain its localized copy")
+        for _, pair in ipairs({ { english, chinese }, { chinese, english } }) do
+          for key, value in pairs(pair[1]) do
+            assert(type(value) == "string" and value ~= "" and type(pair[2][key]) == "string",
+              manifest.id .. " missing or invalid localized string " .. key)
+            if strictStringInventory[manifest.id] then
+              assert(usedStrings[key], manifest.id .. " has unused string " .. key)
+            end
           end
         end
-        for path, strings in pairs(locales) do
-          for key in pairs(strings) do
-            assert(usedStrings[key], manifest.id .. "/" .. path .. " has unused string " .. key)
+        if strictStringInventory[manifest.id] then
+          assert(next(usedStrings), manifest.id .. " must reference its localized copy")
+          for path in pairs(paths) do
+            if path:match("^res/string/") then assert(locales[path], manifest.id .. " unexpected locale file " .. path) end
           end
         end
-      else
+      elseif not empty then
         assert(english.app_title == config.appName, manifest.id .. " must retain its legacy title resource")
         assert(paths["res/string/en.lua"] and paths["res/string/default.lua"], manifest.id .. " missing legacy locale files")
       end
       local settings = {}
       assert(load(project["init.lua"], "init", "t", settings))()
       assert(settings.app_name == config.appName and settings.NeLuaJ_Theme == theme.value)
-      assert(#settings.user_permission == 0)
+      if manifest.id == "network_data" then
+        assert(#settings.user_permission == 1 and settings.user_permission[1] == "INTERNET")
+        errorAt(bundled.preview(options({ templateId = manifest.id, themeName = theme.value, useInternet = false })), "validate")
+      else
+        assert(#settings.user_permission == 0)
+      end
     else
       errorAt(actual, "validate")
     end
   end
 end
-assert(next(expectedIds) == nil and generatedCount >= 6)
+assert(next(expectedIds) == nil and generatedCount >= #manifests)
 
 -- Optional modules are real assets, included in the same preview and write transaction.
 fs = memory()

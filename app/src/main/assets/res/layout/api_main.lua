@@ -1,41 +1,22 @@
-import "android.widget.LinearLayout"
-import "android.widget.ListView"
-import "vinx.material.textfield.MaterialTextField"
-import "com.google.android.material.divider.MaterialDivider"
-local ColorUtil = this.themeUtil
-return {
-  LinearLayout,
-  layout_height = "match",
-  layout_width = "match",
-  id = "ll",
-  orientation = "vertical",
-  {
-    MaterialTextField,
-    layout_width = "fill",
-    layout_height = "wrap",
-    textSize = "12sp",
-    singleLine = true,
-    layout_marginLeft = "16dp",
-    layout_marginRight = "16dp",
-    layout_marginTop = "8dp",
-    layout_marginBottom = "4dp",
-    TintColor = ColorUtil.getColorPrimary(),
-    style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
-    id = "edit",
+local Linear = luajava.bindClass "android.widget.LinearLayout"
+local List = luajava.bindClass "android.widget.ListView"
+local Text = luajava.bindClass "com.google.android.material.textview.MaterialTextView"
+local UI = require "mods.ui.Components"
+local S = res.string
+
+return { Linear, orientation = "vertical", layout_width = "match", layout_height = "match",
+  backgroundColor = "?attr/colorSurface",
+  { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    paddingStart = "16dp", paddingEnd = "16dp", paddingTop = "8dp",
+    UI.textField { id = "edit", hint = S.search_hint },
+    { Linear, layout_width = "match", layout_height = "wrap", gravity = "center_vertical",
+      UI.button { id = "scope", variant = "tonal", props = { maxWidth = "196dp", maxLines = 2 } },
+      { Text, id = "status", layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+        layout_marginStart = "12dp", gravity = "end", textSize = "14sp", textColor = "?attr/colorOnSurfaceVariant",
+        accessibilityLiveRegion = 1 },
+    },
+    UI.button { id = "retry", text = S.retry, variant = "text", props = { visibility = "gone" } },
   },
-  {
-    MaterialDivider,
-    layout_width = "fill",
-    layout_height = "1dp",
-  },
-  {
-    ListView,
-    DividerHeight = 0,
-    layout_width = "match",
-    id = "clist",
-    FastScrollEnabled = true,
-    paddingTop = "4dp",
-    paddingBottom = "4dp",
-    clipToPadding = false,
-  },
+  { List, id = "clist", layout_width = "match", layout_height = "0dp", layout_weight = 1,
+    dividerHeight = 0, fastScrollEnabled = true, paddingBottom = "8dp", clipToPadding = false },
 }

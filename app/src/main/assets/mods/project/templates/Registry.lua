@@ -1,6 +1,9 @@
 -- Only bundled, declarative manifests are registered; no user-supplied Lua is loaded.
 local M = {}
-M.IDS = { "blank", "form", "list", "navigation", "settings", "webview" }
+M.IDS = {
+  "empty", "blank", "form", "list", "navigation", "settings", "webview",
+  "network_data", "file_transfer", "bottom_tabs", "offline_library",
+}
 M.MODULES = {
   time = { source = "templates/shared/modules/TimeMeter.lua", path = "mods/TimeMeter.lua" },
   array = { source = "templates/shared/modules/Array.lua", path = "mods/Array.lua" },

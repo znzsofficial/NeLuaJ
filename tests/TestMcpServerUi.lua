@@ -71,10 +71,12 @@ end
 local canonicalPaths = {}
 local function javaFile(path)
   return { path = path, getCanonicalFile = function() return javaFile(canonicalPaths[path] or path) end,
+    getPath = function() return path end, getParent = function() return path:match("^(.*)/[^/]+$") end,
     getParentFile = function() return javaFile(path:match("^(.*)/[^/]+$")) end,
     getName = function() return path:match("([^/]+)$") end,
+    isFile = function() return path:match("%.lua$") ~= nil end,
     equals = function(other) return other.path == path end,
-    isDirectory = function() return true end, canRead = function() return true end }
+    isDirectory = function() return not path:match("%.lua$") end, canRead = function() return true end }
 end
 
 local function jsonObject(value)
@@ -202,6 +204,7 @@ local panel = latest()
 local views = panel.View.ids
 assert(views.endpoint.layout.typeface == monospace and views.endpoint.layout.fontFamily == nil)
 assert(views.status.text == S.mcp_stopped and views.primary.text == S.mcp_start and not views.primary.enabled)
+assert(views.directionHint.text == S.mcp_inbound_hint and views.accessHint.text == S.mcp_choose_hint)
 click(views.project)
 assert(requested == 1 and #jobs == 0)
 allowed = true
@@ -256,11 +259,13 @@ latest().dismiss()
 click(panel.getButton(-3))
 complete()
 assert(panel.isShowing() and views.status.text == S.mcp_stopped and views.primary.text == S.mcp_start)
+assert(views.permissionValue.text == S.mcp_access_read and views.authenticationValue.text == S.mcp_auth_on)
 click(views.authentication)
 latest().choose(0)
 click(views.primary)
 complete()
 assert(views.tokenActions.visibility == 0 and views.tokenWarning.visibility == 8)
+assert(views.copyHint.text == S.mcp_copy_separate_hint)
 click(views.token)
 assert(clips[2].value == "fixture-token" and clips[2].sensitive)
 click(views.rotate)
@@ -310,11 +315,35 @@ print("PASS stale scan callbacks do not open a picker over a reopened panel")
 
 -- Exercise the editor action with an open file in a different project.
 for _, name in ipairs({ "java.io.File", "android.content.Intent", "android.content.ComponentName",
-    "android.animation.AnimatorSet", "android.animation.ObjectAnimator", "com.google.android.material.dialog.MaterialAlertDialogBuilder",
+    "androidx.appcompat.widget.PopupMenu", "com.google.android.material.dialog.MaterialAlertDialogBuilder",
     "mods.utils.EditorUtil", "mods.utils.ActivityUtil", "mods.project.RunLauncher" }) do
   package.loaded[name] = {}
 end
 luajava.newInstance = function() return {} end
+local editor = package.loaded["mods.utils.EditorUtil"]
+local activityUtil = package.loaded["mods.utils.ActivityUtil"]
+local runLauncher = package.loaded["mods.project.RunLauncher"]
+local menuItems, popupAnchor
+local function popup(_, anchor)
+  popupAnchor, menuItems = anchor, {}
+  local menu = { add = function(label)
+    local item = {}
+    menuItems[label] = item
+    return item
+  end }
+  return { getMenu = function() return menu end, show = function() end }
+end
+local intent = {}
+intent.setComponent = function(value) intent.component = value end
+intent.setAction = function(value) intent.action = value end
+intent.putExtra = function(key, value) intent[key] = value end
+intent.addFlags = function() end
+package.loaded["java.io.File"] = javaFile
+package.loaded["androidx.appcompat.widget.PopupMenu"] = popup
+package.loaded["android.content.Intent"] = setmetatable({FLAG_ACTIVITY_CLEAR_TOP = 1, FLAG_ACTIVITY_SINGLE_TOP = 2}, {
+  __call = function() return intent end,
+})
+package.loaded["android.content.ComponentName"] = function(packageName, name) return packageName .. "/" .. name end
 local Actions = require("activities.main.Actions")
 Bean.Path.this_dir, Bean.Path.this_file = "/projects//alpha/src/", "/projects/beta/main.lua"
 Bean.Project = { this_project = "beta" }
@@ -388,4 +417,58 @@ for _, directory in ipairs({ "/projects", "/projects/alpha" }) do
   Panel.dismiss()
 end
 print("PASS the editor connection uses its root snapshot, preserves active authorization, and requires explicit Start and Stop")
+
+-- The action bar and custom run shortcut both pass their actual view to the same action.
+local runMode, active, writes, saved, lastRun, sent, notice = "menu", "/projects/beta/screen.lua", 0, true
+Bean.Path.this_dir = "/projects/alpha/src"
+editor.currentFile = function() return active end
+editor.save = function() writes = writes + 1; return saved end
+runLauncher.launchScript = function(_, path) lastRun = path; return true end
+this.getSharedData = function(key) if key == "run_key_mode" then return runMode end end
+this.startActivity = function(value) sent = value end
+MainActivity = { Public = { snack = function(value) notice = value end } }
+local openedPage
+activityUtil.open = function(...) openedPage = { ... } end
+local toolbar, shortcut = {}, {}
+Actions.pressRun(toolbar)
+assert(popupAnchor == toolbar and writes == 0)
+assert(menuItems[S.run_code .. ": screen.lua"] and menuItems[S.run_project .. ": beta/main.lua"])
+Actions.pressRun(shortcut)
+assert(popupAnchor == shortcut)
+menuItems[S.run_project .. ": beta/main.lua"].onMenuItemClick()
+assert(lastRun == "/projects/beta/main.lua" and writes == 1, "run the project owning the open file")
+runMode = "file"
+assert(Actions.runButtonText() == S.run_code .. "\nscreen.lua")
+Actions.pressRun(toolbar)
+assert(lastRun == active and writes == 2)
+runMode = "project"
+assert(Actions.runButtonText() == S.run_project .. "\nbeta")
+Actions.pressRun(shortcut)
+assert(lastRun == "/projects/beta/main.lua" and writes == 3)
+
+Actions.openAgentCenter()
+assert(openedPage[1] == "agent_center" and openedPage[2] == "/projects/alpha")
+openedPage = nil
+saved = false
+Actions.openJavaAnalysis()
+assert(not openedPage and notice == S.save_fail)
+saved = true
+Actions.openJavaAnalysis()
+assert(openedPage[1] == "fix" and openedPage[2] == active)
+
+local buildPath = "com.nekolaska.Builder.extra.PROJECT_PATH"
+canonicalPaths["/projects/beta"] = "/physical/Projects/beta"
+Actions.openBuild()
+assert(sent == intent and sent[buildPath] == "/physical/Projects/beta")
+sent, active = nil, "/outside/main.lua"
+Actions.openBuild()
+assert(not sent and notice == S.editor_build_outside_projects, "do not substitute the browser's unrelated project")
+active, canonicalPaths["/projects/beta"] = "/projects/beta/screen.lua", "/physical/Elsewhere/beta"
+Actions.openBuild()
+assert(not sent and notice == S.editor_build_outside_projects, "do not hand off a canonical path outside Projects")
+active, Bean.Path.this_dir = "/projects/standalone.lua", "/projects"
+assert(Actions.runButtonText() == S.run_code .. "\nstandalone.lua")
+Actions.pressRun(toolbar)
+assert(lastRun == active, "a standalone file must not be its own project")
+print("PASS run modes, real anchors, agent project root and guarded Builder/import handoffs")
 print("ALL-PASS")

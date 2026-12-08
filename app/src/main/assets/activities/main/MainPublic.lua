@@ -2,6 +2,7 @@ import "java.io.File"
 import "android.content.Intent"
 import "android.webkit.MimeTypeMap"
 import "android.net.Uri"
+import "androidx.core.view.GravityCompat"
 import "com.google.android.material.snackbar.Snackbar"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 local BottomSheetDialog = bindClass "com.google.android.material.bottomsheet.BottomSheetDialog"
@@ -10,7 +11,6 @@ local TabUtil = require "mods.utils.TabUtil"
 local BrowserFileOps = require "mods.files.BrowserFileOps"
 local ProjectContext = require "mods.project.ProjectContext"
 import "mods.utils.EditorUtil"
-import "mods.utils.PathManager"
 local res = res
 
 local _M = {}
@@ -100,6 +100,22 @@ function _M.snack(arg)
     end
 end
 
+function _M.openEditorFile(path)
+    if not File(path).isFile() then
+        _M.snack(res.string.navigation_file_missing)
+        return false
+    end
+    EditorUtil.fromRecy = true
+    local ok, opened, reason = pcall(EditorUtil.load, path)
+    if not ok or not opened or EditorUtil.currentFile() ~= path then
+        EditorUtil.fromRecy = false
+        _M.snack(reason == "save_failed" and res.string.save_fail or res.string.navigation_file_failed)
+        return false
+    end
+    if not require("activities.main.Init").isTabletMode() then drawer.closeDrawer(GravityCompat.START) end
+    return true
+end
+
 function _M.closeRemovedTabs(paths)
     if #paths == 0 then return end
     local current = EditorUtil.currentFile()
@@ -155,6 +171,70 @@ local function nameResult(result)
     return tostring(result or "failed")
 end
 
+local function checkActionPath(validate, path, parent)
+    if not validate or (validate(path) and (not parent or validate(parent))) then return true end
+    _M.snack(res.string.editor_folder_missing)
+    return false
+end
+
+local function confirmDelete(path, name, validate)
+    MaterialAlertDialogBuilder(activity)
+        .setTitle(name)
+        .setMessage(res.string.sure_to_delete .. "\n" .. path)
+        .setPositiveButton(res.string.delete, function()
+            if checkActionPath(validate, path) then _M.deleteFile(path) end
+        end)
+        .setNegativeButton(android.R.string.cancel, nil)
+        .show()
+end
+
+function _M.promptCreate(directory, isDir, validate)
+    local layout = {}
+    local title = isDir and res.string.new_dir or res.string.new_file
+    local content = loadlayout(res.layout.dialog_fileinput, layout)
+    layout.file_name.setHint(title)
+    MaterialAlertDialogBuilder(activity)
+        .setTitle(title)
+        .setMessage(res.string.editor_file_destination:format(directory))
+        .setView(content)
+        .setPositiveButton(res.string.editor_file_create_action, function()
+            if not checkActionPath(validate, directory) then return end
+            if validate and not File(directory).isDirectory() then
+                _M.snack(res.string.editor_folder_missing)
+                return
+            end
+            local text = layout.file_name.text
+            local result
+            if isDir then
+                result = nameResult(LuaFileUtil.mkdirChild(directory, text))
+            else
+                result = nameResult(LuaFileUtil.createChild(directory, text, ""))
+            end
+            if result == "exists" then
+                _M.snack(res.string.have_same_name)
+                return
+            end
+            if result ~= "ok" then
+                _M.snack(res.string.editor_file_create_failed)
+                return
+            end
+            -- The tree can show the destination even when it isn't this_dir.
+            if validate or Bean.Path.this_dir == directory then
+                MainActivity.RecyclerView.update()
+            end
+            _M.snack(res.string.editor_file_created)
+        end)
+        .setNegativeButton(android.R.string.cancel, nil)
+        .show()
+end
+
+local function saveBeforeRename()
+    local ok, saved = pcall(EditorUtil.save)
+    if ok and (saved == true or saved == "same") then return true end
+    _M.snack(res.string.save_fail)
+    return false
+end
+
 function _M.createProject(name)
     require("activities.main.CreateProject").show({
         snack = function(msg) _M.snack(msg) end,
@@ -162,9 +242,15 @@ function _M.createProject(name)
     return _M
 end
 
-function _M.fileMenu(path, name)
+function _M.fileMenu(path, name, options)
     local layout = {}
     local sublayout = {}
+    local parent = tostring(File(path).getParent())
+    local validate = options and options.validate
+    local validateCreate
+    if validate then
+        validateCreate = function(directory) return validate(path) and validate(directory) end
+    end
     -- 顺便把name传进来，省得再获取一次
     local fileDialog = BottomSheetDialog(activity)
     local fileContent = loadlayout(res.layout.file_menu, layout)
@@ -173,22 +259,17 @@ function _M.fileMenu(path, name)
     layout.nameText.setText(name)
     layout.button_copy.onClick = function()
         fileDialog.dismiss()
-        MainActivity.RecyclerView.copyPaths({ path })
+        if not checkActionPath(validate, path) then return end
+        MainActivity.RecyclerView.copyPaths({ path }, options and options.sourceRoot)
     end
     layout.button_cut.onClick = function()
         fileDialog.dismiss()
-        MainActivity.RecyclerView.cutPaths({ path })
+        if not checkActionPath(validate, path) then return end
+        MainActivity.RecyclerView.cutPaths({ path }, options and options.sourceRoot)
     end
-    layout.button_delete.onClick = function(v)
+    layout.button_delete.onClick = function()
         fileDialog.dismiss()
-        MaterialAlertDialogBuilder(activity)
-                .setTitle(name)
-                .setMessage(res.string.sure_to_delete)
-                .setPositiveButton(android.R.string.ok, function()
-            _M.deleteFile(path)
-        end)
-                .setNegativeButton(android.R.string.cancel, nil)
-                .show();
+        confirmDelete(path, name, validate)
     end
     layout.button_rename.onClick = function()
         fileDialog.dismiss()
@@ -196,19 +277,17 @@ function _M.fileMenu(path, name)
                 .setTitle(res.string.file_name)
                 .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
                 .setPositiveButton(android.R.string.ok, function()
+            if not checkActionPath(validate, path, parent) then return end
             local text = sublayout.file_name.text
-            local new_path = LuaFileUtil.child(Bean.Path.this_dir, text)
+            local new_path = LuaFileUtil.child(parent, text)
             if not new_path then
                 _M.snack(res.string.rename_fail)
                 return
             end
+            if new_path == path then return end
             local wasCurrent = EditorUtil.currentFile() == path
             if wasCurrent then
-                local ok, saved = pcall(EditorUtil.save)
-                if not ok or (saved ~= true and saved ~= "same") then
-                    _M.snack(res.string.save_fail)
-                    return
-                end
+                if not saveBeforeRename() or not checkActionPath(validate, path, parent) then return end
             end
             local result = nameResult(LuaFileUtil.renameWithin(path, text))
             if result == "same" then return end
@@ -239,45 +318,11 @@ function _M.fileMenu(path, name)
     end
     layout.button_cdir.onClick = function()
         fileDialog.dismiss()
-        MaterialAlertDialogBuilder(activity)
-                .setTitle(res.string.new_dir)
-                .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
-                .setPositiveButton(android.R.string.ok, function()
-            local result = nameResult(LuaFileUtil.mkdirChild(Bean.Path.this_dir, sublayout.file_name.text))
-            if result == "exists" then
-                _M.snack(res.string.have_same_name)
-            elseif result == "ok" then
-                swipeRefresh.setRefreshing(true)
-                MainActivity.RecyclerView.update()
-                _M.snack(res.string.create_success)
-            else
-                _M.snack(res.string.rename_fail)
-            end
-        end)
-                .setNegativeButton(android.R.string.cancel, nil)
-                .show();
-        sublayout.file_name.setHint(res.string.new_dir)
+        _M.promptCreate(parent, true, validateCreate)
     end
     layout.button_cfile.onClick = function()
         fileDialog.dismiss()
-        MaterialAlertDialogBuilder(activity)
-                .setTitle(res.string.new_file)
-                .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
-                .setPositiveButton(android.R.string.ok, function()
-            local result = nameResult(LuaFileUtil.createChild(Bean.Path.this_dir, sublayout.file_name.text, ""))
-            if result == "exists" then
-                _M.snack(res.string.have_same_name)
-            elseif result == "ok" then
-                swipeRefresh.setRefreshing(true)
-                _M.snack(res.string.create_success)
-                MainActivity.RecyclerView.update()
-            else
-                _M.snack(res.string.rename_fail)
-            end
-        end)
-                .setNegativeButton(android.R.string.cancel, nil)
-                .show();
-        sublayout.file_name.setHint(res.string.new_file)
+        _M.promptCreate(parent, false, validateCreate)
     end
 end
 
@@ -295,9 +340,7 @@ function _M.projectMenu(path, name)
         snack = function(msg) _M.snack(msg) end,
         parentDir = Bean.Path.this_dir,
         open = function(projectPath)
-            PathManager.updateDir(projectPath)
-            filetab.setPath(projectPath)
-            MainActivity.RecyclerView.update()
+            MainActivity.RecyclerView.openDirectory(projectPath)
         end,
         openSettings = function(projectPath)
             pcall(function()
@@ -310,26 +353,10 @@ function _M.projectMenu(path, name)
             end)
         end,
         openInit = function(initPath, line)
-            EditorUtil.fromRecy = true
-            EditorUtil.load(initPath)
-            pcall(function()
-                if line and EditorUtil.currentFile() == initPath then EditorUtil.goToSourceLine(line) end
-                local Init = require "activities.main.Init"
-                if not (Init.isTabletMode and Init.isTabletMode()) then
-                    drawer.closeDrawer(luajava.bindClass("androidx.core.view.GravityCompat").START)
-                end
-            end)
+            if _M.openEditorFile(initPath) and line then EditorUtil.goToSourceLine(line) end
         end,
-        run = function(projectPath, projectName)
-            pcall(function()
-                local Init = require "activities.main.Init"
-                if Init.Actions and Init.Actions.runProject then
-                    Bean.Project.this_project = projectName
-                    Init.Actions.runProject()
-                else
-                    activity.newActivity(projectPath .. "/main.lua")
-                end
-            end)
+        run = function(projectPath)
+            require("activities.main.Actions").runProject(projectPath)
         end,
         beforeRename = function()
             swipeRefresh.setRefreshing(true)
@@ -347,8 +374,10 @@ function _M.projectMenu(path, name)
     })
 end
 
-function _M.dirMenu(path, name)
-    if isProjectFolder(path) then
+function _M.dirMenu(path, name, options)
+    local validate = options and options.validate
+    local paste = options and options.paste
+    if not validate and not paste and isProjectFolder(path) then
         return _M.projectMenu(path, name)
     end
 
@@ -356,27 +385,28 @@ function _M.dirMenu(path, name)
     local sublayout = {}
     local dirDialog = BottomSheetDialog(activity)
     local dirContent = loadlayout(res.layout.dir_menu, layout)
-    showBottomSheet(dirDialog, dirContent)
     layout.pathText.setText(path)
     layout.nameText.setText(name)
     layout.button_copy.onClick = function()
         dirDialog.dismiss()
-        MainActivity.RecyclerView.copyPaths({ path })
+        if not checkActionPath(validate, path) then return end
+        MainActivity.RecyclerView.copyPaths({ path }, options and options.sourceRoot)
     end
     layout.button_cut.onClick = function()
         dirDialog.dismiss()
-        MainActivity.RecyclerView.cutPaths({ path })
+        if not checkActionPath(validate, path) then return end
+        MainActivity.RecyclerView.cutPaths({ path }, options and options.sourceRoot)
+    end
+    if paste then
+        layout.button_paste_here.setVisibility(0)
+        layout.button_paste_here.onClick = function()
+            dirDialog.dismiss()
+            if checkActionPath(validate, path) then paste(path) end
+        end
     end
     layout.button_delete.onClick = function()
         dirDialog.dismiss()
-        MaterialAlertDialogBuilder(activity)
-                .setTitle(name)
-                .setMessage(res.string.sure_to_delete)
-                .setPositiveButton(android.R.string.ok, function()
-            _M.deleteFile(path)
-        end)
-                .setNegativeButton(android.R.string.cancel, nil)
-                .show();
+        confirmDelete(path, name, validate)
     end
     layout.button_rename.onClick = function()
         dirDialog.dismiss()
@@ -385,6 +415,22 @@ function _M.dirMenu(path, name)
                 .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
                 .setPositiveButton(android.R.string.ok, function()
             local text = sublayout.file_name.text
+            if validate then
+                local parent = tostring(File(path).getParent())
+                if not checkActionPath(validate, path, parent) then return end
+                local current = EditorUtil.currentFile()
+                if ProjectContext.contains(current, path) then
+                    local target = LuaFileUtil.child(parent, text)
+                    if not target then
+                        _M.snack(res.string.rename_fail)
+                        return
+                    end
+                    if target == path then return end
+                    -- Keep edits before checkAll closes tabs under the old directory.
+                    if not checkActionPath(validate, current) or not saveBeforeRename() then return end
+                    if not checkActionPath(validate, path, parent) then return end
+                end
+            end
             local result = nameResult(LuaFileUtil.renameWithin(path, text))
             if result == "same" then return end
             if result == "exists" then
@@ -406,48 +452,13 @@ function _M.dirMenu(path, name)
     end
     layout.button_cdir.onClick = function()
         dirDialog.dismiss()
-        MaterialAlertDialogBuilder(activity)
-                .setTitle(res.string.new_dir)
-                .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
-                .setPositiveButton(android.R.string.ok, function()
-            local result = nameResult(LuaFileUtil.mkdirChild(path, sublayout.file_name.text))
-            if result == "exists" then
-                _M.snack(res.string.have_same_name)
-            elseif result == "ok" then
-                _M.snack(res.string.create_success)
-                if Bean.Path.this_dir == path then
-                    MainActivity.RecyclerView.update()
-                end
-            else
-                _M.snack(res.string.rename_fail)
-            end
-        end)
-                .setNegativeButton(android.R.string.cancel, nil)
-                .show();
-        sublayout.file_name.setHint(res.string.new_dir)
+        _M.promptCreate(path, true, validate)
     end
     layout.button_cfile.onClick = function()
         dirDialog.dismiss()
-        MaterialAlertDialogBuilder(activity)
-                .setTitle(res.string.new_file)
-                .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
-                .setPositiveButton(android.R.string.ok, function()
-            local result = nameResult(LuaFileUtil.createChild(path, sublayout.file_name.text, ""))
-            if result == "exists" then
-                _M.snack(res.string.have_same_name)
-            elseif result == "ok" then
-                _M.snack(res.string.create_success)
-                if Bean.Path.this_dir == path then
-                    MainActivity.RecyclerView.update()
-                end
-            else
-                _M.snack(res.string.rename_fail)
-            end
-        end)
-                .setNegativeButton(android.R.string.cancel, nil)
-                .show();
-        sublayout.file_name.setHint(res.string.new_file)
+        _M.promptCreate(path, false, validate)
     end
+    showBottomSheet(dirDialog, dirContent)
 end
 
 function _M.dexDialog(path)

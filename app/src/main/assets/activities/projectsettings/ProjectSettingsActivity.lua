@@ -1,7 +1,7 @@
 ---@diagnostic disable: undefined-global
 require "mods.bootstrap"
 import "java.io.File"
-import "java.io.FileOutputStream"
+import "java.io.ByteArrayOutputStream"
 import "android.content.Intent"
 import "android.app.Activity"
 import "android.graphics.Bitmap"
@@ -9,12 +9,15 @@ import "android.graphics.BitmapFactory"
 import "android.graphics.drawable.ColorDrawable"
 import "android.widget.LinearLayout"
 import "android.content.pm.PermissionInfo"
+import "android.text.TextWatcher"
 import "com.google.android.material.snackbar.Snackbar"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 import "vinx.material.textfield.MaterialTextField"
 
 local InitConfig = require "mods.project.InitLuaUtil"
 local ActivityUtil = require "mods.utils.ActivityUtil"
+local BrowserFileOps = require "mods.files.BrowserFileOps"
+local AtomicFile = luajava.kotlinObject("com.nekolaska.io.AtomicFile")
 
 this.dynamicColor()
 local res = res
@@ -45,6 +48,7 @@ activity {
   }
 
 -- 顶栏是 background，底部保存条是 surface。
+activity.getWindow().setSoftInputMode(0x10)
 require("mods.utils.SystemBars").apply(
   activity.getWindow(),
   barColor,
@@ -62,6 +66,7 @@ local THEME_OPTIONS = ProjectTheme.OPTIONS
 local selectedThemeValue = ProjectTheme.DEFAULT
 local permissions = {} -- Ordered names; platform permissions use their short form.
 local permCatalogCache -- { { name=, full=, label= }, ... }
+local updatingForm, refreshSaveState = false, nil
 
 local function themeLabel(opt)
   return ProjectTheme.displayLabel(opt, res)
@@ -181,10 +186,18 @@ local function refreshPermSummary()
   pcall(function() ps_perm_summary.setText(text) end)
 end
 
+local iconPath = projectDir .. "/icon.png"
+local iconBusy = false
+local function refreshIconControls()
+  ps_pick_icon.setEnabled(not iconBusy)
+  ps_clear_icon.setEnabled(not iconBusy and File(iconPath).isFile())
+end
+
 local function refreshIcon()
+  refreshIconControls()
   pcall(function()
     local size = this.dpToPx(56)
-    local iconFile = File(projectDir .. "/icon.png")
+    local iconFile = File(iconPath)
     if iconFile.isFile() then
       local bmp = BitmapFactory.decodeFile(iconFile.getAbsolutePath())
       if bmp then
@@ -200,21 +213,22 @@ local function refreshIcon()
   end)
 end
 
-local function saveIconFromUri(uri)
-  if not uri then return false end
-  local ok = pcall(function()
-    local input = activity.getContentResolver().openInputStream(uri)
-    if not input then error("open stream failed") end
-    local bmp = BitmapFactory.decodeStream(input)
-    pcall(function() input.close() end)
-    if not bmp then error("decode failed") end
-    local out = FileOutputStream(projectDir .. "/icon.png")
-    local compressed = bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-    out.flush()
-    out.close()
-    if not compressed then error("compress failed") end
+local function encodeIcon(uri)
+  local input = activity.getContentResolver().openInputStream(uri)
+  if not input then return end
+  local decoded, bmp = pcall(function() return BitmapFactory.decodeStream(input) end)
+  pcall(function() input.close() end)
+  if not decoded or not bmp then return end
+  local out = ByteArrayOutputStream()
+  if bmp.compress(Bitmap.CompressFormat.PNG, 100, out) then return out.toByteArray() end
+end
+
+local function publishIcon(png)
+  return BrowserFileOps.withWriteToken("project-icon", function()
+    if not File(projectDir).isDirectory() then return false end
+    AtomicFile.replaceBytesOrThrow(iconPath, png)
+    return true
   end)
-  return ok
 end
 
 local function showThemePicker()
@@ -246,6 +260,7 @@ local function showThemePicker()
         if opt then selectedThemeValue = opt.value end
       end
       refreshThemeUi()
+      refreshSaveState()
     end)
     .setNegativeButton(android.R.string.cancel, nil)
     .show()
@@ -269,6 +284,7 @@ local function applyPermissionChecks(entries, checked)
   for _, entry in ipairs(entries) do keep(entry.name) end
   permissions = nextList
   refreshPermSummary()
+  refreshSaveState()
 end
 
 local function showPermissionEditor()
@@ -360,6 +376,7 @@ showAddPermission = function()
       else
         permissions[#permissions + 1] = name
         refreshPermSummary()
+        refreshSaveState()
         snack(res.string.project_permissions_added)
       end
     end)
@@ -392,18 +409,21 @@ local function showStatus(message, line)
 end
 
 local function displayDocument(loaded)
+  updatingForm = true
   snapshot = loaded
   local enabled = loaded.ok
   for _, view in pairs(inputViews) do
     view.setEnabled(enabled)
     view.setError(nil)
   end
-  for _, view in ipairs({ ps_theme_pick, ps_perm_edit, ps_perm_add, ps_debug, ps_save }) do
+  for _, view in ipairs({ ps_theme_pick, ps_perm_edit, ps_perm_add, ps_debug }) do
     view.setEnabled(enabled)
   end
   if not enabled then
     local issue = loaded.issue
     showStatus(res.string.project_init_source_only .. (issue and ("\n" .. issue.detail) or ""), issue and issue.line)
+    updatingForm = false
+    refreshSaveState()
     return
   end
 
@@ -425,6 +445,8 @@ local function displayDocument(loaded)
     if not firstLine and issue.line > 0 then firstLine = issue.line end
   end
   showStatus(#details > 0 and table.concat(details, "\n") or nil, firstLine)
+  updatingForm = false
+  refreshSaveState()
 end
 
 local function reloadForm()
@@ -453,6 +475,24 @@ local function hasChanges()
   end
   return false
 end
+
+refreshSaveState = function()
+  if updatingForm then return end
+  local dirty = hasChanges()
+  local label = res.string.project_settings_source_only
+  if snapshot and snapshot.ok then
+    label = dirty and res.string.project_settings_unsaved or res.string.project_settings_saved
+  end
+  if tostring(ps_save_status.getText()) ~= label then ps_save_status.setText(label) end
+  ps_save.setEnabled(dirty)
+end
+
+for _, view in pairs(inputViews) do
+  view.addTextChangedListener(TextWatcher {
+    beforeTextChanged = function() end, onTextChanged = function() end, afterTextChanged = refreshSaveState,
+  })
+end
+ps_debug.setOnCheckedChangeListener(refreshSaveState)
 
 local function leaveForm(action)
   if not hasChanges() then action() return end
@@ -499,13 +539,25 @@ pcall(function()
     if not data then return end
     local uri
     pcall(function() uri = data.getData() end)
-    if not uri then return end
-    if saveIconFromUri(uri) then
+    if not uri or iconBusy then return end
+    iconBusy = true
+    refreshIconControls()
+    local function finishedIcon(png)
+      iconBusy = false
+      if this.isFinishing() or this.isDestroyed() then return end
+      -- Publish with the other foreground project operations, after the IO
+      -- job and only while this settings page still owns the destination.
+      local saved, reason
+      if png then saved, reason = publishIcon(png) end
       refreshIcon()
-      snack(res.string.project_icon_updated)
-    else
-      snack(res.string.project_icon_fail)
+      snack(saved and res.string.project_icon_updated
+        or (reason == "busy" and res.string.project_init_busy or res.string.project_icon_fail))
     end
+    local scheduled = pcall(xTask, function()
+      local encoded, png = pcall(encodeIcon, uri)
+      if encoded then return png end
+    end, finishedIcon, "io")
+    if not scheduled then finishedIcon() end
   end)
 end)
 
@@ -514,6 +566,7 @@ ps_perm_edit.onClick = showPermissionEditor
 ps_perm_add.onClick = showAddPermission
 
 ps_pick_icon.onClick = function()
+  if iconBusy then return end
   if not pickLauncher then
     snack(res.string.not_supported)
     return
@@ -522,15 +575,22 @@ ps_pick_icon.onClick = function()
   intent.addCategory(Intent.CATEGORY_OPENABLE)
   intent.setType("image/*")
   pcall(function() intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) end)
-  pcall(function() pickLauncher.launch(intent) end)
+  local launched = pcall(function() pickLauncher.launch(intent) end)
+  if not launched then snack(res.string.project_icon_fail) end
 end
 
 ps_clear_icon.onClick = function()
-  local f = File(projectDir .. "/icon.png")
-  if f.isFile() then
-    pcall(function() f.delete() end)
-    refreshIcon()
+  if iconBusy then return end
+  local removed, reason = BrowserFileOps.withWriteToken("project-icon", function()
+    local icon = File(iconPath)
+    if not icon.isFile() then return nil, "missing" end
+    return icon.delete()
+  end)
+  refreshIcon()
+  if removed == true then
     snack(res.string.project_icon_cleared)
+  elseif reason ~= "missing" then
+    snack(reason == "busy" and res.string.project_init_busy or res.string.project_icon_remove_failed)
   end
 end
 
@@ -551,7 +611,7 @@ ps_open_init.onClick = function()
 end
 
 ps_save.onClick = function()
-  if not snapshot or not snapshot.ok then return end
+  if not hasChanges() then return end
   for _, view in pairs(inputViews) do view.setError(nil) end
   local result = InitConfig.save(projectDir, snapshot.version, readForm())
   if result.ok then

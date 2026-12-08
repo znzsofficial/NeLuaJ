@@ -91,6 +91,8 @@ Java 17 的 `jvmToolchain`、`sourceCompatibility` 和 `targetCompatibility` 只
 
 NeLuaJ+ 的 `:app:patchLuajppRuntime` 将这项修复同时应用到运行时编译器、VM 和 TextWarrior 的编辑器编译器。原始 JAR 保留；补丁程序检查被修改类的继承关系、字段和方法描述符以及访问标志。回归通过 App 的实际依赖运行，覆盖 `finally`、嵌套和编译回读。含新跳转的 `.luac` 需要匹配的运行时；NeLuaJ+ 底包在应用 Manifest 中用 `com.nekolaska.luajpp.try_loop_transfer=1` 声明支持。
 
+TextWarrior 的后台高亮解析若耗尽调用栈，走现有的解析失败路径，保留编辑器和文件内容。这个保护仅作用于 App 的编辑器高亮入口，Lua 编译和运行结果仍按原来的 API 报告。
+
 `:app:patchLuajppCompilerJar` 把产物放到 App 构建目录的 `runtime-patch` 子目录。默认用固定的桌面测试 JAR 生成 `luajpp-compiler-patched.jar`；测试 runner 的 `-Check` 会调用此任务。接 Builder 时传 `-PluajppCompilerJar=../NeLuaJ+Builder/app/libs/luajpp.jar -PluajppCompilerOverlay=true`，生成只包含四个替换类的 `luajpp-try-transfer.jar`。
 
 两包都已包含 64 位 `tointeger`。新版另有 `LuaTable._extends()` 的惰性表继承。DEX 构建标记的 R8 从 `1.4.77` 变为 `3.2.74`，本补丁不携带这些独立改动。

@@ -2,8 +2,7 @@
 import "java.io.File"
 import "android.content.Intent"
 import "android.content.ComponentName"
-import "android.animation.AnimatorSet"
-import "android.animation.ObjectAnimator"
+import "androidx.appcompat.widget.PopupMenu"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 
 import "mods.utils.EditorUtil"
@@ -13,7 +12,7 @@ local RunLauncher = require "mods.project.RunLauncher"
 local ProjectContext = require "mods.project.ProjectContext"
 local LayoutDraftStore = require "activities.layouthelper.LayoutDraftStore"
 local Session = require "mods.editor.EditorSession"
-local DecelerateInterpolator = luajava.newInstance "android.view.animation.DecelerateInterpolator"
+local RunKeyConfig = require "mods.utils.RunKeyConfig"
 
 local VISIBLE = 0
 local GONE = 8
@@ -67,6 +66,13 @@ local function savedForUse()
   if ok and (saved == true or saved == "same") then return true end
   snack(res.string.save_fail)
   return false
+end
+
+local function editorProjectRoot()
+  local editorRoot = ProjectContext.projectKeyOf(EditorUtil.currentFile())
+  if editorRoot and File(editorRoot).isDirectory() then return editorRoot end
+  local browserRoot = ProjectContext.snapshot().projectRoot
+  if browserRoot and File(browserRoot).isDirectory() then return browserRoot end
 end
 
 function Actions.saveCurrentFile()
@@ -202,12 +208,10 @@ function Actions.compileCurrentFile()
 end
 
 function Actions.showSearchBar()
+  if not requireOpenFile() then return end
+  editorFunctionRow.setVisibility(GONE)
   mSearch.setVisibility(VISIBLE)
-  local searchAnim = AnimatorSet()
-  local translateY = ObjectAnimator.ofFloat(mSearch, "translationY", { -50, 0 })
-  local alpha = ObjectAnimator.ofFloat(mSearch, "alpha", { 0, 1 })
-  searchAnim.play(alpha).with(translateY)
-  searchAnim.setDuration(320).setInterpolator(DecelerateInterpolator).start()
+  require("mods.functions.SearchCode").refresh()
   pcall(function()
     mSearchEdit.requestFocus()
     local imm = activity.getSystemService(activity.INPUT_METHOD_SERVICE)
@@ -216,18 +220,14 @@ function Actions.showSearchBar()
 end
 
 function Actions.hideSearchBar(onEnd)
-  local dismissAnim = AnimatorSet()
-  dismissAnim.play(ObjectAnimator.ofFloat(mSearch, "translationY", { 0, -50 }))
-    .with(ObjectAnimator.ofFloat(mSearch, "alpha", { 1, 0 }))
-  dismissAnim.setDuration(280).setInterpolator(DecelerateInterpolator).start()
-  this.delay(280, function()
-    mSearch.setVisibility(GONE)
-    pcall(function()
-      local imm = activity.getSystemService(activity.INPUT_METHOD_SERVICE)
-      if imm and mSearchEdit then imm.hideSoftInputFromWindow(mSearchEdit.getWindowToken(), 0) end
-    end)
-    if onEnd then onEnd() end
+  pcall(function()
+    local imm = activity.getSystemService(activity.INPUT_METHOD_SERVICE)
+    if imm then imm.hideSoftInputFromWindow(mSearchEdit.getWindowToken(), 0) end
   end)
+  mSearch.setVisibility(GONE)
+  editorFunctionRow.setVisibility(VISIBLE)
+  require("mods.functions.SearchCode").clear()
+  if onEnd then onEnd() end
 end
 
 function Actions.openApi()
@@ -248,29 +248,48 @@ end
 
 function Actions.openJavaAnalysis()
   if not requireOpenFile() then return end
+  if not savedForUse() then return end
   ActivityUtil.open("fix", EditorUtil.currentFile())
 end
 
 function Actions.openBuild()
-  if Bean.Project.this_project == "" then
-    snack(res.string.noProject)
+  local scope = ProjectContext.snapshot()
+  local path = EditorUtil.currentFile()
+  local projectDir
+  if path ~= "" then
+    projectDir = ProjectContext.projectKeyOf(path)
+    if not projectDir then
+      snack(res.string.editor_build_outside_projects)
+      return
+    end
+  else
+    projectDir = scope.projectRoot
+  end
+  if not projectDir then
+    local outside = scope.directory ~= "" and scope.directory ~= scope.projectsRoot
+    snack(outside and res.string.editor_build_outside_projects or res.string.noProject)
     return
   end
 
-  local projectDir = Bean.Path.app_root_pro_dir .. "/" .. Bean.Project.this_project
   local project = File(projectDir)
   if not project.isDirectory() then
     snack(res.string.noProject)
     return
   end
-  if not File(projectDir .. "/init.lua").isFile() then
+  local canonical, projectPath = pcall(function()
+    local root = File(scope.projectsRoot).getCanonicalFile()
+    local target = project.getCanonicalFile()
+    if tostring(target.getParent()) == tostring(root.getPath()) then return tostring(target.getPath()) end
+  end)
+  if not canonical or not projectPath then
+    snack(res.string.editor_build_outside_projects)
+    return
+  end
+  if not File(projectPath .. "/init.lua").isFile() then
     snack(res.string.project_no_init)
     return
   end
-
   if not savedForUse() then return end
-  local projectPath = projectDir
-  pcall(function() projectPath = tostring(project.getCanonicalPath()) end)
 
   local intent = Intent()
   intent.setComponent(ComponentName(BUILDER_PACKAGE, BUILDER_ACTIVITY))
@@ -313,6 +332,21 @@ end
 function Actions.openMcpConnection()
   local projectRoot = ProjectContext.snapshot().projectRoot
   require("mods.mcp.ServerUi").show({ projectRoot = projectRoot })
+end
+
+function Actions.openAgentCenter()
+  local scope = ProjectContext.snapshot()
+  ActivityUtil.open("agent_center", scope.scopePath)
+end
+
+function Actions.isLayoutFile(path)
+  path = path:lower()
+  local name = path:match("[^/]+$") or ""
+  if name:match("%.aly$") then return true end
+  if not name:match("%.lua$") then return false end
+  return path:find("/layout/", 1, true) ~= nil or name == "layout.lua"
+    or path:match("/layout%-[^/]+/") ~= nil
+    or name:match("^layout[_%-]") ~= nil or name:match("[_%-]layout%.lua$") ~= nil
 end
 
 function Actions.openLayoutHelper()
@@ -483,38 +517,94 @@ function Actions.openLayoutString(name, path, ticket, version, key, language, di
   return true
 end
 
-function Actions.runCurrent()
-  if not requireOpenFile() then return end
-  if not savedForUse() then return end
-  RunLauncher.launchScript(this, EditorUtil.currentFile(), { snack = snack })
+local function runTargets()
+  return RunKeyConfig.targets(RunKeyConfig.getMode(this), EditorUtil.currentFile(), editorProjectRoot(),
+    this.getSharedData("debug_app", nil))
 end
 
-function Actions.runProject()
-  if Bean.Project.this_project == "" then
-    snack(res.string.noProject)
-    return
+local function runLabel(target, includeEntry)
+  if target.kind == "file" then
+    local tabs = package.loaded["mods.utils.TabUtil"]
+    local name = tabs and tabs.label and tabs.label(target.path) or target.path:match("[^/]+$")
+    return res.string.run_code, name
   end
-  if not savedForUse() then return end
-  RunLauncher.launchScript(
-    this,
-    Bean.Path.app_root_pro_dir .. "/" .. Bean.Project.this_project .. "/main.lua",
-    { snack = snack }
-  )
+  local name = target.root:match("[^/]+$")
+  if includeEntry then name = name .. "/main.lua" end
+  if target.kind == "debug" then return res.string.run_on_debug_app, name .. " · " .. target.packageName end
+  return res.string.run_project, name
 end
 
-function Actions.runOnDebugApp()
-  local debugApp = this.getSharedData("debug_app", nil)
-  if not debugApp then return end
-  if Bean.Project.this_project == "" then
-    snack(res.string.noProject)
-    return
+local function launchTarget(target)
+  if not File(target.path).isFile() then
+    if target.root then
+      snack(res.string.project_no_main .. ": " .. target.path)
+    else
+      snack(res.string.navigation_file_missing)
+    end
+    return false
   end
-  if not savedForUse() then return end
-  RunLauncher.launchDebugApp(
-    this,
-    debugApp,
-    Bean.Path.app_root_pro_dir .. "/" .. Bean.Project.this_project .. "/main.lua"
-  )
+  if not savedForUse() then return false end
+  local ok, launched
+  if target.kind == "debug" then
+    ok, launched = pcall(RunLauncher.launchDebugApp, this, target.packageName, target.path)
+  else
+    ok, launched = pcall(RunLauncher.launchScript, this, target.path, { snack = snack })
+  end
+  if ok and launched then return true end
+  snack(res.string.editor_run_failed:format(target.path))
+  return false
+end
+
+function Actions.runButtonText()
+  local targets = runTargets()
+  if targets.menu then
+    return res.string.run_code .. "…", res.string.run_code .. "…", true
+  end
+  local target = targets.direct
+  if not target then return res.string.run_code, res.string.run_code, false end
+  local action, name = runLabel(target)
+  local _, detail = runLabel(target, true)
+  return action .. "\n" .. name, action .. ": " .. detail, true
+end
+
+function Actions.pressRun(anchor)
+  local targets = runTargets()
+  if not targets.menu then
+    if targets.direct then return launchTarget(targets.direct) end
+    return requireOpenFile()
+  end
+
+  local popup = PopupMenu(activity, anchor)
+  local menu = popup.getMenu()
+  for _, kind in ipairs({ "file", "project", "debug" }) do
+    local target = targets[kind]
+    if target then
+      local action, name = runLabel(target, true)
+      menu.add(action .. ": " .. name).onMenuItemClick = function()
+        local current = runTargets()[kind]
+        if not current or current.path ~= target.path or current.packageName ~= target.packageName then
+          snack(res.string.editor_run_target_changed)
+          return true
+        end
+        launchTarget(current)
+        return true
+      end
+    end
+  end
+  popup.show()
+end
+
+function Actions.pickRunKeyMode()
+  RunKeyConfig.showPicker(this, function()
+    require("activities.main.Init").syncEditorChrome()
+  end)
+end
+
+function Actions.runProject(projectDir)
+  local targets = projectDir and RunKeyConfig.targets(RunKeyConfig.MODE_PROJECT, nil, projectDir) or runTargets()
+  if targets.project then return launchTarget(targets.project) end
+  snack(res.string.noProject)
+  return false
 end
 
 function Actions.openAiChat()

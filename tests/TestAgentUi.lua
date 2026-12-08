@@ -41,7 +41,9 @@ local function widget()
     elseif key == "setSingleChoiceItems" then
       return function(items, checked, onSelect) v.items, v.checked, v.onSelect = items, checked, onSelect; return v end
     elseif key == "setPositiveButton" then
-      return function(_, onClick) v.onPositive = onClick; return v end
+      return function(label, onClick) v.positiveLabel, v.onPositive = label, onClick; return v end
+    elseif key == "setNegativeButton" then
+      return function(label, onClick) v.negativeLabel, v.onNegative = label, onClick; return v end
     elseif key == "setView" then
       return function(view) v.customView = view; return v end
     elseif key == "setVisibility" then
@@ -73,12 +75,23 @@ local function bindClass(name)
       LayoutParams = function() return {} end,
       MONOSPACE = "monospace",
       getItemCount = function() return 0 end,
+      override = function(methods)
+        assert(name == "androidx.recyclerview.widget.RecyclerView$OnScrollListener")
+        return function() return methods end
+      end,
     }, { __call = function()
       local inst = widget()
       inst.getItemCount = function() return 0 end
       inst.setLayoutManager = function() end
       inst.setAdapter = function() end
       inst.addOnScrollListener = function() end
+      if name == "com.nekolaska.agent.adapter.AgentChatAdapter" then
+        inst.submitMessages = function(cards) inst.cards = cards end
+        inst.getItemCount = function() return #(inst.cards or {}) end
+      elseif name == "androidx.recyclerview.widget.LinearLayoutManager" then
+        inst.findViewByPosition = function() return inst.tailView end
+        inst.getDecoratedBottom = function(tail) return tail.bottom end
+      end
       return inst
     end })
   end
@@ -88,13 +101,17 @@ local palette = { main = 1, on = 2, container = 3, onContainer = 4,
   onVariant = 5, containerLow = 6, containerHigh = 7, variant = 8 }
 local env = setmetatable({
   activity = {},
+  Bean = { Path = { app_root_pro_dir = "/projects", this_dir = "/projects/a" } },
   this = { themeUtil = setmetatable({}, { __index = function() return palette end }),
     dpToPx = function(n) return n end, getSharedData = function(_, fallback) return fallback end },
   res = {
     string = setmetatable({}, { __index = function(_, key) return key end }),
     drawable = function() return {} end,
   },
-  luajava = { bindClass = bindClass },
+  luajava = { bindClass = bindClass, createProxy = function(name, implementation)
+    assert(name == "android.view.ViewTreeObserver$OnPreDrawListener" or name == "java.lang.Runnable")
+    return implementation
+  end },
   ColorUtils = { blendARGB = function() return 1 end },
   ["import"] = function() end,
 }, { __index = _G })
@@ -111,6 +128,26 @@ env.loadlayout = function(layout, ids)
       view.setMaxLines = function(value) view.maxLines = value end
       view.setOnEditorActionListener = function(listener) view.editorAction = listener.onEditorAction end
     end
+    if node.id == "msgRecycler" then
+      view.post = function(callback) view.pendingScroll = callback end
+      view.setAdapter = function(adapter) view.adapter = adapter end
+      view.setLayoutManager = function(manager) view.manager = manager end
+      view.canScrollVertically = function() return view.canScrollForward == true end
+      view.getHeight = function() return 100 end
+      view.getPaddingBottom = function() return 4 end
+      view.scrollBy = function(_, dy) view.scrolledBy = dy end
+      view.scrollToPosition = function(position) view.scrolledTo = position end
+      view.addOnScrollListener = function(listener) view.scrollListener = listener end
+      view.removeOnScrollListener = function(listener) assert(listener == view.scrollListener); view.scrollListener = nil end
+      view.getViewTreeObserver = function()
+        return { isAlive = function() return true end,
+          addOnPreDrawListener = function(listener) view.drawListener = listener end,
+          removeOnPreDrawListener = function(listener) assert(listener == view.drawListener); view.drawListener = nil end }
+      end
+    elseif node.id == "centerSearch" then
+      view.addTextChangedListener = function(listener) view.watcher = listener end
+      view.postDelayed = function(listener) listener.run() end
+    end
     for i = 2, #node do build(node[i]) end
     return view
   end
@@ -126,6 +163,8 @@ env.require = function(name)
 end
 local turn = env.require("mods.agent.AgentTurn")
 turn.isActive = function() activeChecks = activeChecks + 1; return true end
+turn.hasPendingFileResult = function() return false end
+turn.loadingStatus = function() return "ai_generating" end
 local agent = env.require("mods.agent.AgentChat")
 agent.loadModels = function() return {} end
 agent.getAuxModelIndex = function() return 0 end
@@ -144,6 +183,10 @@ end
 modules["mods.agent.Contracts"] = loadModule("Contracts")
 modules["mods.agent.SessionState"] = loadModule("SessionState")
 modules["mods.agent.ToolRegistry"] = loadModule("ToolRegistry")
+modules["mods.project.ProjectContext"] = assert(loadfile(assets .. "mods/project/ProjectContext.lua"))()
+modules["mods.utils.TextUtil"] = assert(loadfile(assets .. "mods/utils/TextUtil.lua"))()
+modules["mods.ui.Components"] = assert(loadfile(assets .. "mods/ui/Components.lua"))()
+modules["mods.agent.MessageItemFlattener"] = loadModule("MessageItemFlattener")
 local chat = loadModule("ChatUI")
 local bubble = assert(captured["mods.agent.BubbleRenderer"])
 assert(type(bubble.onRegenerate) == "function", "missing regenerate hook")
@@ -186,15 +229,36 @@ assert(layouts[#layouts].toolHeader.layoutNode.text:find("ai_tool_success", 1, t
 actualBubble.createToolView("create_file", {}, "operation complete", false,
   { outcome = "rolled_back" })
 assert(layouts[#layouts].toolDetail.layoutNode.visibility == 0)
-assert(layouts[#layouts].toolHeader.layoutNode.text:find("ai_tool_failed", 1, true))
-local flattener = assert(loadfile(assets .. "mods/agent/MessageItemFlattener.lua"))()
+assert(layouts[#layouts].toolHeader.layoutNode.text:find("ai_file_rolled_back", 1, true))
+local flattener = modules["mods.agent.MessageItemFlattener"]
 local flattened = flattener.flatten({
   { role = "assistant", tool_calls = { { id = "transaction", name = "create_file", arguments = "{}" } } },
   { role = "tool", tool_call_id = "transaction", content = "done", tool_ok = false,
     file_result = { transactionId = "tx", outcome = "partial" } },
 })
-assert(flattened[1].toolOk == false and flattened[1].fileResult.transactionId == "tx")
+assert(flattened[1].toolOk == false and flattened[1].fileResult.transactionId == "tx" and flattened[1].text == "partial")
 print("PASS structured mutation outcomes survive card flattening without text sniffing")
+do
+  local S = env.res.string
+  S.ai_tool_group_count, S.ai_tool_group_failed = "%d tools", "%d failed"
+  S.ai_tool_group_pending, S.ai_tool_group_unconfirmed = "%d pending", "%d unconfirmed"
+  local firstReply = { role = "assistant", content = "Earlier reply" }
+  local latestUser = { role = "user", content = "Second prompt", request_error = "Failed" }
+  local tool = { role = "tool", tool_call_id = "write", content = "Waiting for final fact", tool_state = "unconfirmed" }
+  local history = { { role = "user", content = "First prompt" }, firstReply, latestUser,
+    { role = "assistant", tool_calls = { { id = "write", name = "create_file" } } }, tool }
+  local cards = flattener.flatten(history, { expandedTools = {} })
+  assert(#cards == 5 and not cards[2].isLastAssistant, "a failed newer turn must not move regenerate to an older reply")
+  local summary = cards[4]
+  assert(summary.viewType == 8 and summary.toolMessages[tool] and summary.unconfirmed == 1)
+  cards = flattener.flatten(history, { expandedTools = { [summary.stableId] = true } })
+  assert(cards[5].message == tool and cards[5].text == "unconfirmed")
+  latestUser.request_error = nil
+  history[#history + 1] = { role = "assistant", content = "Second reply" }
+  local reply, prompt = flattener.regeneratableIndex(history)
+  assert(reply == #history and history[prompt] == latestUser)
+  print("PASS tools default to a turn summary and regenerate stays on the latest completed reply")
+end
 -- 验证消息渲染：包括纯文本、Markdown、多字节中文注释与代码块高亮
 actualBubble.renderMessage("assistant", "代码示例：\n```lua\n-- 这是中文注释\nlocal x = 1\nreturn '你好'\n```", nil, { isLastAssistant = true })
 actualBubble.renderMessage("user", "用户输入", nil, { isLastUser = true })
@@ -296,7 +360,7 @@ do
   assert(demo.statusTv.text == S.ai_mcp_failed and demo.failureTv.visibility == 0)
   assert(demo.failureTv.text == S.ai_mcp_error_info:format(S.ai_mcp_phase_tools_list, "MCP_TIMEOUT"))
   assert(demo.catalogTv.text:find("2025-11-25 · Transport: Streamable HTTP", 1, true))
-  assert(demo.catalogTv.text:find("Tools: 35 · Catalog age: 2m", 1, true))
+  assert(demo.catalogTv.text:find(S.ai_mcp_catalog_info:format("35", "2m"), 1, true))
   assert(other.statusTv.text == S.ai_mcp_stale and other.catalogTv.text:find("Legacy SSE", 1, true))
 
   demo.testBtn.onClick()
@@ -321,7 +385,8 @@ do
   requests[#requests].done(true, "private-body", {
     state = "ready", protocol = "2026-07-28", transport = "streamable_http", toolCount = 4, ageSeconds = 0,
   })
-  assert(demo.statusTv.text == S.ai_mcp_connected and demo.catalogTv.text:find("Tools: 4 · Catalog age: 0s", 1, true))
+  assert(demo.statusTv.text == S.ai_mcp_listed_not_cached
+    and demo.catalogTv.text:find(S.ai_mcp_catalog_info:format("4", "0s"), 1, true))
   print("PASS MCP rows show redacted status and scope both operations to the selected server")
 
   demo.projectBtn.onClick()
@@ -424,6 +489,35 @@ do
   print("PASS MCP callbacks ignore rows from switched projects, old renders and closed dialogs")
 end
 
+do
+  local context, S = modules["mods.project.ProjectContext"], env.res.string
+  context.setDirectory("/projects/policy/src")
+  local originalSet, originalServers = env.this.setSharedData, mcp.getServers
+  local globalWrites, policyWrites = 0, 0
+  env.this.setSharedData = function() globalWrites = globalWrites + 1; return true end
+  mcp.getServers = function() return {} end
+  agent.getProjectPolicy = function() return { networkHosts = { "old.example.com" } } end
+  agent.saveProjectPolicy = function(_, scope)
+    assert(scope.scopePath == "/projects/policy")
+    policyWrites = policyWrites + 1
+    return false
+  end
+  local layoutIndex = #layouts + 1
+  settings.showSettings()
+  local dialog, settingsViews = dialogs[#dialogs], layouts[layoutIndex]
+  settingsViews.policyHostsInput.text = "new.example.com"
+  dialog.button.onClick()
+  assert(dialog.isShowing() and settingsViews.policyHostsInput.errorText == S.ai_policy_save_failed)
+  assert(globalWrites == 0 and policyWrites == 1 and settingsViews.policyHostsInput.text == "new.example.com")
+  context.setDirectory("/projects/different")
+  dialog.button.onClick()
+  assert(dialog.isShowing() and settingsViews.policyHostsInput.errorText == S.ai_policy_scope_changed)
+  assert(policyWrites == 1 and globalWrites == 0)
+  dialog.dismiss()
+  env.this.setSharedData, mcp.getServers = originalSet, originalServers
+  print("PASS policy failure preserves the form and never applies global settings or switches the target")
+end
+
 -- 验证设置对话框通过 setOnShowListener 拦截表单保存
 agent.loadProviders = function() return { { id = "p1", name = "P1", url = "u", key = "k" } } end
 agent.countModels = function() return 1 end
@@ -441,6 +535,7 @@ assert(provDialog and provDialog.button, "Provider editor dialog missing positiv
 local provViews
 for _, ids in ipairs(layouts) do if ids.urlInput and ids.keyInput then provViews = ids end end
 assert(provViews, "Provider editor views missing")
+assert(provViews.keyInput.layoutNode.inputType == "textPassword", "Provider keys must be masked when the form opens")
 provDialog.button.onClick()
 assert(not rawget(provDialog, "isDismissed"), "Dialog dismissed despite empty key/url validation failure")
 provViews.keyInput.text = "sk-test"
@@ -565,7 +660,6 @@ end
 print("PASS both locales provide protocol, MCP settings and context checkpoint text")
 
 -- 验证 ChatUI showToolConfirm 对代码工具的长文本截断、等宽字体与 ScrollView 自定义视图
-env.res.string.ai_confirm_code = "%s"
 local turnConfig = assert(captured["mods.agent.AgentTurn"])
 agent.normalizeToolName = function(name) return name end
 local function upvalue(fn, wanted)
@@ -609,12 +703,39 @@ local toolDialog = dialogs[#dialogs]
 assert(toolDialog, "Tool confirm dialog not displayed")
 assert(toolDialog.customView and toolDialog.customView.layoutNode, "Tool confirm did not use custom ScrollView layout")
 local scrollNode = toolDialog.customView.layoutNode
-local textNode = scrollNode[2]
+local textNode = scrollNode[2][4]
 assert(textNode.typeface == "monospace", "Code tool did not enable MONOSPACE typeface")
 assert(textNode.textIsSelectable == true, "Code tool text should be selectable")
 assert(#textNode.text < #longCode, "Oversized run_lua code was not truncated")
 assert(textNode.text:find("…"), "Truncated code missing ellipsis")
 print("PASS showToolConfirm uses ScrollView, monospace font, and truncates long input")
+
+do
+  local S = env.res.string
+  S.ai_file_location_inside, S.ai_file_location_outside = "In project: %s", "Outside project: %s"
+  local context = modules["mods.project.ProjectContext"]
+  context.setDirectory("/projects/a/src")
+  agent.describeFileTarget = function(path, snapshot)
+    local resolved = context.normalize(path:sub(1, 1) == "/" and path or snapshot.directory .. "/" .. path)
+    return resolved, context.contains(resolved, snapshot.scopePath) and "inside" or "outside", "file"
+  end
+  local allowed, denied = 0, 0
+  turnConfig.showToolConfirm("create_file", { path = "../notes.txt", content = "New content" },
+    function() allowed = allowed + 1 end, function() denied = denied + 1 end)
+  local confirm = dialogs[#dialogs]
+  assert(confirm.title == S.ai_overwrite_file and confirm.positiveLabel == S.ai_overwrite_file)
+  local note = confirm.customView.layoutNode[2][2].text
+  assert(note:find("In project: /projects/a/notes.txt", 1, true) and note:find(S.ai_confirm_undo_hint, 1, true))
+  context.setDirectory("/projects/a/other")
+  confirm.onPositive()
+  assert(allowed == 0 and denied == 1, "a stale relative-path confirmation authorized a different target")
+  turnConfig.showToolConfirm("delete_folder", { path = "/outside/folder" }, function() end, function() end)
+  confirm = dialogs[#dialogs]
+  note = confirm.customView.layoutNode[2][2].text
+  assert(confirm.positiveLabel == S.ai_delete_folder and note:find("Outside project: /outside/folder", 1, true))
+  assert(note:find(S.ai_file_delete_dir_effect, 1, true))
+  print("PASS destructive confirmation describes actual scope and rejects a changed target")
+end
 
 do
   local loadHistory = upvalue(chat.show, "loadHistory")
@@ -679,6 +800,23 @@ do
   assert(input.layoutNode.inputType:find("textMultiLine", 1, true))
   assert(input.layoutNode.singleLine ~= true and input.maxLines == 4)
   assert(input.editorAction(input, 0) == false, "the Enter key must still insert a newline")
+  local panelViews = layouts[panelIndex]
+  local recycler = panelViews.msgRecycler
+  assert(panelViews.modelChip.text == "Test model" and panelViews.sessionHeader.onClick and not panelViews.btnSettings)
+  assert(recycler.scrollListener and recycler.drawListener, "chat scroll listener must be a subclass, with pre-draw alignment")
+  recycler.pendingScroll()
+  recycler.manager.tailView = { bottom = 240 }
+  recycler.drawListener.onPreDraw()
+  assert(recycler.scrolledBy == 144, "a tall final reply must align its bottom rather than its adapter index")
+  recycler.canScrollForward = true
+  recycler.scrollListener.onScrolled(nil, recycler, 0, -8)
+  assert(panelViews.btnJumpLatest.visibility == 0)
+  recycler.pendingScroll = nil
+  turnConfig.refreshMessageList()
+  assert(rawget(recycler, "pendingScroll") == nil, "updates stole the scroll position from a reader reviewing history")
+  panelViews.btnJumpLatest.onClick()
+  assert(rawget(recycler, "pendingScroll") and panelViews.btnJumpLatest.visibility == 8)
+  print("PASS native scroll wiring follows the last row only while the user is at the end")
   print("PASS chat panel applies the four-line cap after inflating a multiline input")
 end
 
@@ -709,10 +847,10 @@ print("PASS conversation switch and new session workflows are validated")
 
 -- Execute the real standalone activity with two projects and click both rows.
 local centerRows, openCenterRow, finished
-env.require("mods.agent.ConversationStore").load = function()
+env.require("mods.agent.ConversationStore").loadIndex = function()
   return {
-    { id = "current", projectPath = "/projects/current/" },
-    { id = "other", projectPath = "/projects/other" },
+    { id = "current", name = "Current discussion", projectPath = "/projects/current/", runPending = true },
+    { id = "other", name = "Other discussion", projectPath = "/projects/other", runPending = true },
   }
 end
 local convList = env.require("mods.agent.ConvList")
@@ -725,19 +863,26 @@ env.require("mods.utils.SystemBars").apply = function() end
 package.loaded["mods.bootstrap"] = true
 env.this.dynamicColor = function() end
 env.this.isNightMode = function() return true end
+env.this.checkStoragePermission = function() return true end
+env.xTask = function(work, done) done(work()) end
 env.activity = widget()
+env.activity.isFinishing = function() return false end
+env.activity.isDestroyed = function() return false end
 env.bindClass = bindClass
 bindClass("android.view.WindowManager").LayoutParams = {
   FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS = 1, FLAG_TRANSLUCENT_STATUS = 2,
 }
 bindClass("android.view.View").SYSTEM_UI_FLAG_VISIBLE = 0
-env.res.layout = { agent_center = { {},
-  { {}, id = "centerList" }, { {}, id = "chipAll" },
-  { {}, id = "chipCurrent" }, { {}, id = "btnNewConv" },
-} }
+env.res.string.ai_project = "Project: %s"
+env.res.string.ai_center_switch_hint = "Open project %s?"
+env.res.layout = { agent_center = assert(loadfile(assets .. "res/layout/agent_center.lua"))() }
 for key, value in pairs(env) do _G[key] = value end
-assert(loadfile(assets .. "activities/agent/AgentCenterActivity.lua"))("/projects/current")
-assert(#centerRows == 2)
+assert(loadfile(assets .. "activities/agent/AgentCenterActivity.lua"))("/projects/current/src", "current", true)
+assert(#centerRows == 1 and centerRows[1].conv.id == "current", "current project must be the default scope")
+assert(centerRows[1].badgeText == env.res.string.ai_conv_running)
+local centerViews = layouts[#layouts]
+centerViews.chipAll.onClick()
+assert(#centerRows == 2 and centerRows[2].badgeText == env.res.string.ai_center_unfinished)
 assert(centerRows[1].projectName == nil, "same project must not request a switch")
 assert(centerRows[2].projectName == "/projects/other")
 local dialogCount = #dialogs
@@ -746,5 +891,10 @@ assert(#dialogs == dialogCount, "same project must open without confirmation")
 assert(finished[1] == "open_agent_conv" and finished[2] == "current")
 openCenterRow(centerRows[2].conv, centerRows[2].projectName)
 assert(#dialogs == dialogCount + 1, "other project still needs switch confirmation")
+dialogs[#dialogs].onPositive()
+assert(finished[1] == "open_agent_conv_switch" and finished[2] == "/projects/other\nother")
+centerViews.centerSearch.text = "other"
+centerViews.centerSearch.watcher.afterTextChanged()
+assert(#centerRows == 1 and centerRows[1].conv.id == "other", "index search must filter the current scope")
 print("PASS conversation center distinguishes current and other projects")
 print("ALL-PASS")

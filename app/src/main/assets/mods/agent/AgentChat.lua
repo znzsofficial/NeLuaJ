@@ -13,6 +13,7 @@ local ContextManager = require("mods.agent.ContextManager")
 local OpenAIClient = require("mods.agent.OpenAIClient")
 local OpenAIProtocol = require("mods.agent.OpenAIProtocol")
 local ModelProtocol = require("mods.agent.ModelProtocol")
+local BundledDocs = require("mods.agent.BundledDocs")
 local ToolExecutor = require("mods.agent.ToolExecutor")
 local TaskRuntime = require("mods.agent.TaskRuntime")
 local ToolRegistry = require("mods.agent.ToolRegistry")
@@ -20,6 +21,7 @@ local SkillManager = require("mods.agent.SkillManager")
 local TodoManager = require("mods.agent.TodoManager")
 local PatchEngine = require("mods.agent.PatchEngine")
 local SubagentRunner = require("mods.agent.SubagentRunner")
+local TextUtil = require("mods.utils.TextUtil")
 local AiHttpClient = nil
 local agentHttp = nil
 local function getAgentHttp()
@@ -75,10 +77,11 @@ local SYSTEM_PROMPT = [[
 # NeLuaJ+ 文档
 
 - 完整文档目录位于 `res/doc/agent_docs.md`。不确定 NeLuaJ+ API、LuaJ++ 语法、布局写法、组件或工程约定时，先读取目录，再读取对应文档和项目中的现有用法，不要猜。
+- 新建工程、判断工程结构，或决定入口、模块和打包约定前，先用 read_file 读取 `res/doc/project_development.md`；已有工程仍以实际文件结构与配置为准。
 - 首次调用 run_lua 前，如果当前会话上下文尚未包含沙盒文档，必须先用 read_file 读取 `res/doc/sandbox_zh.html`；仅在英文对话中改读 `res/doc/sandbox_en.html`。文档已在当前上下文时无需重复读取；不确定沙盒 API 时重新查阅，不要凭标准 Lua 或其他运行时经验猜测。
 - 不要仅因为代码不符合标准 Lua 写法就判断其错误；NeLuaJ+ 支持 LuaJ++ 扩展，需要时使用 check_lua_syntax 验证。
 - 编辑 LuaLayout 时保留原生布局表，按需用 layout_describe 查询控件及父容器契约；普通尺寸显式 dp、字号显式 sp，使用局部 views 绑定表和唯一 id。完整编写规范见 `res/doc/layout_ai.md`。修改后用 layout_check 检查相关源码；unknown/complete=false 表示仍有未验证部分，不代表布局正确，也不能代替真实界面验证。
-- `res/doc` 是应用自带的可信只读文档目录。read_file / read_files 读取其中内容无需确认；该信任不适用于写入、修改、删除或目录外的应用私有文件。
+- read_file / read_files 中的 `res/doc/<文件名>` 定位随包只读文档，无需确认。工程里的同名文件用 `./res/doc/<文件名>` 或工程绝对路径读取。文档免确认只适用于这两个读取工具。
 
 # 回复
 
@@ -204,29 +207,6 @@ local function normalizePath(path)
   return "/" .. table.concat(parts, "/")
 end
 
-local function projectsRoot()
-  return normalizePath(Bean and Bean.Path and Bean.Path.app_root_pro_dir or "")
-end
-
---- 工程名。文件列表停在子目录时，this_dir 不是工程根。
-local function currentProjectName()
-  local name = Bean and Bean.Project and tostring(Bean.Project.this_project or "") or ""
-  if name ~= "" then return name end
-  local dir = normalizePath(Bean and Bean.Path and Bean.Path.this_dir or "")
-  local root = projectsRoot()
-  if root ~= "" and #dir > #root and dir:sub(1, #root) == root and dir:sub(#root + 1, #root + 1) == "/" then
-    return dir:sub(#root + 2):match("^([^/]+)") or ""
-  end
-  return ""
-end
-
-local function projectRootPath()
-  local name = currentProjectName()
-  local root = projectsRoot()
-  if name == "" or root == "" then return "" end
-  return normalizePath(root .. "/" .. name)
-end
-
 --- 文件大小格式化
 local function formatSize(n)
   if not n then return "" end
@@ -236,23 +216,7 @@ local function formatSize(n)
 end
 
 local function resolveReadablePath(pathArg)
-  local path = resolvePath(pathArg)
-  local candidates = { path }
-  if pathArg and pathArg:sub(1, 1) ~= "/" then
-    local luaDir = activity.getLuaDir()
-    if luaDir and luaDir ~= path:sub(1, #luaDir) then
-      candidates[#candidates + 1] = luaDir .. "/" .. pathArg
-    end
-    local ideDir = activity.getLuaDir()
-    if ideDir then
-      candidates[#candidates + 1] = ideDir .. "/res/doc/" .. pathArg
-      candidates[#candidates + 1] = ideDir .. "/res/doc/" .. pathArg:gsub("^res/doc/", "")
-    end
-  end
-  for _, candidate in ipairs(candidates) do
-    if file.exists(candidate) then return candidate end
-  end
-  return path
+  return BundledDocs.resolve(pathArg, resolvePath(pathArg))
 end
 
 local mutationEngine
@@ -264,11 +228,11 @@ end
 --- 读取文件和可选版本证据；版本必须与此次返回内容来自同一份原生快照。
 local function readFileContent(pathArg, offsetArg, maxArg, scopePath)
   local path = resolveReadablePath(pathArg)
-  local ok, content, readFact = pcall(function()
+  local ok, content, readFact, readError = pcall(function()
     if file.exists(path) then
       local infoOk2, info2 = pcall(function() return file.info(path) end)
       if infoOk2 and info2 and info2.size and info2.size > 4 * 1024 * 1024 then
-        return "<文件过大（" .. formatSize(info2.size) .. "），请用 offset/max 参数分段读取>"
+        return nil, nil, "文件过大（" .. formatSize(info2.size) .. "），超过读取上限: " .. path
       end
       if type(scopePath) == "string" and scopePath:sub(1, 1) == "/"
           and path:sub(1, #scopePath + 1) == scopePath .. "/" and file.type(path) == "file"
@@ -286,19 +250,27 @@ local function readFileContent(pathArg, offsetArg, maxArg, scopePath)
     return nil, "读取文件失败\n路径: " .. path .. "\n原因: " .. tostring(content)
   end
   if not content then
-    return nil, "文件不存在或为空: " .. tostring(pathArg)
+    return nil, readError or "文件不存在或为空: " .. tostring(pathArg)
       .. "\n解析路径: " .. tostring(path)
   end
 
   -- 分页读取：按行切片，返回带行号内容
   local offset = math.max(1, tonumber(offsetArg) or 1)
   local maxChars = math.max(256, tonumber(maxArg) or 8000)
-  local totalLines = 0
+  local totalLines, displayedBytes, nextOffset = 0, 0, nil
   local lines = {}
   for line in (content .. "\n"):gmatch("(.-)\n") do
     totalLines = totalLines + 1
-    if totalLines >= offset then
-      lines[#lines + 1] = string.format("%6d| %s", totalLines, line)
+    if not nextOffset and totalLines >= offset then
+      local numberedLine = string.format("%6d| %s", totalLines, line)
+      local bytes = #numberedLine + (#lines > 0 and 1 or 0)
+      if displayedBytes + bytes > maxChars then
+        nextOffset = totalLines
+        if #lines == 0 then lines[1] = TextUtil.utf8Cap(numberedLine, maxChars) end
+      else
+        lines[#lines + 1] = numberedLine
+        displayedBytes = displayedBytes + bytes
+      end
     end
   end
 
@@ -307,10 +279,13 @@ local function readFileContent(pathArg, offsetArg, maxArg, scopePath)
   end
 
   local numbered = table.concat(lines, "\n")
-  if #numbered > maxChars then
-    numbered = numbered:sub(1, maxChars) .. "\n...(已截断，用 offset 继续读取)"
+  if nextOffset == offset then
+    numbered = numbered .. "\n...(已截断；第 " .. nextOffset .. " 行超过 max，增大 max 后从该行读取)"
+  elseif nextOffset then
+    numbered = numbered .. "\n...(已截断；用 offset=" .. nextOffset .. " 继续读取)"
   end
-  return numbered .. "\n---\n共 " .. totalLines .. " 行，当前显示从第 " .. offset .. " 行起", nil, readFact
+  local sandboxGuide = offset == 1 and not nextOffset and content ~= "" and BundledDocs.isSandboxGuide(path)
+  return numbered .. "\n---\n共 " .. totalLines .. " 行，当前显示从第 " .. offset .. " 行起", nil, readFact, sandboxGuide
 end
 
 --- 文件变更和打包预检共用的 Lua 语法守门，只返回已确认的编译错误。
@@ -340,43 +315,43 @@ local function registerTool(name, handler)
 end
 
 registerTool("read_file", function(args)
-    local content, err, readFact = readFileContent(args.path, args.offset, args.max, args.__agent_scope)
-    if not content then return err end
-    if readFact then return content, true, nil, readFact end
-    return content
-
+    local content, err, readFact, sandboxGuide = readFileContent(args.path, args.offset, args.max, args.__agent_scope)
+    if not content then return err, false end
+    return content, true, nil, readFact, sandboxGuide
 end)
 
 registerTool("read_files", function(args)
     local paths = args.paths
     if type(paths) == "string" then paths = { paths } end
     if type(paths) ~= "table" or #paths == 0 then
-      return "read_files 需要 paths 参数（文件路径数组）"
+      return "read_files 需要 paths 参数（文件路径数组）", false
     end
     if #paths > 20 then
-      return "read_files 一次最多读取 20 个文件"
+      return "read_files 一次最多读取 20 个文件", false
     end
     local perFileMax = math.max(256, tonumber(args.max) or 4000)
     local parts = {}
     local totalLen = 0
     local MAX_TOTAL = 60000
     local truncated = false
+    local sandboxGuide = false
     for i, p in ipairs(paths) do
       if totalLen >= MAX_TOTAL then
         truncated = true
         break
       end
       local remaining = MAX_TOTAL - totalLen
-      local content, err = readFileContent(p, args.offset, math.min(perFileMax, remaining))
+      local content, err, _, guide = readFileContent(p, args.offset, math.min(perFileMax, remaining))
       local block = "===== " .. tostring(p) .. " =====\n" .. (content or err)
       totalLen = totalLen + #block
       parts[#parts + 1] = block
+      sandboxGuide = sandboxGuide or guide == true
     end
     local result = table.concat(parts, "\n\n")
     if truncated or totalLen >= MAX_TOTAL then
       result = result .. "\n\n...(批量读取结果过多，已截断，如需剩余内容请用 read_file 单独读取)"
     end
-    return result
+    return result, true, nil, nil, sandboxGuide
 
 end)
 
@@ -666,8 +641,8 @@ local function prepareBuildEditor(args)
   -- The active tab can change projects without changing the drawer scope.
   local projectDir = args and args.path
   if projectDir == nil or projectDir == "" then
-    projectDir = projectRootPath()
-    if projectDir == "" then
+    projectDir = context.editorProjectRoot or context.projectRoot
+    if not projectDir then
       return nil, "打包失败：当前没有打开的工程。请先在主界面打开工程，或用 path 参数指定工程目录。"
     end
   elseif type(projectDir) == "string" then
@@ -953,9 +928,8 @@ end
 
 -- ─── 多会话管理 ──
 local function currentProjectPath()
-  local project = projectRootPath()
-  if project ~= "" then return project end
-  return normalizePath(Bean and Bean.Path and Bean.Path.this_dir or activity.getLuaDir())
+  local path = ProjectContext.snapshot().scopePath
+  return path ~= "" and path or normalizePath(activity.getLuaDir())
 end
 
 ConversationStore.configure({
@@ -994,7 +968,7 @@ function _M.getCurrentProjectPath()
 end
 
 function _M.currentProjectName()
-  return currentProjectName()
+  return ProjectContext.snapshot().projectName
 end
 
 function _M.getCurrentConv()
@@ -1058,9 +1032,9 @@ function _M.buildContext()
     table.insert(parts, "当前文件: " .. this_file)
   end
 
-  local project = projectRootPath()
+  local project = ProjectContext.snapshot().projectRoot
   local this_dir = Bean and Bean.Path and Bean.Path.this_dir
-  if project ~= "" then
+  if project then
     table.insert(parts, "项目路径: " .. project)
     if this_dir and this_dir ~= "" and normalizePath(this_dir) ~= project then
       table.insert(parts, "当前目录: " .. this_dir)
@@ -1313,47 +1287,56 @@ function _M.getMaxRounds()
 end
 
 function _M.getProjectPolicy()
-  local raw = AgentStorage.read(POLICY_FILE)
+  local scope = ProjectContext.snapshot()
+  if scope.scopePath == "" then return nil end
+  local captured, handle = pcall(AgentStorage.capture, scope.scopePath, scope.agentRoot)
+  if not captured then return nil end
+  local raw = AgentStorage.read(POLICY_FILE, handle)
   if not raw or raw == "" then return nil end
   local ok, policy = pcall(json.decode, raw)
   if not ok or type(policy) ~= "table" then return nil end
   return policy
 end
 
-function _M.saveProjectPolicy(policy)
+function _M.saveProjectPolicy(policy, scope)
   if type(policy) ~= "table" then return false end
+  scope = scope or ProjectContext.snapshot()
+  if scope.scopePath == "" or not ProjectContext.isCurrent(scope) then return false end
   local clean = { autoApprove = policy.autoApprove == true, networkHosts = {} }
   if type(policy.networkHosts) == "table" then
     for _, host in ipairs(policy.networkHosts) do
       local value = tostring(host):gsub("^%s*(.-)%s*$", "%1"):lower()
-      if value ~= "" and not value:find("[%c\r\n]") then
+      if value:find("%c") then return false end
+      if value ~= "" then
         clean.networkHosts[#clean.networkHosts + 1] = value
       end
     end
   end
-  return AgentStorage.write(POLICY_FILE, json.encode(clean))
+  local captured, handle = pcall(AgentStorage.capture, scope.scopePath, scope.agentRoot)
+  if not captured then return false end
+  return AgentStorage.write(POLICY_FILE, json.encode(clean), handle)
 end
 
-local isTrustedReadPath = function(path)
-  local resolved = resolveReadablePath(tostring(path or ""))
-  local docRoot = activity.getLuaDir() .. "/res/doc"
-  local okCanonical, canonical, canonicalRoot = pcall(function()
-    local JavaFile = luajava.bindClass("java.io.File")
-    return normalizePath(tostring(JavaFile(resolved).getCanonicalPath())),
-      normalizePath(tostring(JavaFile(docRoot).getCanonicalPath()))
+local function resolveMutationPath(path, scope)
+  local absolute = path:sub(1, 1) == "/" and path or scope.directory .. "/" .. path
+  -- Native observation validates the original parent chain; don't erase symlinks.
+  return normalizePath(absolute)
+end
+
+--- Describe the same lexical path the file transaction will receive. Canonical
+--- containment is only used for the displayed scope, never for execution.
+function _M.describeFileTarget(path, scope)
+  if type(path) ~= "string" or path == "" or path:find("%z") then return nil end
+  local resolved = resolveMutationPath(path, scope)
+  local known, inside = pcall(function()
+    local File = luajava.bindClass("java.io.File")
+    return ProjectContext.contains(resolved, scope.scopePath)
+      and ProjectContext.contains(tostring(File(resolved).getCanonicalPath()),
+        tostring(File(scope.scopePath).getCanonicalPath()))
   end)
-  if not okCanonical or canonical == "" or canonicalRoot == "" then return false end
-  return canonical == canonicalRoot
-    or canonical:sub(1, #canonicalRoot + 1) == canonicalRoot .. "/"
-end
-
--- 沙盒前置文档：命中受信 res/doc 根下的 sandbox_zh/en.html 才算数，
--- 防止模型在工程里自建同名文件绕过前置读取门
-local isSandboxDocPath = function(path)
-  path = tostring(path or "")
-  local base = path:match("([^/\\]+)$") or ""
-  if base ~= "sandbox_zh.html" and base ~= "sandbox_en.html" then return false end
-  return isTrustedReadPath(path)
+  local kind = getPathType(resolved)
+  local location = not known and "unknown" or (inside and (scope.projectRoot and "inside" or "directory") or "outside")
+  return resolved, location, kind
 end
 
 FileMutationService.configure({
@@ -1371,12 +1354,7 @@ FileMutationService.configure({
   end,
   isAcknowledged = AgentStorage.isMutationAcknowledged,
   acknowledge = AgentStorage.acknowledgeMutation,
-  resolve = function(path, scope)
-    local absolute = tostring(path):sub(1, 1) == "/" and path or scope.directory .. "/" .. path
-    -- Native observation validates the original parent chain. Canonicalizing here
-    -- would erase symlinks before the transaction engine can reject them.
-    return normalizePath(absolute)
-  end,
+  resolve = resolveMutationPath,
   validate = luaSyntaxGuard,
   prepare = function(name, args, token) return require("mods.editor.ExternalEdits").prepare(name, args, token) end,
   finish = function(snapshot, name, args, result) return require("mods.editor.ExternalEdits").finish(snapshot, name, args, result) end,
@@ -1440,8 +1418,7 @@ ToolExecutor.configure({
   normalizePath = normalizePath,
   resolvePath = resolvePath,
   resolveReadPath = resolveReadablePath,
-  isTrustedReadPath = isTrustedReadPath,
-  isSandboxDocPath = isSandboxDocPath,
+  isTrustedReadPath = BundledDocs.isTrusted,
   getProjectScope = function()
     return ProjectContext.snapshot().scopePath
   end,
@@ -1508,6 +1485,7 @@ _M.executeTool = ToolExecutor.executeTool
 _M.executeToolAsync = ToolExecutor.executeToolAsync
 _M.getTaskSnapshot = ToolExecutor.getTaskSnapshot
 _M.getTaskDiagnostics = ToolExecutor.getTaskDiagnostics
+_M.hasPendingFileMutation = ToolExecutor.hasPendingFileMutation
 _M.isDestructiveTool = ToolExecutor.isDestructiveTool
 _M.requiresConfirmation = ToolExecutor.requiresConfirmation
 _M.isInProjectDir = ToolExecutor.isInProjectDir

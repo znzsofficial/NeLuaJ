@@ -115,6 +115,10 @@ package.loaded["mods.utils.ActivityUtil"] = {
   end,
   open = function(route, path) nav.route, nav.path = route, path return true end,
 }
+__homeOpenConversation = function(path)
+  nav.action, nav.payload, nav.route = "open_agent_new", path, "editor"
+  return true
+end
 local KV = require "mods.utils.LuaKV"
 local function encode(value) serial = serial + 1 refs[tostring(serial)] = value return tostring(serial) end
 local function decode(text) return refs[text] end
@@ -145,8 +149,8 @@ assert(views.retry.visibility == 8)
 finish()
 assert(#adapter.data == 1 and adapter.data[1].metadata:find("2 messages", 1, true) and readyCount == 1)
 assert(views.statusBlock.visibility == 8 and views.retry.visibility == 8)
-assert(adapter.data[1].project.text == "Alpha" and not adapter.data[1].metadata:find("Alpha", 1, true),
-  "project identity has its own line instead of a long metadata soup")
+assert(adapter.data[1].project == "Alpha" and adapter.data[1].updated.text == "2026-01-01"
+  and adapter.data[1].metadata == "2 messages", "project and timestamp precede secondary counts")
 adapter.data[1].conversationRow.onLongClick()
 assert(dialog.items[1] == "open" and dialog.items[2] == "ai_delete", "real row menu remains available")
 dialog.select(nil, 0)
@@ -216,6 +220,8 @@ entries = {}
 views.newConversation.onClick()
 finish()
 assert(views.status.text == "home_no_project_guidance" and dialog.positive, "empty CTA can create a real project")
+dialog.positive()
+assert(nav.route == "project_create" and nav.path == "conversation", "the creator receives a mode, not a Lua callback")
 local deleteRecord = { id = "delete-me", name = "Delete me", projectPath = "/Projects/Alpha", seq = 1,
   createdAt = "2026-01-01", updatedAt = "2026-01-01", messages = { { role = "user", content = "hello" } } }
 assert(KV.set("conversations", "delete-me", deleteRecord))

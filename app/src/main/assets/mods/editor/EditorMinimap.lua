@@ -3,14 +3,21 @@ local Color = bindClass "android.graphics.Color"
 local View = bindClass "android.view.View"
 local MotionEvent = bindClass "android.view.MotionEvent"
 local LuaCodeMinimapView = bindClass "com.androlua.LuaCodeMinimapView"
+local Session = require "mods.editor.EditorSession"
 
 local _M = {}
 local GONE = View.GONE
 local VISIBLE = View.VISIBLE
+local spaceAvailable = false
+local attached
 
 local function enabled()
     local value = this.getSharedData("code_minimap", true)
     return value == true or value == "true" or value == 1
+end
+
+local function canShow()
+    return spaceAvailable and Session.current() ~= nil and mLuaEditor ~= nil and enabled()
 end
 
 local function color(data, key, fallback)
@@ -69,18 +76,18 @@ end
 
 function _M.refresh(full)
     if not mCodeMinimap then return end
-    if not enabled() then
+    if not canShow() then
         mCodeMinimap.setVisibility(GONE)
         if minimap_divider then minimap_divider.setVisibility(GONE) end
-        pcall(function() mCodeMinimap.detachEditor() end)
+        if attached then mCodeMinimap.detachEditor() end
+        attached = nil
         return
     end
     mCodeMinimap.setVisibility(VISIBLE)
-    if minimap_divider then minimap_divider.setVisibility(GONE) end
+    if minimap_divider then minimap_divider.setVisibility(VISIBLE) end
     pcall(function()
         mCodeMinimap.setBackgroundColor(0)
         mCodeMinimap.setClickable(true)
-        mCodeMinimap.bringToFront()
     end)
     mCodeMinimap.configure(config(mLuaEditor))
     mCodeMinimap.setScale(scale())
@@ -89,25 +96,37 @@ function _M.refresh(full)
             this.setSharedData("code_minimap_scale", value)
         end
     })
-    mCodeMinimap.attachToEditor(mLuaEditor)
+    if attached ~= mLuaEditor then
+        mCodeMinimap.attachToEditor(mLuaEditor)
+        attached = mLuaEditor
+    end
     mCodeMinimap.scheduleCodeRefresh(full and 0 or 120)
     mCodeMinimap.syncVisibleRangeFromEditor(false)
 end
 
+function _M.syncVisibility()
+    if canShow() ~= (attached ~= nil) then _M.refresh(true) end
+end
+
+function _M.setSpaceAvailable(value)
+    spaceAvailable = value
+    _M.syncVisibility()
+end
+
 function _M.noteEdit(delay)
-    if not mCodeMinimap or not enabled() then return end
+    if not attached then return end
     mCodeMinimap.scheduleCodeRefresh(delay or 60)
     mCodeMinimap.syncVisibleRangeFromEditor(false)
 end
 
 function _M.syncSelection()
-    if mCodeMinimap and enabled() then
+    if attached then
         mCodeMinimap.syncVisibleRangeFromEditor(true)
     end
 end
 
 function _M.onTouch(event)
-    if not mCodeMinimap or not enabled() then return end
+    if not attached then return end
     local action = event.action
     if action == MotionEvent.ACTION_UP then
         mCodeMinimap.scheduleCodeRefresh(350)

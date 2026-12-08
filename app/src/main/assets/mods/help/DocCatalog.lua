@@ -21,15 +21,15 @@ local function section(zh, en, ja, items)
 end
 
 local catalog = {
-  section("AI 助手", "AI assistant", "AI アシスタント", {
+  section("Agent 与 MCP", "Agent and MCP", "Agent と MCP", {
     bilingual { title = S.ai_chat or localize("AI 助手", "AI Chat", "AI チャット"), routeAlias = "agent",
-      desc = localize("配置模型、发送任务并让 Agent 协助修改工程", "Set up models and use the Agent to work on projects", "モデルの設定と、エージェントへの作業の依頼"),
+      desc = localize("模型、会话、Agent 工具与 MCP 连接", "Models, conversations, Agent tools, and MCP connections", "モデル、会話、Agent ツール、MCP 接続"),
       file = "agent_" .. docLanguage .. ".html", tags = "AI Agent 助手 模型 API 文件 MCP Skill" },
     bilingual { title = localize("AI Lua 沙盒", "AI Lua Sandbox", "AI Lua サンドボックス"), titleAlias = "AI Lua 沙盒",
       desc = localize("AI 临时代码的可用库与限制", "Available libraries and limits for temporary AI code", "AI が実行する一時コードで使えるライブラリと制限"),
       file = "sandbox_" .. docLanguage .. ".html", tags = "AI 沙盒 sandbox 运行 Lua 安全" },
   }),
-  section("入门", "Getting started", "はじめに", {
+  section("工程与配置", "Projects and configuration", "プロジェクトと設定", {
     bilingual { title = localize("首页与工程管理", "Home and projects", "ホームとプロジェクト管理"),
       desc = localize("创建、打开、搜索、会话与保存失败恢复", "Create, open, search, chat and recover from save failures", "作成・検索・チャットと保存に失敗したときの対処"),
       file = "home_" .. docLanguage .. ".html", tags = "首页 工程 项目 保存 恢复 home project workspace" },

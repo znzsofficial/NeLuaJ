@@ -44,11 +44,7 @@ local function returnsSelf()
     return setmetatable(object, { __index = function() return function() return object end end })
 end
 _G["import"] = noop
-local animations = { play = returnsSelf, setDuration = returnsSelf, start = noop }
-bindClass = function(name)
-    if name == "android.animation.AnimatorSet" then return function() return animations end end
-    return { ofFloat = noop }
-end
+bindClass = returnsSelf
 local held, busy = false, false
 luajava = { newInstance = returnsSelf, kotlinObject = function(name)
     assert(name == "com.nekolaska.io.FileMutationEngine")
@@ -61,18 +57,67 @@ luajava = { newInstance = returnsSelf, kotlinObject = function(name)
         release = function(token) assert(held and token == "editor-token"); held = false end,
     }
 end }
-this = { themeUtil = returnsSelf(), getImageLoader = noop, dpToPx = noop }
+local settings = {}
+this = { themeUtil = returnsSelf(), getImageLoader = noop, dpToPx = function(dp) return dp end,
+    getSharedData = function(key) return settings[key] end,
+    setSharedData = function(key, value) settings[key] = value end,
+}
 res = { drawable = function(name) return { name = name, setBounds = noop } end, string = {
-    file_cut_ok = "Cut %d", file_paste_ok = "Done %d / failed %d", file_ops_busy = "Busy",
+    editor_file_cut_ready = "Ready to move %d", file_paste_ok = "Done %d / failed %d", file_ops_busy = "Busy",
     file_cut_pending = "Original target %s", media_delete_n = "Delete %d?",
     media_delete_result = "Deleted %d / failed %d", delete = "Delete",
+    editor_parent_folder = "Parent folder", editor_folder_failed = "Couldn't open folder",
+    editor_folder_empty = "Empty folder", media_selected = "%d selected", more = "More",
+    save_fail = "Save failed", navigation_file_failed = "Open failed",
+    editor_tree_root = "Project: %s", editor_tree_expand = "Expand %s", editor_tree_collapse = "Collapse %s",
+    editor_directory_view = "Folders", editor_tree_view = "Tree", editor_reveal_file = "Locate current file",
+    editor_reveal_unavailable = "Cannot locate the file", editor_file_destination = "Destination: %s",
+    file_paste = "Paste", navigation_file_missing = "Missing file", editor_folder_missing = "Missing folder",
+    media_select = "Select", file_at_project = "Go to project folder", editor_file_panel = "Files",
+    editor_current_directory = "Current folder: %s", editor_storage_root = "Storage",
+    new_file = "New file", new_dir = "New folder",
 } }
 R = { layout = {} }
-android = { R = { string = {} } }
+android = { R = { string = {}, attr = { selectableItemBackground = 1 } } }
+activity = { obtainStyledAttributes = returnsSelf }
 mRecycler, swipeRefresh = returnsSelf(), returnsSelf()
-fileNormalBar, fileSelectBar, btnFileSelect, btnFilePaste = returnsSelf(), returnsSelf(), returnsSelf(), returnsSelf()
+fileNormalBar, fileSelectBar = returnsSelf(), returnsSelf()
+fileSelectionCount, btnFileSelectionMore = returnsSelf(), returnsSelf()
+fileSelectionCount.setText = function(value) fileSelectionCount.label = value end
+fileListStatusBar, fileListStatus, fileListRetry = returnsSelf(), returnsSelf(), returnsSelf()
+fileListStatus.setText = function(value) fileListStatus.label = value end
+fileListStatusBar.setVisibility = function(value) fileListStatusBar.visibility = value end
 filetab = returnsSelf()
-RecyclerView, LinearLayoutManager, LayoutInflater = {}, noop, { from = noop }
+filePaneTitle, btnFileLocate, btnFileMore = returnsSelf(), returnsSelf(), returnsSelf()
+fileCurrentDirectory, btnFileParent, btnFileAncestors = returnsSelf(), returnsSelf(), returnsSelf()
+fileBreadcrumbSeparator = returnsSelf()
+filetab.setVisibility = function(value) filetab.visibility = value end
+fileCurrentDirectory.setText = function(value) fileCurrentDirectory.label = value end
+btnFileParent.setText = function(value) btnFileParent.label = value end
+btnFileNew, btnFileSelectAll, btnFileCancelSel = returnsSelf(), returnsSelf(), returnsSelf()
+btnFileParent.setVisibility = function(value) btnFileParent.visibility = value end
+btnFileNew.setVisibility = function(value) btnFileNew.visibility = value end
+local revealed
+RecyclerView, LinearLayoutManager = {}, function()
+    return { scrollToPositionWithOffset = function(index) revealed = index end }
+end
+local menuItems, menuGroup
+PopupMenu = function()
+    menuItems, menuGroup = {}, nil
+    local menu = {
+        add = function(first, _, order, fourth)
+            local item = { order = order or 0 }
+            item.setChecked = function(value) item.checked = value end
+            menuItems[fourth or first] = item
+            return item
+        end,
+        setGroupCheckable = function(group, checkable, exclusive)
+            assert(checkable and exclusive)
+            menuGroup = group
+        end,
+    }
+    return { getMenu = function() return menu end, show = noop }
+end
 local rowCallbacks
 PopupRecyclerAdapter = setmetatable({ PopupCreator = function(callbacks) return callbacks end }, {
     __call = function(_, _, callbacks)
@@ -82,34 +127,45 @@ PopupRecyclerAdapter = setmetatable({ PopupCreator = function(callbacks) return 
 })
 xTask = function(run, receive) receive(run()) end
 Bean = { Path = { this_dir = "/dest", system_root = "/", app_root_pro_dir = "/projects" } }
+PathManager = { updateDir = function(path) require("mods.project.ProjectContext").setDirectory(path) end }
 
 local sourceDir, sourceFile = "/projects/project", "/projects/standalone.lua"
 local activePath = sourceDir .. "/editing.lua"
 local disk = { [sourceFile] = true, [sourceDir] = true, [activePath] = true }
-local listed = {}
+local listed, children = {}, {}
+local folders, redirects = { [sourceDir] = true, ["/projects"] = true, ["/"] = true }, {}
+local scanFails = false
 File = function(path)
     return {
-        exists = function() return disk[path] == true end,
+        exists = function() return disk[path] == true or folders[path] == true end,
+        isDirectory = function() return folders[path] == true end,
+        isFile = function() return disk[path] == true and path ~= sourceDir end,
         canRead = function() return true end,
-        getParent = function() return "/" end,
+        getParent = function() local parent = path:match("^(.*)/[^/]+$"); return parent ~= "" and parent or "/" end,
+        getCanonicalPath = function() return redirects[path] or path end,
         listFiles = function()
+            if scanFails then return nil end
             local index = 0
+            local entries = children[path] or listed
             return function()
                 index = index + 1
-                local entry = listed[index]
+                local entry = entries[index]
                 if not entry then return end
                 return index, {
+                    exists = function() return disk[entry] == true or folders[entry] == true end,
+                    getCanonicalPath = function() return redirects[entry] or entry end,
                     getPath = function() return entry end,
                     getName = function() return entry:match("[^/]+$") end,
-                    isDirectory = function() return entry == sourceDir end,
+                    isDirectory = function() return folders[entry] == true end,
                 }
             end
         end,
     }
 end
-local confirm
+local confirm, confirmationMessage
 MaterialAlertDialogBuilder = function()
     local dialog = returnsSelf()
+    dialog.setMessage = function(label) confirmationMessage = label; return dialog end
     dialog.setPositiveButton = function(_, fn) confirm = fn; return dialog end
     return dialog
 end
@@ -140,14 +196,17 @@ for name, imported in pairs({
     ["android.content.Intent"] = {},
     ["android.webkit.MimeTypeMap"] = {},
     ["android.net.Uri"] = {},
-    ["androidx.core.view.GravityCompat"] = {},
-    ["android.view.LayoutInflater"] = LayoutInflater,
+    ["androidx.core.view.GravityCompat"] = { START = 1 },
+    ["android.widget.LinearLayout"] = {},
+    ["androidx.appcompat.widget.AppCompatImageView"] = {},
+    ["androidx.appcompat.widget.PopupMenu"] = PopupMenu,
+    ["androidx.core.graphics.ColorUtils"] = { blendARGB = function() return 1 end },
+    ["com.google.android.material.checkbox.MaterialCheckBox"] = {},
+    ["com.google.android.material.textview.MaterialTextView"] = {},
     ["androidx.recyclerview.widget.RecyclerView"] = RecyclerView,
     ["androidx.recyclerview.widget.LinearLayoutManager"] = LinearLayoutManager,
     ["github.znzsofficial.adapter.PopupRecyclerAdapter"] = PopupRecyclerAdapter,
     ["github.znzsofficial.adapter.LuaCustRecyclerHolder"] = {},
-    ["com.nekolaska.internal.FileItemHolder"] = {},
-    ["android.util.TypedValue"] = {},
     ["com.google.android.material.snackbar.Snackbar"] = {},
     ["com.google.android.material.dialog.MaterialAlertDialogBuilder"] = MaterialAlertDialogBuilder,
     ["mods.utils.EditorUtil"] = EditorUtil,
@@ -157,10 +216,11 @@ for name, imported in pairs({
 end
 local copyCount, finishCount = 0, 0
 LuaFileUtil = {
-    copyNewChild = function(source)
+    copyNewChild = function(source, destination)
         assert(held)
         if source == sourceDir then assert(saves == 1, "dirty editor saved before the directory copy") end
         copyCount = copyCount + 1
+        LuaFileUtil.lastCopyDestination = destination
         return "ok"
     end,
     removeCopiedTree = function(source)
@@ -178,7 +238,7 @@ local browser = require "activities.main.MainFileList"
 MainActivity = { Public = public, RecyclerView = browser }
 local message
 public.snack = function(value) message = value end
-browser.init()
+browser.init().bindChrome()
 browser.cutPaths({ sourceDir, sourceFile })
 busy = true
 browser.pasteClipboard()
@@ -212,6 +272,7 @@ end
 browser.update()
 browser.setSelectMode(true)
 browser.selectAll()
+assert(fileSelectionCount.label == "2 selected", "the parent row is excluded from the count")
 browser.deleteSelected()
 assert(confirm and deleteCalls == 0, "delete requires the user's confirmation")
 confirm()
@@ -226,23 +287,149 @@ print("PASS confirmed bulk and single delete use disk outcomes and preserve part
 
 Bean.Path.this_dir = "/dest"
 listed = { "/dest/A.java", "/dest/B.JAVA", "/dest/C.class", "/dest/D.jar" }
-local opened, external = {}, {}
+for _, path in ipairs(listed) do disk[path] = true end
+local opened, external, drawerCloses, canOpen = {}, {}, 0, true
+drawer = { closeDrawer = function() drawerCloses = drawerCloses + 1 end }
 EditorUtil.load = function(path)
     assert(EditorUtil.fromRecy)
+    if not canOpen then return false, "save_failed" end
+    current = path
     opened[#opened + 1] = path
+    return true
 end
 this.openFile = function(path) external[#external + 1] = path end
-package.loaded["activities.main.Init"] = { isTabletMode = function() return true end }
+package.loaded["activities.main.Init"] = { isTabletMode = function() return false end }
 browser.update()
 for position, path in ipairs(listed) do -- row 0 is the parent directory
-    local view = { name = returnsSelf(), check = returnsSelf(), contents = returnsSelf() }
+    local view = { name = returnsSelf(), check = returnsSelf(), contents = returnsSelf(), more = returnsSelf(),
+        row = returnsSelf(), disclosure = returnsSelf() }
     local icon
-    view.name.setCompoundDrawables = function(drawable) icon = drawable and drawable.name end
-    rowCallbacks.onBindViewHolder({ bind = function() return view end }, position)
+    view.name.setCompoundDrawablesRelative = function(drawable) icon = drawable and drawable.name end
+    rowCallbacks.onBindViewHolder({ Tag = view }, position)
     assert(icon == "file_java", "expected Java icon for " .. path)
+    if position == 1 then
+        canOpen = false
+        view.contents.onClick()
+        assert(drawerCloses == 0 and message == "Save failed" and current == activePath)
+        canOpen = true
+    end
     view.contents.onClick()
 end
 assert(table.concat(opened, ",") == "/dest/A.java,/dest/B.JAVA")
 assert(table.concat(external, ",") == "/dest/C.class,/dest/D.jar")
-print("PASS Java source opens in the editor while files sharing its icon still open externally")
+assert(drawerCloses == 2, "only successful source opens close the drawer")
+scanFails = true
+browser.update()
+assert(fileListStatusBar.visibility == 0 and fileListStatus.label == "Couldn't open folder"
+    and rowCallbacks.getItemCount() == #listed + 1, "a failed refresh must not look like an empty folder")
+Bean.Path.this_dir = "/another"
+browser.update()
+assert(fileListStatusBar.visibility == 0 and rowCallbacks.getItemCount() == 0,
+    "a failed navigation must not show another folder's files")
+print("PASS file types, save failures, selection counts and directory scan failures use the browser's real entry points")
+
+scanFails = false
+local layoutFolder = sourceDir .. "/layout"
+local editing = layoutFolder .. "/main.lua"
+local redirect = sourceDir .. "/linked"
+disk[editing], folders[layoutFolder], folders[redirect] = true, true, true
+redirects[redirect] = "/outside"
+children[sourceDir] = { layoutFolder, redirect }
+children[layoutFolder] = { editing }
+Bean.Path.this_dir = sourceDir
+package.loaded["activities.main.Workspace"] = { readFileTree = function() return nil end }
+local function bindRow(index)
+    local view = { name = returnsSelf(), check = returnsSelf(), contents = returnsSelf(), more = returnsSelf(),
+        row = returnsSelf(), disclosure = returnsSelf() }
+    view.name.setText = function(value) view.title = value end
+    rowCallbacks.onBindViewHolder({ Tag = view }, index)
+    return view
+end
+local function chooseMode(label, previous)
+    btnFileMore.onClick(btnFileMore)
+    assert(menuGroup == 1 and menuItems[previous].checked, "the active browser mode is marked before changing it")
+    assert(menuItems[label].onMenuItemClick())
+end
+browser.setWidePane(true)
+assert(rowCallbacks.getItemCount() == 1 and bindRow(0).title == "layout", "scoped trees skip symlinks and the parent row")
+bindRow(0).contents.onClick()
+assert(bindRow(1).title == "main.lua" and Bean.Path.this_dir == sourceDir)
+assert(require("mods.project.ProjectContext").snapshot().scopePath == sourceDir)
+bindRow(1).contents.onClick()
+assert(current == editing)
+browser.refreshActiveFile(editing)
+bindRow(0).contents.onClick()
+assert(rowCallbacks.getItemCount() == 1)
+btnFileLocate.onClick()
+assert(revealed == 1 and bindRow(1).title == "main.lua")
+
+local menu
+public.dirMenu = function(path, _, options) assert(path == layoutFolder); menu = options end
+browser.copyPaths({ sourceFile })
+bindRow(0).more.onClick()
+assert(menu.validate(layoutFolder))
+local beforePaste = copyCount
+menu.paste(layoutFolder)
+assert(confirmationMessage == "Destination: " .. layoutFolder and copyCount == beforePaste)
+redirects[layoutFolder] = "/outside"
+confirm()
+assert(copyCount == beforePaste and message == "Missing folder", "revalidate the captured destination after confirmation")
+redirects[layoutFolder] = nil
+menu.paste(layoutFolder)
+confirm()
+assert(copyCount == beforePaste + 1 and LuaFileUtil.lastCopyDestination == layoutFolder and Bean.Path.this_dir == sourceDir)
+
+assert(filetab.visibility == 8, "the breadcrumb footer is hidden in the tree")
+chooseMode("Folders", "Tree")
+assert(rowCallbacks.getItemCount() == 3 and settings.editor_file_browser_mode == "directory"
+    and filetab.visibility == 0 and fileCurrentDirectory.label == "project" and btnFileParent.label == "projects")
+btnFileAncestors.onClick(btnFileAncestors)
+assert(menuItems.Storage, "ancestors remain accessible from the bottom path")
+chooseMode("Tree", "Folders")
+assert(bindRow(1).title == "main.lua" and browser.treeExpansion(sourceDir)[1] == "layout")
+
+browser.cutPaths({ editing }, sourceDir)
+redirects[editing] = "/outside/main.lua"
+local beforeGuardedMove = copyCount
+browser.pasteClipboard()
+confirm()
+assert(copyCount == beforeGuardedMove and disk[editing] and message == "Done 0 / failed 1",
+    "a redirected tree cut source must neither save, copy nor remove outside its original tree")
+redirects[editing] = nil
+
+chooseMode("Folders", "Tree")
+assert(browser.openDirectory(layoutFolder))
+assert(fileCurrentDirectory.label == "layout" and btnFileParent.label == "project")
+btnFileParent.onClick(btnFileParent)
+assert(Bean.Path.this_dir == sourceDir, "the visible parent in the footer navigates directly")
+assert(browser.openDirectory(layoutFolder))
+chooseMode("Tree", "Folders")
+folders[layoutFolder] = nil
+children[sourceDir] = { redirect }
+browser.update()
+assert(Bean.Path.this_dir == layoutFolder, "tree refresh never changes the browsing directory")
+chooseMode("Folders", "Tree")
+assert(Bean.Path.this_dir == sourceDir and bindRow(0).title == "Parent folder",
+    "return to the project root if the directory previously browsed is gone")
+browser.setWidePane(false, 184)
+assert(btnFileParent.visibility == 8 and btnFileNew.visibility == 8 and fileCurrentDirectory.label == "project")
+btnFileAncestors.onClick(btnFileAncestors)
+assert(menuItems.projects and menuItems.Storage, "compact path still exposes the immediate and earlier parents")
+btnFileMore.onClick(btnFileMore)
+assert(menuItems["New file"] and menuItems["New folder"], "compact header keeps creation in its menu")
+assert(menuItems.Folders.order < menuItems["New file"].order and menuItems.Folders.order < menuItems.Select.order,
+    "the two view choices come before ordinary menu actions")
+browser.setWidePane(false, 264)
+assert(btnFileParent.visibility == 0 and btnFileNew.visibility == 0)
+print("PASS tree opening, locating, scoped targets, and retained expansion work through the shared browser")
+
+local Paths = require "activities.main.FileBrowserPath"
+local sameNames = Paths.describe("/storage/emulated/0/a/a/b", "/storage/emulated/0/", "Storage")
+assert(sameNames.label == "b" and sameNames.parent.label == "a")
+assert(sameNames.ancestors[1].label == "a" and sameNames.ancestors[1].path == "/storage/emulated/0/a"
+    and sameNames.ancestors[2].label == "Storage")
+assert(Paths.describe("/storage/emulated/0", "/storage/emulated/0", "Storage").parent == nil)
+local external = Paths.describe("/other/folder", "/storage/emulated/0", "Storage")
+assert(external.label == "folder" and external.parent.path == "/other" and external.ancestors[1].label == "/")
+assert(Paths.describe("relative", "/storage/emulated/0", "Storage") == nil)
 print("ALL-PASS")

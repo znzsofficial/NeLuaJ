@@ -731,6 +731,12 @@ tap(20, 20)
 assert(workspace.state().selected.path == "root" and #selectedByTouch == 0)
 assert(workspace.startEditing() and next(firstRoot.state.outlines))
 assert(workspace.state().selected.path == "root" and rootView() == firstRoot and loads == beforeSelection)
+local requested
+workspace.setCanvasActions(function(path) requested = path end)
+tap(20, 20)
+assert(requested == "root/2/3" and workspace.state().selected.path == "root" and #selectedByTouch == 0,
+    "canvas taps must leave selection to the host when it guards pending input")
+workspace.setCanvasActions()
 tap(20, 20)
 assert(workspace.state().selected.path == "root/2/3" and #selectedByTouch == 1 and selectedByTouch[1] == "root/2/3")
 assert(not next(firstRoot.state.outlines) and next(firstTitle.state.outlines) and forwarded[#forwarded] == MotionEvent.ACTION_CANCEL)

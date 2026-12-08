@@ -317,6 +317,7 @@ local function open(snapshot, projectScope)
     local context = activity or service
     local session = {}
     local editing, selected, outline, canvas, generation, notify, gesture, transform = false
+    local selectFromCanvas, canTransformFromCanvas, canvasError
     local drag, change
     local plans = {}
     local slopSquared = ViewConfiguration.get(context).getScaledTouchSlop() ^ 2
@@ -352,7 +353,7 @@ local function open(snapshot, projectScope)
     local function cancelDrag()
         local moving = drag
         drag = nil
-        if not moving then return end
+        if not moving or moving.blocked then return end
         local lp = moving.params
         lp.x, lp.y, lp.width, lp.height = moving.left, moving.top, moving.width, moving.height
         moving.view.setLayoutParams(lp)
@@ -370,6 +371,10 @@ local function open(snapshot, projectScope)
             end
             if not transform or not node or picked ~= selected or not node.parent
                 or not luajava.instanceof(node.parent.view, AbsoluteLayout) then return false end
+            if canTransformFromCanvas and not canTransformFromCanvas() then
+                drag = { blocked = true }
+                return true
+            end
             local view, params = node.view, node.view.getLayoutParams()
             local axis
             if transform == "resize" and view.getGlobalVisibleRect(rect) then
@@ -382,6 +387,10 @@ local function open(snapshot, projectScope)
             return true
         end
         if not drag then return false end
+        if drag.blocked then
+            if action == MotionEvent.ACTION_UP or action == MotionEvent.ACTION_CANCEL then drag = nil end
+            return true
+        end
         if action == MotionEvent.ACTION_CANCEL or action == MotionEvent.ACTION_POINTER_DOWN or action == MotionEvent.ACTION_POINTER_UP then
             cancelDrag()
             return true
@@ -406,6 +415,7 @@ local function open(snapshot, projectScope)
             end
             local ok, reason = change(values)
             if ok and notify then notify(selected)
+            elseif reason and canvasError then canvasError(reason)
             elseif reason then context.sendMsg(reason) end
         elseif action == MotionEvent.ACTION_MOVE then
             local lp = moving.params
@@ -442,14 +452,16 @@ local function open(snapshot, projectScope)
             end
         end
         if tap then
-            -- Let scroll gestures reach the project View tree; a selection tap
-            -- cancels the child's click and only changes the editor selection.
+            -- Scroll gestures reach the project tree. A selection tap cancels
+            -- the child's click even if the editor keeps the current selection.
             local canceled = MotionEvent.obtain(event)
             canceled.setAction(MotionEvent.ACTION_CANCEL)
             local delivered, err = pcall(superCall, canceled)
             canceled.recycle()
             if not delivered then error(err, 0) end
-            if tap ~= selected then
+            if selectFromCanvas then
+                selectFromCanvas(tap)
+            elseif tap ~= selected then
                 local changed, reason = session.select(tap)
                 if changed and notify then notify(tap) end
                 if reason then context.sendMsg(reason) end
@@ -796,6 +808,9 @@ local function open(snapshot, projectScope)
         end
     end
     function session.setOnSelectionChanged(fn) notify = fn end
+    function session.setCanvasActions(selectAction, transformGuard, onError)
+        selectFromCanvas, canTransformFromCanvas, canvasError = selectAction, transformGuard, onError
+    end
     function session.change(name, value) return change({ { name = name, value = value } }) end
     function session.reset(name) return change({ { name = name, reset = true } }) end
     function session.undo() return goTo(-1, "没有可撤销的编辑。") end
@@ -918,7 +933,8 @@ local function open(snapshot, projectScope)
             end
         end
         return {
-            editing = editing, canEdit = canEdit, dirty = document.current().text ~= snapshot.text,
+            editing = editing, canEdit = canEdit, canRebuild = not generation.scene.reusesView,
+            dirty = document.current().text ~= snapshot.text,
             canUndo = document.target(-1) ~= nil, canRedo = document.target(1) ~= nil, transform = transform,
             nodes = nodes, selected = node and summary(node), properties = properties,
             note = note,

@@ -1,5 +1,6 @@
 local PopupMenu = luajava.bindClass "androidx.appcompat.widget.PopupMenu"
 local File = luajava.bindClass "java.io.File"
+local ProjectContext = require "mods.project.ProjectContext"
 
 local _M = {}
 _M.Table = {}
@@ -13,18 +14,59 @@ local function getPathName(path)
     return path:match(".*/(.*)") or path
 end
 
-local function getProjectPathInfo(path)
-    local pattern = Bean.Path.app_root_pro_dir .. "(.*)/"
-    local subfolder = path:match(pattern)
-    if not subfolder then
-        return nil
+local function directorySuffix(item, depth)
+    local parts = item.parts
+    if depth > #parts then
+        return (item.path:sub(1, 1) == "/" and "/" or "./") .. table.concat(parts, "/")
     end
-    subfolder = subfolder .. "/"
-    return {
-        subfolder = subfolder,
-        projectName = subfolder:match("/(.-)/"),
-        relativePath = subfolder:match("/(.+)"),
-    }
+    return table.concat(parts, "/", #parts - depth + 1)
+end
+
+local function updateLabels()
+    local groups = {}
+    for path, entry in pairs(tabTable) do
+        local name = getPathName(path)
+        local directory = path:match("^(.*)/[^/]+$") or ""
+        local parts = {}
+        for part in directory:gmatch("[^/]+") do parts[#parts + 1] = part end
+        groups[name] = groups[name] or {}
+        local group = groups[name]
+        group[#group + 1] = { path = path, parts = parts, entry = entry }
+    end
+    for name, group in pairs(groups) do
+        for _, item in ipairs(group) do
+            local label = name
+            if #group > 1 then
+                local suffix = item.path
+                for depth = 1, #item.parts + 1 do
+                    local candidate = directorySuffix(item, depth)
+                    local unique = true
+                    for _, other in ipairs(group) do
+                        if other ~= item and directorySuffix(other, depth) == candidate then
+                            unique = false
+                            break
+                        end
+                    end
+                    if unique then suffix = candidate; break end
+                end
+                label = name .. " · " .. suffix
+            end
+            if item.entry.label ~= label then
+                item.entry.label = label
+                item.entry.obj.setText(label)
+            end
+        end
+    end
+    if editorTabRow then editorTabRow.setVisibility(next(tabTable) and 0 or 8) end
+    local EditorUtil = package.loaded["mods.utils.EditorUtil"]
+    if EditorUtil and EditorUtil.refreshTabTitle then EditorUtil.refreshTabTitle() end
+    local Init = package.loaded["activities.main.Init"]
+    if Init and Init.refreshRunButtons then Init.refreshRunButtons() end
+end
+
+function _M.label(path)
+    local entry = tabTable[path]
+    return entry and entry.label or getPathName(path)
 end
 
 local function notifySaveFailed()
@@ -57,6 +99,13 @@ local function resetEmptyState()
     require("mods.utils.EditorUtil").enterEmptyState()
 end
 
+local function removeTab(path)
+    local entry = tabTable[path]
+    if not entry then return end
+    tabTable[path] = nil
+    if entry.obj then mTab.removeTab(entry.obj) end
+end
+
 local function closeTabs(paths)
     if #paths == 0 then
         return
@@ -77,16 +126,19 @@ local function closeTabs(paths)
         saveCurrentEditor()
     end
     for _, path in ipairs(paths) do
-        local entry = tabTable[path]
-        if entry and entry.obj then
-            mTab.removeTab(entry.obj)
-        end
-        tabTable[path] = nil
+        if path ~= current then removeTab(path) end
+    end
+    if closingCurrent then
+        -- Removing the selected tab can synchronously select another one.
+        -- The old buffer has already been saved; don't try to save it again.
+        resetEmptyState()
+        removeTab(current)
     end
 
-    if mTab.getTabCount() == 0 then
+    if not closingCurrent and mTab.getTabCount() == 0 then
         resetEmptyState()
     end
+    updateLabels()
     -- 标签变化即保存工程工作区（下次打开工程恢复）
     pcall(function()
         require("activities.main.Workspace").saveFor(Bean.Path.this_dir)
@@ -105,9 +157,9 @@ function _M.add(path, opts)
 
     local tab = mTab.newTab()
     local pathName = getPathName(path)
-    local projectInfo = getProjectPathInfo(path)
-
+    local projects = ProjectContext.snapshot().projectsRoot
     tab.setText(pathName)
+    tab.setContentDescription(path)
 
     local view = tab.view
     local popupMenu = PopupMenu(activity, view)
@@ -141,9 +193,10 @@ function _M.add(path, opts)
     menu1.add(pathName).onMenuItemClick = function()
         copy(pathName)
     end
-    if projectInfo then
-        menu1.add(projectInfo.relativePath .. pathName).onMenuItemClick = function()
-            copy(projectInfo.relativePath .. pathName)
+    if ProjectContext.projectKeyOf(path) then
+        local relative = path:sub(#projects + 2)
+        menu1.add(relative).onMenuItemClick = function()
+            copy(relative)
         end
     end
     menu1.add(path).onMenuItemClick = function()
@@ -162,6 +215,7 @@ function _M.add(path, opts)
     tabTable[path].obj.tag.path = path
 
     mTab.addTab(tab, mTab.getTabCount(), shouldSelect)
+    updateLabels()
 
     return tab
 end
@@ -177,14 +231,12 @@ function _M.remove(path)
         saveCurrentEditor()
     end
 
-    if entry.obj then
-        mTab.removeTab(entry.obj)
-    end
-    tabTable[path] = nil
+    removeTab(path)
 
     if mTab.getTabCount() == 0 then
         resetEmptyState()
     end
+    updateLabels()
     -- 标签变化即保存工程工作区（下次打开工程恢复）
     pcall(function()
         require("activities.main.Workspace").saveFor(Bean.Path.this_dir)

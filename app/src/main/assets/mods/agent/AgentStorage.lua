@@ -152,9 +152,11 @@ function _M.reassociateProject(oldPath, newPath, agentRoot)
   return result, err
 end
 
-function _M.read(name)
+function _M.read(name, handle)
   storageLock.lock()
   local okRead, result = pcall(function()
+  local projectDir = handle and handle.storageDir or projectDir
+  local legacyProjectDir = handle and handle.legacyStorageDir or legacyProjectDir
   if projectDir == "" then return nil end
   if not ensureDirectory(projectDir) then return nil end
   local target = File(projectDir, safeName(name))
@@ -182,9 +184,10 @@ function _M.read(name)
   return okRead and result or nil
 end
 
-function _M.write(name, content)
+function _M.write(name, content, handle)
   storageLock.lock()
   local okWrite, result = pcall(function()
+  local projectDir = handle and handle.storageDir or projectDir
   if projectDir == "" or not ensureDirectory(projectDir) then return false end
   local target = File(projectDir, safeName(name))
   local temp = File(projectDir, "." .. safeName(name) .. "." .. tostring(UUID.randomUUID()) .. ".tmp")
@@ -199,7 +202,7 @@ function _M.write(name, content)
     end)
     pcall(function() stream.close() end)
     if not wrote then error(writeErr) end
-    if backup.exists() and not backup.delete() then error("无法清理旧备份") end
+    if target.exists() and backup.exists() and not backup.delete() then error("无法清理旧备份") end
     if target.exists() and not target.renameTo(backup) then error("无法保留旧存储文件") end
     if not temp.renameTo(target) then
       if backup.exists() then backup.renameTo(target) end

@@ -12,6 +12,7 @@ local ViewConfiguration = bindClass "android.view.ViewConfiguration"
 local System = bindClass "java.lang.System"
 local MaterialAlertDialogBuilder = bindClass "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 old_res = res
+local Copy = require "activities.layouthelper.LayoutHelperStrings"
 local TypedValue = bindClass("android.util.TypedValue")
 local ProgressBarDialog = require "mods.functions.ProgressBarDialog"
 LayoutHelperActivity = {
@@ -185,10 +186,10 @@ local finish = function()
   activity.finish(true)
 end
 
-local save_dialog = MaterialAlertDialogBuilder(activity)
-.setTitle(old_res.string.tip)
-.setMessage(old_res.string.confirm_dump_layouttable)
-.setPositiveButton(android.R.string.ok,function()
+local copy_dialog = MaterialAlertDialogBuilder(activity)
+.setTitle(old_res.string.layout_helper_legacy)
+.setMessage(old_res.string.layout_helper_legacy_hint)
+.setPositiveButton(Copy.showSnippet,function()
   local ok, output = pcall(LayoutHelperActivity.mods.dumpLayouttable, LayoutHelperActivity.data.current_layout_table)
   local dialog = MaterialAlertDialogBuilder(activity)
     .setTitle(old_res.string.layout_helper_legacy)
@@ -204,11 +205,11 @@ local save_dialog = MaterialAlertDialogBuilder(activity)
   local message = shown.findViewById(android.R.id.message)
   if message then message.setTextIsSelectable(true) end
 end)
-.setNegativeButton(android.R.string.cancel,finish)
+.setNegativeButton(old_res.string.exit,finish)
 
 local function close()
   if type(LayoutHelperActivity.data.current_layout_table) ~= "table" then finish(); return end
-  save_dialog.show()
+  copy_dialog.show()
 end
 
 this.addOnBackPressedCallback(close)

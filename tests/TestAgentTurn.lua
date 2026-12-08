@@ -87,6 +87,17 @@ assert(Session.messages()[2].content == "partial" and Session.messages()[2].cont
 assert(turn.activeStream() == nil)
 print("PASS stop saves partial output")
 
+turn.invalidate()
+Session.activate({ id = "preparing", messages = { { role = "user", content = "prepare" } } }, "/proj")
+local interruptedPreparation
+agent.buildCompressedApiMessages = function(_, done) interruptedPreparation = done end
+turn.send(false, "prepare")
+turn.requestStop()
+assert(Session.messages()[2].continuation_state == "stopped" and not turn.isActive())
+interruptedPreparation(Session.messages())
+assert(#Session.messages() == 2 and turn.activeStream() == nil)
+print("PASS stopping before streaming leaves a resumable turn and rejects late preparation")
+
 -- Switching contexts invalidates every callback from the old request.
 reset(nil)
 local old = callbacks
@@ -301,7 +312,7 @@ callbacks.onToolCalls({ { id = "late-write", name = "create_file", arguments = "
 assert(executionOptions.scope.conversationId == "conv" and executionOptions.toolCallId == "late-write")
 turn.requestStop()
 local stoppedMessage = Session.messages()[3]
-assert(stoppedMessage.content:find("文件事务结果待确认", 1, true))
+assert(stoppedMessage.content == res.string.ai_file_result_unconfirmed and stoppedMessage.tool_state == "unconfirmed")
 assert(stoppedMessage.task_info.taskId == "task-write")
 assert(stoppedMessage.tool_ok == false and Session.messages()[4].tool_ok == false)
 assert(turn.hasPendingFileResult(), "a live file transaction must be checked before continuing")
@@ -313,7 +324,7 @@ callbacks.onError("cancelled") -- stale network cancellation must not invalidate
 local fact = { transactionId = "tx", outcome = "committed" }
 late("committed after stop", true, fact, { taskId = "task-write", transactionId = "tx" })
 assert(#Session.messages() == 4 and Session.messages()[3] == stoppedMessage)
-assert(stoppedMessage.file_result == fact and stoppedMessage.tool_ok == true)
+assert(stoppedMessage.file_result == fact and stoppedMessage.tool_ok == true and stoppedMessage.tool_state == nil)
 assert(not turn.hasPendingFileResult())
 assert(stoppedMessage.task_info.transactionId == "tx" and not turn.isActive())
 late("duplicate", false, fact)
@@ -327,8 +338,8 @@ callbacks.onToolCalls({ legacyWrite,
 assert(legacyWrite.name == "create_file")
 executionOptions.onWaitEnd({ taskId = "task-write", waitState = "timed_out" })
 assert(not turn.isActive() and #Session.messages() == 4)
-assert(Session.messages()[3].content:find("等待超时", 1, true))
-assert(Session.messages()[3].content:find("文件事务结果待确认", 1, true))
+assert(Session.messages()[3].content == res.string.ai_file_timeout_unconfirmed)
+assert(Session.messages()[3].tool_state == "unconfirmed" and Session.messages()[4].tool_state == "not_run")
 late("committed", true, fact, { taskId = "task-write" })
 assert(Session.messages()[3].file_result == fact and #Session.messages() == 4)
 print("PASS timeout of a normalized write alias preserves the pending fact and never resumes the model")

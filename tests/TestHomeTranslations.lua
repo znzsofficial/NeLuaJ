@@ -92,6 +92,18 @@ for _, name in ipairs({ "zh-rTW", "zh-rHK" }) do
 end
 print("PASS the layout helper has no missing labels in other shipped locale scripts")
 
+for _, key in ipairs({ "editor_tree_view", "editor_directory_view", "editor_file_panel", "editor_file_options",
+    "editor_path_ancestors", "editor_current_directory", "editor_storage_root", "editor_file_create_action",
+    "editor_reveal_file", "editor_reveal_unavailable", "editor_tree_expand", "editor_tree_collapse", "editor_tree_root",
+    "editor_file_destination", "editor_paste_here", "editor_new_child_folder", "editor_new_child_file",
+    "editor_new_sibling_folder", "editor_new_sibling_file", "file_cut", "file_paste", "file_copy_ok",
+    "file_paste_ok", "file_cut_pending", "file_copy_incomplete", "file_clipboard_empty" }) do
+  for language, strings in pairs(creationLocales) do
+    assert(type(strings[key]) == "string" and strings[key] ~= "", language .. " missing browser label: " .. key)
+    assert(formats(strings[key]) == formats(zh[key]), language .. " browser format differs: " .. key)
+  end
+end
+
 package.path = assets .. "?.lua;" .. package.path
 local templates = require("mods.project.templates.Registry").list()
 local ids = setmetatable({}, { __index = function(_, key) return key end })
@@ -124,8 +136,8 @@ for name, strings in pairs(creationLocales) do
     for _, child in ipairs(node) do if type(child) == "table" then clickCards(child) end end
   end
   clickCards(layout)
-  assert(#picked == #templates, name .. " must offer all six templates")
+  assert(#picked == #templates, name .. " must offer every template")
   for index, template in ipairs(templates) do assert(picked[index] == template, name .. " selected wrong template") end
 end
-print("PASS all six template cards build and select using the real zh, zh-rTW, zh-rHK, ja and en resources")
+print("PASS all template cards build and select using the real zh, zh-rTW, zh-rHK, ja and en resources")
 print("ALL-PASS")

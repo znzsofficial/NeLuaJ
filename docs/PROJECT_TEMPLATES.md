@@ -12,30 +12,37 @@
 - `FileWriter`：文件系统边界与工程发布。
 - `Generator`：预览和生成的公共入口，不持有页面 View。
 - `CreateProject.show`：打开 `project_create` 路由，不跨 Activity 传递函数。
-- 独立 `projectcreate/CreateProjectActivity`、`Controller`、`Layout`：六模板选择、配置、创建前确认与异步生成。`Preview` 用原生 View 组成六种布局缩略图；不执行模板源码或接收输入，点击由整个模板条目处理。
-- 完整成功后以 `open_project` / `project_created` 和工程路径回传；首页与编辑器消费 result/pending 并按请求身份去重。编辑器打开前必须通过保存保护，不打开时仅刷新，不切换当前工程。
+- 独立 `projectcreate/CreateProjectActivity`、`Controller`、`Layout`：模板选择、配置、创建前确认与异步生成。`Preview` 用原生 View 表现布局；不执行模板源码或接收输入，点击由整个模板条目处理。
+- 完整成功后以 `open_project` / `project_created` 和工程路径回传；从会话入口选择创建后开启会话时返回 `open_agent_new`。首页与编辑器消费 result/pending 并按请求身份去重。编辑器打开前必须通过保存保护，不打开时仅刷新，不切换当前工程。
 
-## 首批模板
+## 内置模板
 
-- `blank`：最小工程，兼容 Material 3、Material Components 和 AppCompat 主题。
+- `empty`（空白工程）：一个空布局和直接显示它的入口，兼容 Material 3、动态色、Material Components 和 AppCompat 主题。
+- `blank`（空白页面）：标题栏和一行可翻译的示例文字，兼容同样的主题。
 - `form`：输入、校验和结果反馈。
 - `list`：本地清单，包含新增、完成、删除与持久化。
 - `navigation`：主页面到详情页的参数传递及返回。
 - `settings`：开关、单选偏好和重启恢复。
 - `webview`：随工程附带的本地网页；默认不需要网络权限、不提供原生 JS 桥接。
+- `network_data`（网络数据页）：启动读取[随包 JSON](../app/src/main/assets/templates/network_data/files/app/example.json)；提交 HTTPS 地址才联网。工程内的 `request`、`feed`、`state` 模块分别管请求、校验和页面状态。生成的 APK 声明 `INTERNET`。
+- `file_transfer`（文件导入与导出）：系统选择器返回 URI，由[文档 I/O 模块](../app/src/main/assets/templates/file_transfer/files/app/document_io.lua.tpl)在后台读写。失败或取消保留上次有效预览，另存写入通过校验的原始字节。无需目录或整盘授权；用包含 `saf.pickDocument`／`saf.createDocument` 的本体作 Builder 底包。
+- `bottom_tabs`（底部多栏目）：首页、收藏和设置在同一 Activity 内切换。[导航模块](../app/src/main/assets/templates/bottom_tabs/files/app/navigation.lua.tpl)管显示、底栏／导航轨和返回；状态模块按工程包名保存选择与偏好。
+- `offline_library`（离线资料库）：行级增改和搜索，[数据访问层](../app/src/main/assets/templates/offline_library/files/app/repository.lua.tpl)负责绑定 SQL 参数和 SQLite v1 → v2 迁移。数据库放在宿主私有目录，IDE 和独立 APK 各有一份。
 
 进阶模板主推 Material 3/动态色；不支持的主题组合必须在生成前报告错误，不能
 静默生成混用组件的工程。每个工程包含 README，说明入口、运行、打包与修改位置。
 
 ## 创建流程
 
-1. **选择模板**：六张主题色 `MaterialCardView` 用模板名和紧凑的布局缩略图表示用途。整张卡片可点击；缩略图直接放在同一表面，只给输入或按钮示意加圆角轮廓。`zh-rTW` 和 `zh-rHK` 都有独立的创建页文案。
-2. **配置**：先填写应用名和包名。默认使用 Material 3 和自定义工具栏；高级选项包含标题栏、创建后打开、网络权限、调试和附带模块。主题与标题栏对应原有的八种配置。更换模板保留已填写的内容和所选主题；`Validator.themeFamily` 供页面和生成器共同判断，主题不兼容时在控件旁显示状态并禁用继续。
-3. **确认**：一张摘要卡集中显示目标目录、主题和权限，文件清单按需展开。返回配置可以修改原输入；创建时使用通过确认的快照并重新检查目标，仍按独占发布规则写入。生成工程的入口与代码修改位置由示例和 README 说明。
+1. **选择模板**：主题色 `MaterialCardView` 用模板名和布局缩略图表示用途。空白工程排在空白页面前，两张卡都直接写明产物差异。整张卡片可点击；缩略图直接放在同一表面，窄窗缩减时保留文字。`zh-rTW` 和 `zh-rHK` 都有独立的创建页文案。
+2. **配置**：先填写应用名和包名。默认使用 Material 3 且无系统标题栏；模板可以自带工具栏。高级选项包含标题栏、创建后打开、网络权限、调试和附带模块。主题与标题栏对应原有的八种配置。更换模板保留已填写的内容和所选主题；`Validator.themeFamily` 供页面和生成器共同判断，主题不兼容时在控件旁显示状态并禁用继续。
+3. **确认**：优先显示应用名、包名和模板，再显示目标目录、主题与权限，文件清单按需展开。提交按钮按去向显示「创建项目」「创建并打开」或「创建并开启会话」。返回配置可继续修改原输入；创建时使用通过确认的快照并重新检查目标，按独占发布规则写入。入口与代码修改位置由生成工程的 README 说明。
 
 地区资源回归直接使用中英日及繁中两地区的文案装配卡片，覆盖此前缺键导致页面构建失败的场景。设备验收见[本批候选包联验](./HOME_VALIDATION.md#本批候选包联验)。
 
 ## 生成工程里的页面入口
+
+空白工程的 `main.lua` 只调用 `activity.setContentView(res.layout.main)`，[生成的布局](../app/src/main/assets/templates/empty/files/res/layout/main.lua.tpl)返回一个没有子控件的 `LinearLayout` 表，可直接用布局助手编辑。它不复制[页面工具栏模块](../app/src/main/assets/templates/shared/screen.lua.tpl)或文案资源；选择系统标题栏时由主题提供。
 
 Blank 和 Form 的 `main.lua` 显式加载 `res.layout.main`，按钮事件写在入口里。[Blank 布局](../app/src/main/assets/templates/blank/files/res/layout/main.lua.tpl)和 [Form 布局](../app/src/main/assets/templates/form/files/res/layout/main.lua.tpl)直接返回布局表，布局助手可以直接编辑正文。`Screen.show(layout)` 在显示页面时读取当前主题并组装标题栏；标题默认沿用运行时从 `init.lua` 的 `app_name` 设置的值。需要独立页面标题时传第二个参数。两种模板各带自己的默认文案和中文翻译，具体编辑路径写在生成工程的 README 开头。
 
@@ -107,8 +114,17 @@ Lua pattern 使用 splitPattern，区别于旧版混杂的语义。RxLua 沿用�
 主题组合和写入失败恢复。IDE 的 Debug/Release 构建成功，不代表生成的应用已经
 通过 Builder 打包与安装验证。
 
-设备验收应对六种模板逐一创建、运行、修改、打包并安装，检查主题、字体缩放、
+设备验收应对各模板逐一创建、运行、修改、打包并安装，检查主题、字体缩放、
 旋转、输入法、返回导航及持久化。没有设备时保留待验状态，不以宿主桩测试代替。
+
+### 2026-12-08 四套模板实测
+
+本体 Debug `app/build/outputs/apk/debug/app-73-2026-12-08_17_18_21.APK` 已核对四套模板随包文件，SHA-256 `1e58af3df5a4f4389f5212eab2f3347f119981f521d87b37d73f461cf3673aca`。桌面检查 104 个主题／模板组合、生成文件语法与五套语言创建页。
+
+- Android 14 测试 AVD（1.2× 字体、三键）：网络例子离线启动，提交 HTTPS 分别得到有效列表、空列表和请求失败，失败可重试并回到示例；文件模板走完创建、导入、非法 JSON、取消导入／另存、成功另存，核对源文件与副本 SHA-256 一致。
+- 底部多栏目在同一 Activity 内完成收藏与设置，横屏变成导航轨，竖屏恢复底栏与选中页；底栏控件边界与三键系统栏不重叠。系统返回先回首页再退出。先走完这项对照，再把模板加入目录。
+- 资料库经界面新增、搜索、编辑，进程重启仍读到修改；另用含旧记录的 v1 SQLite 库验证迁移保留内容，新增的分类字段可写。
+- 文件导入／导出用新本体底包在 Builder 1.3.1 导出，独立验证 V2／V3 后安装。生成 APK 未声明整盘、读写外部存储或网络权限；系统选择器仍能重新打开副本，超限时保留上一次预览。其余三套已跑生成工程，独立 APK 及实体设备仍按原设备待办验证。
 
 ### 发布前操作清单
 
@@ -118,6 +134,5 @@ Lua pattern 使用 splitPattern，区别于旧版混杂的语义。RxLua 沿用�
   离开创建界面或旋转后，旧任务不得把用户突然带入编辑器。
 - 创建失败：验证目录只读、同名目录、写入空间不足，保留输入并提供可重试说明；
   检查失败残留，不得覆盖原有工程。进程中断后不承诺自动删除未完成目录。
-- 应用行为：清单增删/完成与设置保存后重启；写入失败时不能显示已保存；
-  详情返回、WebView 返回和页面销毁应各自正确处理。
+- 应用行为：清单和设置重启恢复，详情页和 WebView 正常返回。网络模板检查离线启动、联网成功、空结果及错误重试；导入模板检查 JSON 校验、两个选择器取消和另存后的原文件；底部多栏目检查旋转、状态恢复、系统返回和三键导航避让；资料库检查重启恢复和 v1 数据迁移。
 - 独立运行：通过配套 Builder 导出并安装 APK，脱离 IDE 后再运行，而不是仅检查 IDE 内的执行结果。

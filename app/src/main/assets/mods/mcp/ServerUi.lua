@@ -99,8 +99,10 @@ local function connectionLayout(colors, ripple)
     { Scroll, layout_width = "match", layout_height = "0dp", layout_weight = 1, clipToPadding = false,
       { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
         paddingStart = "24dp", paddingEnd = "24dp", paddingTop = "4dp", paddingBottom = "8dp",
+        caption("directionHint", S.mcp_inbound_hint, "0dp"),
         { Card, id = "statusCard", radius = "16dp", cardElevation = 0, strokeWidth = 0,
           cardBackgroundColor = colors.getColorSurfaceContainerHigh(), layout_width = "match", layout_height = "wrap",
+          layout_marginTop = "12dp",
           { Linear, orientation = "vertical", padding = "16dp", layout_width = "match", layout_height = "wrap",
             { Linear, orientation = "horizontal", gravity = "center_vertical", layout_width = "match", layout_height = "wrap",
               { View, id = "stateDot", layout_width = "8dp", layout_height = "8dp", importantForAccessibility = 2 },
@@ -124,6 +126,7 @@ local function connectionLayout(colors, ripple)
         caption("tokenWarning", nil, "6dp"),
         { Linear, id = "tokenActions", orientation = "vertical", visibility = GONE,
           layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
+          caption("copyHint", S.mcp_copy_separate_hint),
           UI.button { id = "token", text = S.mcp_copy_token, variant = "tonal", props = { layout_width = "match" } },
           UI.button { id = "rotate", text = S.mcp_rotate, variant = "text", props = { layout_width = "match" } },
         },
@@ -271,6 +274,9 @@ function M.show(editor)
         -- If the preferred path lost authorization, require a new picker selection.
         pendingPreselection = (not revokedBefore or selected ~= editorProject) and editorProject or nil
         selected, displayName, writable, requireToken = nil, nil, false, true
+      elseif wasRunning then
+        -- This is a new authorization draft even when the project stays selected.
+        writable, requireToken = false, true
       end
       if not message and state.has("error") and not state.isNull("error") then message, failed = S.mcp_failed, true end
     else

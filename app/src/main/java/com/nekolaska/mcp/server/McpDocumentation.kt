@@ -17,18 +17,19 @@ internal val MCP_DOC_LANGUAGES = listOf("en", "zh")
 
 private const val MAX_DOC_SOURCE_CHARS = 64 * 1024
 private const val MAX_OUTLINE_SECTIONS = 40
+private const val MAX_RELATED_DOCS = 16
 private const val MAX_SNIPPET_CHARS = 180
 private const val MAX_TITLE_CHARS = 160
 private const val MAX_DESCRIPTION_CHARS = 280
 private val catalogEntry = Regex("""^- `(res/doc/([A-Za-z0-9][A-Za-z0-9_+-]{0,95})\.(html|md))`:\s*(.+)$""")
-private val languageSuffix = Regex("_(?:zh|en)$")
+private val languageSuffix = Regex("_(zh|en)$")
 // Explicit Unicode White_Space: Android and the desktop JVM interpret \s differently.
 private val whitespace = Regex("""[\u0009-\u000D \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+""")
 
 /** The installed catalog is the allowlist. Request arguments never become asset paths. */
 internal class McpDocumentation(private val document: (String) -> String) {
     private class Entry(val id: String, val asset: String, val category: String, val description: String,
-                        val isHtml: Boolean, load: () -> McpDocText) {
+                         val isHtml: Boolean, val languageHint: String?, load: () -> McpDocText) {
         val page by lazy(load)
     }
 
@@ -42,9 +43,11 @@ internal class McpDocumentation(private val document: (String) -> String) {
             if (line.startsWith("## ")) category = line.substring(3).trim()
             val match = catalogEntry.matchEntire(line) ?: continue
             val (asset, stem, extension, description) = match.destructured
-            val id = languageSuffix.replace(stem.lowercase(), "")
+            val lowerStem = stem.lowercase()
+            val id = languageSuffix.replace(lowerStem, "")
+            val languageHint = languageSuffix.find(lowerStem)?.groupValues?.get(1)
             val isHtml = extension == "html"
-            entries.add(Entry(id, asset, category, description, isHtml) {
+            entries.add(Entry(id, asset, category, description, isHtml, languageHint) {
                 val text = if (asset == MCP_AGENT_DOC_CATALOG) source else load(asset)
                 if (isHtml) parseMcpDocHtml(text, stem) else parseMcpDocMarkdown(text, stem)
             })
@@ -53,6 +56,10 @@ internal class McpDocumentation(private val document: (String) -> String) {
             throw FileMutationFailure("DOC_UNAVAILABLE", "Bundled documentation catalog is missing or exceeds its entry limit")
         }
         entries.groupBy { it.id }
+    }
+
+    private val catalogByFilename by lazy {
+        catalog.values.flatten().associateBy { it.asset.substringAfterLast('/') }
     }
 
     fun search(args: JSONObject, checkCancelled: () -> Unit): JSONObject {
@@ -109,6 +116,7 @@ internal class McpDocumentation(private val document: (String) -> String) {
         return metadata(entry, versions).put("section", sectionInfo(section, index)).put("sectionCount", sections.size)
             .put("nextSection", if (index + 1 < sections.size) index + 2 else JSONObject.NULL)
             .put("text", text.substring(start, end)).put("mimeType", if (entry.isHtml) "text/plain" else "text/markdown")
+            .put("relatedDocs", relatedDocs(entry))
             .put("offset", start).put("nextOffset", if (end < text.length) end else JSONObject.NULL)
             .put("truncated", end < text.length).apply {
                 if (!args.has("section")) {
@@ -171,6 +179,16 @@ internal class McpDocumentation(private val document: (String) -> String) {
         .put("language", entry.page.language).put("availableLanguages", JSONArray(versions.map { it.page.language }.distinct().sorted()))
         .put("source", JSONObject().put("asset", entry.asset).put("mimeType", if (entry.isHtml) "text/html" else "text/markdown")
             .put("charset", "UTF-8"))
+
+    private fun relatedDocs(entry: Entry): JSONArray = JSONArray(
+        entry.page.linkTargets.asSequence()
+            .mapNotNull { catalogByFilename[it] }
+            .filter { it.asset != entry.asset }
+            .take(MAX_RELATED_DOCS)
+            .map { target ->
+                JSONObject().put("docId", target.id).put("asset", target.asset).put("language", target.languageHint)
+            }.toList()
+    )
 
     private fun sectionInfo(section: McpDocSection, index: Int) = JSONObject()
         .put("id", index + 1).put("title", section.title.abbreviate(MAX_TITLE_CHARS)).put("level", section.level)

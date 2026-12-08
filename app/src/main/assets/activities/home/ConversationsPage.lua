@@ -41,6 +41,7 @@ local function convName(conv)
   return name ~= "" and name or S.ai_unnamed_conv
 end
 local function navigate(project, action, payload)
+  if not this.checkStoragePermission() then requestPermission() return end
   actionGeneration = actionGeneration + 1
   local token = actionGeneration
   if actionJob then pcall(function() actionJob.cancel() end) end
@@ -48,17 +49,22 @@ local function navigate(project, action, payload)
     if not alive() or token ~= actionGeneration then return end
     actionJob = nil
     if not path then snack(S.home_invalid_project) return end
+    if not this.checkStoragePermission() then requestPermission() return end
+    if action == "open_agent_new" then
+      if not _G.__homeOpenConversation(path) then snack(S.home_open_failed) end
+      return
+    end
     local ok, opened = pcall(function()
-      if ActivityUtil.setPending(action, action == "open_agent_new" and path or (path .. "\n" .. payload)) ~= true then return false end
+      if ActivityUtil.setPending(action, path .. "\n" .. payload) ~= true then return false end
       return ActivityUtil.open("editor", path)
     end)
     if not ok or opened == false then snack(S.home_open_failed) return end
     xTask(function() return Recent.record(path) end, nil, "io")
   end, "io")
 end
-local function openConversation(conv, project)
+local function openConversation(conv)
   -- Never silently substitute the Projects root for a missing/deleted project.
-  navigate(project or conv.projectPath, "open_agent_conv_switch", tostring(conv.id))
+  navigate(conv.projectPath, "open_agent_conv_switch", tostring(conv.id))
 end
 local function confirmDelete(conv)
   activeDialog = Dialog(activity).setTitle(S.ai_delete_conv).setMessage(S.ai_confirm_delete_conv:format(convName(conv)))
@@ -72,35 +78,34 @@ local function confirmDelete(conv)
       end, "io")
     end).setNegativeButton(android.R.string.cancel, nil).show()
 end
-local function showMenu(conv, project)
+local function showMenu(conv)
   activeDialog = Dialog(activity).setTitle(convName(conv)).setItems({ S.open, S.ai_delete }, function(_, which)
     which = tonumber(tostring(which))
-    if which == 0 then openConversation(conv, project) elseif which == 1 then confirmDelete(conv) end
+    if which == 0 then openConversation(conv) elseif which == 1 then confirmDelete(conv) end
   end).setNegativeButton(android.R.string.cancel, nil).show()
 end
-local function rowData(item)
-  local conv, project = item.conv, tostring(item.projectName or "")
+local function rowData(conv)
+  local project = tostring(conv.projectPath or "")
   local name = convName(conv)
+  local projectName = project ~= "" and (project:gsub("/+$", ""):match("[^/]+$") or project) or S.ai_project_unknown
+  local updatedAt = tostring(conv.updatedAt or "")
   local parts = { S.ai_center_msg_count:format(tonumber(conv.messageCount) or 0) }
   local tokens = type(conv.usage) == "table" and tonumber(conv.usage.tokens) or nil
   if tokens and tokens > 0 then parts[#parts + 1] = S.ai_row_usage:format(TextUtil.fmtTokens(tokens)) end
-  if tostring(conv.updatedAt or "") ~= "" then parts[#parts + 1] = tostring(conv.updatedAt) end
-  local projectName = project ~= "" and (project:gsub("/+$", ""):match("[^/]+$") or project) or ""
   local metadata = table.concat(parts, " · ")
   return {
-    title = name, metadata = metadata,
-    project = { text = projectName, visibility = projectName == "" and 8 or 0 },
+    title = name, project = projectName, metadata = metadata,
+    updated = { text = updatedAt, visibility = updatedAt == "" and 8 or 0 },
     badge = { text = S.ai_conv_running, visibility = conv.running and 0 or 8 },
-    conversationRow = { contentDescription = name .. "\n" .. projectName .. "\n" .. metadata,
-      onClick = function() openConversation(conv, project) end,
-      onLongClick = function() showMenu(conv, project) return true end },
+    conversationRow = { contentDescription = table.concat({ name, projectName, updatedAt, metadata }, "\n"),
+      onClick = function() openConversation(conv) end,
+      onLongClick = function() showMenu(conv) return true end },
   }
 end
 local function sameConversation(a, b)
-  local aTokens = type(a.conv.usage) == "table" and a.conv.usage.tokens or nil
-  local bTokens = type(b.conv.usage) == "table" and b.conv.usage.tokens or nil
-  return a.projectName == b.projectName and Rows.same(a.conv, b.conv, conversationFields) and
-    aTokens == bTokens
+  local aTokens = type(a.usage) == "table" and a.usage.tokens or nil
+  local bTokens = type(b.usage) == "table" and b.usage.tokens or nil
+  return aTokens == bTokens and Rows.same(a, b, conversationFields)
 end
 local function renderRows()
   rowUpdates.submit(rows)
@@ -131,11 +136,11 @@ function M.refresh()
         local count = tonumber(record.messageCount) or 0
         local name = tostring(record.name or "")
         local placeholder = count == 0 and (name == "" or name == "新对话" or name == S.ai_new_conv or name == S.ai_unnamed_conv)
-        if not placeholder then result[#result + 1] = { conv = record, projectName = record.projectPath } end
+        if not placeholder then result[#result + 1] = record end
       end
       table.sort(result, function(a, b)
-        local left, right = tostring(a.conv.updatedAt or ""), tostring(b.conv.updatedAt or "")
-        if left == right then return tostring(a.conv.id) < tostring(b.conv.id) end
+        local left, right = tostring(a.updatedAt or ""), tostring(b.updatedAt or "")
+        if left == right then return tostring(a.id) < tostring(b.id) end
         return left > right
       end)
       return { rows = result }
@@ -161,19 +166,17 @@ local function chooseProject()
   actionJob = xTask(function() return Projects.scan(tostring(Bean.Path.app_root_pro_dir)) end, function(result)
     if not alive() or token ~= actionGeneration then return end
     actionJob = nil
+    if not this.checkStoragePermission() then setStatus(S.need_manage_permission, true) return end
     if type(result) ~= "table" or not result.projects then
-      setStatus(S.home_scan_failed, true)
+      setStatus(S.home_projects_unreadable, true)
       return
     end
     if result.status == "rename_pending" then setStatus(S.home_rename_pending, true) return end
     if #result.projects == 0 then
       setStatus(S.home_no_project_guidance, false)
-      -- A real creation route; onCreated is notification, openProject supplies the pending new chat.
       activeDialog = Dialog(activity).setTitle(S.home_choose_project).setMessage(S.home_no_project_guidance)
         .setPositiveButton(S.create_project, function()
-          require("activities.main.CreateProject").show({ snack = snack,
-            onCreated = function() M.refresh() end,
-            openProject = function(path) navigate(path, "open_agent_new") return true end })
+          require("activities.main.CreateProject").show({ snack = snack, openConversation = true })
         end).setNegativeButton(android.R.string.cancel, nil).show()
       return
     end
@@ -227,8 +230,10 @@ function M.build()
         layout_height = "wrap", layout_marginStart = "16dp",
         { MaterialTextView, id = "title", textSize = "16sp", textStyle = "bold", textColor = colors.getColorOnSurface(),
           layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
-        { MaterialTextView, id = "project", textSize = "13sp", textColor = colors.getColorPrimary(),
-          layout_width = "match", layout_height = "wrap", maxLines = 1, ellipsize = "end", layout_marginTop = "8dp" },
+        { MaterialTextView, id = "project", textSize = "14sp", textColor = colors.getColorOnSurface(),
+          layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "4dp" },
+        { MaterialTextView, id = "updated", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
+          layout_width = "match", layout_height = "wrap", visibility = 8 },
         { MaterialTextView, id = "metadata", textSize = "12sp", textColor = colors.getColorOnSurfaceVariant(),
           layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "4dp" },
         { MaterialTextView, id = "badge", textSize = "12sp", textColor = colors.getColorPrimary(),
@@ -238,7 +243,7 @@ function M.build()
   }
   adapter = LuaRecyclerAdapter(activity, adapterData, rowLayout)
   rowUpdates = Rows.new(adapterData, adapter,
-    function(row) return tostring(row.conv.id) end, sameConversation, rowData)
+    function(conv) return tostring(conv.id) end, sameConversation, rowData)
   views.convList.setLayoutManager(LinearLayoutManager(activity))
   views.convList.setAdapter(adapter)
   views.newConversation.onClick = chooseProject

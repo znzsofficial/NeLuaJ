@@ -5,20 +5,26 @@ import "android.widget.TextView"
 local FunctionBarConfig = require "mods.utils.FunctionBarConfig"
 local BarTextSize = require "mods.utils.EditorBarTextSize"
 local loadlayout = loadlayout
-local rippleRes = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground }).getResourceId(0, 0)
+local attributes = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
+local rippleRes = attributes.getResourceId(0, 0)
+attributes.recycle()
 
 local _M = {}
 
 local function addChip(parent, action, textSize)
   local chip = {
     TextView,
+    id = "shortcut",
     textSize = textSize .. "sp",
     backgroundResource = rippleRes,
     text = action.title,
-    paddingLeft = "8dp",
-    paddingRight = "8dp",
-    paddingTop = "6dp",
-    paddingBottom = "6dp",
+    minHeight = "48dp",
+    paddingStart = "12dp",
+    paddingEnd = "12dp",
+    gravity = "center",
+    singleLine = true,
+    maxWidth = "220dp",
+    ellipsize = "end",
     clickable = true,
     focusable = true,
     onClick = action.onClick,
@@ -30,10 +36,12 @@ local function addChip(parent, action, textSize)
       return true
     end
   end
-  parent.addView(loadlayout {
+  local views = {}
+  parent.addView(loadlayout({
     LinearLayout,
     chip,
-  })
+  }, views))
+  return views.shortcut
 end
 
 local function buildClickMap(Actions)
@@ -55,26 +63,15 @@ local function buildClickMap(Actions)
     build = function() Actions.openBuild() end,
     create_project = function() Actions.createProject() end,
     project_settings = function() Actions.openProjectSettings() end,
-    run = function() Actions.runCurrent() end,
+    run = function(view) Actions.pressRun(view) end,
     logs = Actions.openLogs,
     help = function() Actions.openHelp() end,
     ai_chat = function() Actions.openAiChat() end,
   }
 end
 
-local function buildLongClickMap()
-  local RunKeyConfig = require "mods.utils.RunKeyConfig"
-  return {
-    -- 长按运行 → 与设置页相同的运行键配置
-    run = function()
-      RunKeyConfig.showPicker(this)
-    end,
-  }
-end
-
 function _M.buildActions(Actions)
   local click = buildClickMap(Actions)
-  local longClick = buildLongClickMap()
   local ids = FunctionBarConfig.parseIds(this.getSharedData("function_bar", nil))
     or FunctionBarConfig.getDefaultIds()
   local actions = {}
@@ -86,22 +83,8 @@ function _M.buildActions(Actions)
         id = id,
         title = FunctionBarConfig.resolveTitle(item),
         onClick = onClick,
-        onLongClick = longClick[id],
+        onLongClick = id == "run" and Actions.pickRunKeyMode or nil,
       }
-    end
-  end
-  if #actions == 0 then
-    for _, id in ipairs(FunctionBarConfig.getDefaultIds()) do
-      local item = FunctionBarConfig.getItem(id)
-      local onClick = click[id]
-      if item and onClick then
-        actions[#actions + 1] = {
-          id = id,
-          title = FunctionBarConfig.resolveTitle(item),
-          onClick = onClick,
-          onLongClick = longClick[id],
-        }
-      end
     end
   end
   return actions
@@ -110,9 +93,11 @@ end
 function _M.render(parent, Actions)
   parent.removeAllViews()
   local textSize = BarTextSize.read("function_tab_text_size")
+  local shortcuts = {}
   for _, action in ipairs(_M.buildActions(Actions)) do
-    addChip(parent, action, textSize)
+    shortcuts[action.id] = addChip(parent, action, textSize)
   end
+  return shortcuts
 end
 
 return _M

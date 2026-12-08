@@ -102,7 +102,8 @@ end
 local function convMetaText(conv)
   local path = tostring(conv.projectPath or ""):gsub("\\", "/"):gsub("/+$", "")
   local project = path:match("([^/]+)$") or ""
-  local meta = S.ai_conv_meta:format(tostring(conv.createdAt or ""), #(conv.messages or {}))
+  local count = tonumber(conv.messageCount) or #(conv.messages or {})
+  local meta = S.ai_conv_meta:format(tostring(conv.updatedAt or conv.createdAt or ""), count)
   local usage = type(conv.usage) == "table" and conv.usage or nil
   if usage and tonumber(usage.tokens) and tonumber(usage.tokens) > 0 then
     meta = meta .. "  ·  " .. S.ai_row_usage:format(TextUtil.fmtTokens(usage.tokens))
@@ -298,7 +299,9 @@ local function buildManagerRow(conv, render)
               .setTitle(S.ai_delete_conv)
               .setMessage(S.ai_confirm_delete_conv:format(name))
               .setPositiveButton(S.ai_delete, function()
-                AgentTurn.invalidate()
+                if AgentTurn.hasPendingFileResult() then print(S.ai_file_result_pending); return end
+                local selected = AgentChat.getCurrentConv()
+                if selected and selected.id == convId then AgentTurn.invalidate() end
                 if not AgentChat.deleteConversation(convId) then
                   print(S.ai_delete_failed)
                   return
@@ -316,7 +319,7 @@ local function buildManagerRow(conv, render)
   }, {}, LinearLayout.LayoutParams)
 end
 
---- 会话列表（按最近更新排序）；空列表时直接新建
+--- 会话列表（按最近更新排序）。不因打开空列表而清空编辑中的草稿。
 function _M.showConvList()
   local list = AgentChat.listConversations()
   local currentConv = AgentChat.getCurrentConv()
@@ -330,11 +333,6 @@ function _M.showConvList()
   for _, item in ipairs(list) do
     if not isPlaceholderConversation(item.conversation) then visibleCount = visibleCount + 1 end
   end
-  if visibleCount == 0 then
-    onNew()
-    return
-  end
-
   local dlgViews = {}
   local dlg = nil
   local content = loadlayout({
@@ -365,7 +363,7 @@ function _M.showConvList()
         {
           MaterialTextView,
           id = "convCount",
-          text = S.ai_conv_count:format(#list),
+          text = S.ai_conv_count:format(visibleCount),
           textSize = "13sp", textColor = ColorText,
         },
       },
@@ -408,13 +406,15 @@ function _M.showConvList()
   }, dlgViews)
 
   local container = dlgViews.convList
-  container.removeAllViews()
+  if visibleCount == 0 then
+    container.addView(loadlayout({ MaterialTextView, text = S.ai_center_current_empty,
+      textSize = "14sp", textColor = ColorText, padding = "12dp", layout_width = "match", layout_height = "wrap" }))
+  end
   for _, item in ipairs(list) do
     local conv = item.conversation
     if not isPlaceholderConversation(conv) then
       local row = buildConvRow(conv, conv.id == currentId, function()
-        onSwitch(conv)
-        if dlg then dlg.dismiss() end
+        if onSwitch(conv) ~= false and dlg then dlg.dismiss() end
       end)
       container.addView(row)
     end
@@ -425,8 +425,7 @@ function _M.showConvList()
     _M.showConvManager()
   end
   dlgViews.btnNew.onClick = function()
-    onNew()
-    if dlg then dlg.dismiss() end
+    if onNew() ~= false and dlg then dlg.dismiss() end
   end
 
   dlg = MaterialAlertDialogBuilder(activity)

@@ -1,92 +1,52 @@
-local ColorStateList = bindClass "android.content.res.ColorStateList"
+local UI = require("mods.ui.Components")
 local MaterialTextView = bindClass "com.google.android.material.textview.MaterialTextView"
-local MaterialButton = bindClass "com.google.android.material.button.MaterialButton"
+local EditText = bindClass "androidx.appcompat.widget.AppCompatEditText"
+local ImageView = bindClass "androidx.appcompat.widget.AppCompatImageView"
+local MaterialCardView = bindClass "com.google.android.material.card.MaterialCardView"
 local LinearLayout = bindClass "android.widget.LinearLayout"
 local ScrollView = bindClass "android.widget.ScrollView"
-local HorizontalScrollView = bindClass "android.widget.HorizontalScrollView"
 
-local ColorUtil = this.themeUtil
-local ColorPrimary = ColorUtil.primary.main
-local ColorOnPrimary = ColorUtil.primary.on
-local ColorPrimaryContainer = ColorUtil.primary.container
-local ColorOnPrimaryContainer = ColorUtil.primary.onContainer
-local ColorSurfaceContainerLow = ColorUtil.surface.containerLow
-local ColorOnSurface = ColorUtil.surface.on
-local ColorText = ColorUtil.surface.onVariant
-local ColorErrorContainer = ColorUtil.error.container
-local ColorOnErrorContainer = ColorUtil.error.onContainer
-
-local res = res
+local colors, S = this.themeUtil, res.string
+local ink, muted = colors.surface.on, colors.surface.onVariant
 
 return {
-  LinearLayout,
-  layout_width = "match",
-  layout_height = "match",
-  orientation = "vertical",
-  backgroundColor = ColorUtil.surface.main,
-  -- 作用域筛选 + 新建
+  LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "match",
+  focusableInTouchMode = true, backgroundColor = colors.surface.main,
   {
-    HorizontalScrollView,
-    layout_width = "match",
-    layout_height = "wrap",
-    horizontalScrollBarEnabled = false,
-    clipToPadding = false,
-    paddingTop = "8dp",
-    paddingBottom = "4dp",
+    LinearLayout, orientation = "vertical", paddingStart = "16dp", paddingEnd = "16dp", paddingTop = "8dp",
+    layout_width = "match", layout_height = "wrap",
+    { MaterialTextView, id = "centerProject", textSize = "14sp", textColor = ink,
+      layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
     {
-      LinearLayout,
-      layout_width = "wrap",
-      layout_height = "wrap",
-      orientation = "horizontal",
-      gravity = "center_vertical",
-      paddingLeft = "12dp",
-      paddingRight = "12dp",
+      LinearLayout, orientation = "horizontal", layout_width = "match", layout_height = "wrap",
+      UI.button { id = "chipCurrent", variant = "tonal", props = {
+        layout_width = "0dp", layout_weight = 1, layout_marginEnd = "8dp",
+      } },
+      UI.button { id = "chipAll", variant = "tonal", props = { layout_width = "0dp", layout_weight = 1 } },
+    },
+    {
+      MaterialCardView, radius = "12dp", cardElevation = 0, strokeWidth = 0,
+      cardBackgroundColor = colors.surface.container, layout_width = "match", layout_height = "wrap",
+      layout_marginTop = "8dp", layout_marginBottom = "8dp",
       {
-        MaterialButton,
-        id = "chipCurrent",
-        textSize = "12sp",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        layout_marginRight = "8dp",
-      },
-      {
-        MaterialButton,
-        id = "chipAll",
-        textSize = "12sp",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        layout_marginRight = "8dp",
-      },
-      {
-        MaterialButton,
-        id = "btnNewConv",
-        text = res.string.ai_new_conv_btn,
-        textSize = "12sp",
-        layout_width = "wrap",
-        layout_height = "wrap",
-        icon = res.drawable("add"),
-        BackgroundTintList = ColorStateList.valueOf(ColorPrimary),
-        textColor = ColorOnPrimary,
-        iconTint = ColorStateList.valueOf(ColorOnPrimary),
-        contentDescription = res.string.ai_new_conv_btn,
+        LinearLayout, orientation = "horizontal", gravity = "center_vertical", paddingStart = "14dp", paddingEnd = "12dp",
+        layout_width = "match", layout_height = "wrap",
+        { ImageView, src = res.drawable("search", muted), importantForAccessibility = 2,
+          layout_width = "20dp", layout_height = "20dp" },
+        { EditText, id = "centerSearch", hint = S.ai_center_search_hint, textSize = "14sp", textColor = ink,
+          hintTextColor = muted, minHeight = "48dp", singleLine = true, inputType = "text", backgroundColor = 0,
+          paddingStart = "12dp", layout_width = "0dp", layout_weight = 1, layout_height = "wrap" },
       },
     },
+    { MaterialTextView, id = "centerStatus", textSize = "14sp", textColor = muted, accessibilityLiveRegion = 1,
+      visibility = 8, paddingTop = "8dp", paddingBottom = "4dp", layout_width = "match", layout_height = "wrap" },
+    UI.button { id = "centerRetry", text = S.home_retry, variant = "tonal", props = { visibility = 8 } },
   },
-  -- 会话列表
   {
-    ScrollView,
-    layout_width = "match",
-    layout_height = "0dp",
-    layout_weight = 1,
-    fillViewport = true,
-    {
-      LinearLayout,
-      id = "centerList",
-      layout_width = "match",
-      layout_height = "wrap",
-      orientation = "vertical",
-      padding = "12dp",
-      paddingTop = "4dp",
-    },
+    ScrollView, layout_width = "match", layout_height = "0dp", layout_weight = 1, fillViewport = true,
+    { LinearLayout, id = "centerList", orientation = "vertical", layout_width = "match", layout_height = "wrap",
+      paddingStart = "16dp", paddingEnd = "16dp", paddingTop = "4dp", paddingBottom = "8dp" },
   },
+  UI.button { id = "btnNewConv", text = S.ai_new_conv_btn, props = { icon = res.drawable("add"),
+    layout_gravity = "end", layout_marginStart = "16dp", layout_marginEnd = "16dp", layout_marginBottom = "8dp" } },
 }

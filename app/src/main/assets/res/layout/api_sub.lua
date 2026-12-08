@@ -1,127 +1,42 @@
-import "android.widget.HorizontalScrollView"
-import "android.widget.LinearLayout"
-import "android.widget.ListView"
-import "androidx.appcompat.widget.AppCompatSpinner"
-import "com.google.android.material.card.MaterialCardView"
-import "com.google.android.material.textview.MaterialTextView"
-import "com.google.android.material.divider.MaterialDivider"
-import "vinx.material.textfield.MaterialTextField"
-import "android.graphics.drawable.GradientDrawable"
-local ColorUtil = this.themeUtil
+local Linear = luajava.bindClass "android.widget.LinearLayout"
+local Horizontal = luajava.bindClass "android.widget.HorizontalScrollView"
+local List = luajava.bindClass "android.widget.ListView"
+local Spinner = luajava.bindClass "androidx.appcompat.widget.AppCompatSpinner"
+local Text = luajava.bindClass "com.google.android.material.textview.MaterialTextView"
+local UI = require "mods.ui.Components"
+local S = res.string
 
-local surfaceColorVar = ColorUtil.ColorSurfaceVariant
-local primaryColor = ColorUtil.getColorPrimary()
-
-local function chipCard(id, label)
-  return {
-    MaterialCardView,
-    layout_height = "48dp",
-    layout_width = "wrap",
-    layout_marginLeft = "4dp",
-    layout_marginRight = "4dp",
-    layout_gravity = "center",
-    radius = "24dp",
-    strokeWidth = "1dp",
-    strokeColor = ColorUtil.getColorOutline(),
-    cardElevation = 0,
-    id = id,
-    {
-      MaterialTextView,
-      text = label,
-      layout_gravity = "center",
-      paddingLeft = "14dp",
-      paddingRight = "14dp",
-      textSize = "13sp",
-    },
-  }
+local function category(id, label)
+  return UI.choiceChip { id = id, text = label, props = { layout_marginEnd = "8dp" } }
 end
 
-return {
-  LinearLayout,
-  id = "ll",
-  orientation = "vertical",
-  layout_width = "match",
-  layout_height = "match",
-  {
-    HorizontalScrollView,
-    layout_marginTop = "6dp",
-    layout_marginBottom = "2dp",
-    layout_height = "48dp",
-    horizontalScrollBarEnabled = false,
-    paddingLeft = "8dp",
-    paddingRight = "8dp",
-    {
-      LinearLayout,
-      layout_height = "match",
-      orientation = "horizontal",
-      gravity = "center",
-      chipCard("aa", "继承"),
-      chipCard("bb", "构造"),
-      chipCard("cc", "方法"),
-      chipCard("dd", "事件"),
-      chipCard("ee", "字段"),
-      chipCard("ff", "Setter"),
-      chipCard("gg", "Getter"),
-      chipCard("hh", "R资源"),
+local function spinner(id, description)
+  return { Spinner, id = id, contentDescription = description, visibility = "gone",
+    layout_width = "match", layout_height = "wrap", minHeight = "48dp" }
+end
+
+return { Linear, orientation = "vertical", layout_width = "match", layout_height = "match",
+  backgroundColor = "?attr/colorSurface",
+  { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    paddingStart = "16dp", paddingEnd = "16dp", paddingTop = "8dp",
+    { Text, id = "packageLabel", textSize = "13sp", textColor = "?attr/colorOnSurfaceVariant",
+      layout_width = "match", layout_height = "wrap", paddingBottom = "4dp", textIsSelectable = true },
+    UI.textField { id = "ed", hint = S.search_hint },
+  },
+  { Horizontal, layout_width = "match", layout_height = "wrap", horizontalScrollBarEnabled = false,
+    { Linear, layout_width = "wrap", layout_height = "wrap", gravity = "center_vertical",
+      paddingStart = "16dp", paddingEnd = "8dp",
+      category("aa", S.api_inheritance), category("bb", S.api_constructors),
+      category("cc", S.method), category("dd", S.api_events), category("ee", S.api_fields),
+      category("ff", S.api_setters), category("gg", S.api_getters), category("hh", S.resource_browser),
     },
   },
-  {
-    MaterialDivider,
-    layout_width = "fill",
-    layout_height = "1dp",
+  { Linear, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    paddingStart = "16dp", paddingEnd = "16dp",
+    spinner("spc", S.api_method_filter), spinner("sph", S.resource_type),
+    { Text, id = "status", layout_width = "match", layout_height = "wrap", textSize = "14sp",
+      textColor = "?attr/colorOnSurfaceVariant", paddingBottom = "4dp", accessibilityLiveRegion = 1 },
   },
-  {
-    LinearLayout,
-    orientation = "horizontal",
-    layout_width = "match",
-    layout_height = "wrap",
-    gravity = "center_vertical",
-    {
-      MaterialTextField,
-      layout_marginLeft = "12dp",
-      layout_marginRight = "8dp",
-      layout_marginTop = "8dp",
-      layout_marginBottom = "4dp",
-      layout_height = "wrap",
-      layout_width = "0dp",
-      layout_weight = 2,
-      textSize = "12sp",
-      singleLine = true,
-      TintColor = primaryColor,
-      style = MDC_R.style.Widget_Material3_TextInputLayout_OutlinedBox,
-      id = "ed",
-    },
-    {
-      AppCompatSpinner,
-      layout_marginTop = "8dp",
-      layout_marginRight = "12dp",
-      visibility = "gone",
-      layout_width = "0dp",
-      layout_weight = 1,
-      id = "spc",
-      popupBackgroundDrawable = GradientDrawable().setShape(0).setColor(surfaceColorVar).setCornerRadius(this.dpToPx(12)),
-    },
-    {
-      AppCompatSpinner,
-      layout_marginTop = "8dp",
-      layout_marginRight = "12dp",
-      visibility = "gone",
-      layout_width = "0dp",
-      layout_weight = 1,
-      id = "sph",
-      popupBackgroundDrawable = GradientDrawable().setShape(0).setColor(surfaceColorVar).setCornerRadius(this.dpToPx(12)),
-    },
-  },
-  {
-    ListView,
-    fastScrollEnabled = true,
-    id = "li",
-    layout_width = "match",
-    layout_height = "0dp",
-    layout_weight = 1,
-    dividerHeight = 0,
-    paddingTop = "4dp",
-    paddingBottom = "4dp",
-    clipToPadding = false,
-  },
+  { List, id = "li", layout_width = "match", layout_height = "0dp", layout_weight = 1,
+    fastScrollEnabled = true, dividerHeight = 0, paddingBottom = "8dp", clipToPadding = false },
 }

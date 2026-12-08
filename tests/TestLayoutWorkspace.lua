@@ -89,6 +89,7 @@ local function launch(memory, version, options)
   end }
   local ui = {}
   local modules = {
+    ["activities.layouthelper.LayoutHelperStrings"] = assert(loadfile(assets .. "activities/layouthelper/LayoutHelperStrings.lua", "t", env))(),
     ["mods.utils.SystemBars"] = { apply = noop },
     ["mods.utils.ActivityUtil"] = { open = function(name, file, root)
       assert(name == "layouthelper_legacy" and file == path and root == project)
@@ -101,14 +102,17 @@ local function launch(memory, version, options)
         setCanvas = function(view) preview.canvas = view end,
         update = function(state) preview.state = state end,
         ensureMounted = noop,
-        showDynamicPreview = function(detail, confirm) preview.detail, preview.confirm = detail, confirm end,
+        showDynamicPreview = function(detail, confirm, retry)
+          preview.detail, preview.confirm, preview.retry = detail, confirm, retry
+        end,
+        setDraftIssue = function(detail) preview.draftIssue = detail end,
         error = function(detail)
           if not options.captureErrors then error("Unexpected preview error: " .. tostring(detail)) end
           preview.error = detail
         end,
         getDraft = function() return { field = ui.field, treeOpen = ui.treeOpen } end,
-        hasUnappliedChanges = function() return initial.dirty or ui.field ~= nil end,
-        review = function(changes, confirm) preview.review = { changes = changes, confirm = confirm } end,
+         hasUnsavedChanges = function() return initial.dirty or ui.field ~= nil end,
+        review = function(changes) preview.review = changes end,
         restoreDraft = function(record)
           if record.field then
             assert(preview.state.editing and preview.state.selected.path == record.field.path)
@@ -166,8 +170,9 @@ local function launch(memory, version, options)
           if options.failFirstPreview and preview.opens == 1 then return nil, "preview failed" end
           local canvas = {}
           return {
-            state = function() return initial end, getView = function() return canvas end,
-            setOnSelectionChanged = noop,
+             state = function() return initial end, getView = function() return canvas end,
+             setOnSelectionChanged = noop,
+             setCanvasActions = noop,
             stringResource = function(name)
               if name == "text" then return "submit", "送出", version end
             end,
@@ -233,7 +238,8 @@ assert(not waiting.resource and not waiting.canvas and not waiting.opens and not
 local function askForCompatibility(screen)
   screen.handlers.legacy()
   local confirmation = screen.dialog
-  assert(confirmation.title == "layout_helper_legacy" and confirmation.message == "layout_helper_dynamic_warning")
+  assert(confirmation.title == "layout_helper_legacy"
+    and confirmation.message == "layout_helper_dynamic_warning\n\nlayout_helper_legacy_hint")
   assert(confirmation.positive == "layout_helper_run_dynamic" and confirmation.negative == "cancel")
   return confirmation
 end
@@ -291,7 +297,7 @@ print("PASS actual workspace host preserves pending input, offers a copy for sta
 
 local directMemory = {}
 local directEnv, direct, directState = launch(directMemory, "disk-version")
-assert(direct.handlers.saveText == "layout_helper_save_source")
+assert(direct.handlers.canSave)
 direct.handlers.save()
 assert(not direct.result, "clean layouts must not dispatch a write")
 directState.dirty = true
@@ -307,14 +313,16 @@ assert(direct.saves == 1, "an overlapping tap must not hand off a second write")
 local _, reviewed, reviewState = launch({}, "before")
 reviewState.dirty = true
 reviewed.handlers.review()
-assert(not reviewed.result and reviewed.review.changes[1].name == "text")
-reviewed.review.confirm()
+assert(not reviewed.result and reviewed.review[1].name == "text")
+reviewed.handlers.save()
 assert(reviewed.saves == 1 and reviewed.result[4] == "before")
 
 local _, standalone, standaloneState = launch({}, "before", { standalone = true })
 standaloneState.dirty = true
-assert(standalone.handlers.saveText == "layout_helper_copy_candidate")
+assert(not standalone.handlers.canSave)
 standalone.handlers.save()
+assert(not standalone.result and not standalone.copied)
+standalone.handlers.copy()
 assert(not standalone.result and standalone.copied == "approved candidate")
 local clearedMemory = {}
 local clearedEnv, _, clearedState = launch(clearedMemory, "before")
@@ -343,7 +351,7 @@ for _, options in ipairs({
   else
     assert(lockedScreen.canvas and lockedScreen.state.selected.path == "root")
   end
-  assert(lockedScreen.items[1] == "layout_helper_copy_candidate" and lockedScreen.items[2] == "layout_helper_copy_draft")
+  assert(lockedScreen.items[1] == "layout_helper_copy_candidate" and lockedScreen.items[2] == "layout_helper_copy_field")
   lockedScreen.choose(nil, 0)
   assert(lockedScreen.copied == "kept candidate")
   lockedScreen.choose(nil, 1)
@@ -369,9 +377,10 @@ do
   for _, discard in ipairs({ false, true }) do
     local memory = { records = { [ticket] = record } }
     local env, failed = launch(memory, "before", { failFirstPreview = true, captureErrors = true })
-    assert(failed.opens == 1 and not failed.canvas and not failed.error and failed.confirm and failed.detail == "preview failed")
+    assert(failed.opens == 1 and not failed.canvas and not failed.error and failed.confirm and failed.retry
+      and failed.detail == "preview failed")
     assert(failed.prompt == "layout_helper_draft_unavailable" and failed.items[1] == "layout_helper_copy_candidate"
-      and failed.items[2] == "layout_helper_copy_draft" and failed.items[3] == "layout_helper_draft_discard")
+      and failed.items[2] == "layout_helper_copy_field" and failed.items[3] == "layout_helper_draft_discard")
     failed.choose(nil, 0)
     assert(failed.copied == "kept candidate")
     failed.choose(nil, 1)
@@ -435,7 +444,7 @@ do
   local memory, options = { records = { [ticket] = record } }, { ticket = replacement, captureErrors = true }
   local _, adopted = launch(memory, "before", options)
   adopted.back()
-  assert(adopted.dialog.message == "layout_helper_discard_message" and not adopted.finished and not memory.comparedRecord)
+  assert(adopted.dialog.message == "layout_helper_discard_unsaved" and not adopted.finished and not memory.comparedRecord)
   memory.failCurrentClear = true
   adopted.dialog.submit()
   assert(not adopted.finished and adopted.error == "layout_helper_draft_write_failed" and memory.records[ticket] == record)
@@ -482,7 +491,7 @@ do
   local strings = setmetatable({}, { __index = function(_, key) return key end })
   local colors = setmetatable({}, { __index = function() return function() return 1 end end })
   local width, height, workspaceHeight, keyboardVisible = 400, 720, 600, false
-  local ratioWrites, storedRatio = 0, "0.55"
+  local ratioWrites, storedRatio, treeAdapter = 0, nil, nil
   local motion = { ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3, ACTION_POINTER_DOWN = 5 }
   local classes = {
     ["android.widget.LinearLayout"] = { VERTICAL = 1, HORIZONTAL = 0, LayoutParams = function(w, h, weight)
@@ -498,13 +507,18 @@ do
     ["androidx.core.view.ViewCompat"] = { setAccessibilityHeading = noop,
       getRootWindowInsets = function() return { isVisible = function() return keyboardVisible end } end },
     ["androidx.recyclerview.widget.LinearLayoutManager"] = widget,
-    ["com.androlua.adapter.LuaRecyclerAdapter"] = widget,
+    ["com.androlua.adapter.LuaRecyclerAdapter"] = function(_, data, layout)
+      treeAdapter = widget()
+      treeAdapter.data, treeAdapter.layout = data, layout
+      treeAdapter.setDataBinder = function(bindRow) treeAdapter.bind = bindRow end
+      return treeAdapter
+    end,
     ["com.google.android.material.textfield.TextInputLayout"] = { END_ICON_CLEAR_TEXT = 2 },
     ["com.google.android.material.R"] = { style = {} },
   }
   local env = setmetatable({
     res = { string = strings, layout = {}, drawable = identity }, this = { themeUtil = colors, dpToPx = identity,
-      getSharedData = function() return storedRatio end,
+       getSharedData = function(_, fallback) return storedRatio or fallback end,
       setSharedData = function(key, value)
         assert(key == "layout_helper_canvas_ratio")
         ratioWrites, storedRatio = ratioWrites + 1, value
@@ -528,12 +542,22 @@ do
       view.id, view.text, view.children, view.visibility = node.id, node.text, {}, node.visibility or 0
       view.getWidth = function() return width end
       view.getHeight = function() return node.id == "workspace" and workspaceHeight or height end
+      view.getTop = function() return 0 end
       view.getEditText, view.hasFocus = function() return view end, function() return false end
-      view.getParent, view.post = noop, function(fn) fn() end
+      view.getParent, view.post = function() return view.parent end, function(fn) fn() end
       view.setVisibility = function(value) view.visibility = value end
       view.setText = function(value) view.text = value end
+      view.getText = function() return view.text end
+      view.getScrollY = function() return 0 end
+      view.getLayoutDirection = function() return 0 end
+      view.setOnClickListener = function(callback) view.onClick = callback end
+      view.setSelected = function(value) view.selected = value end
+      view.isSelected = function() return view.selected == true end
+      view.setIcon = function(value) view.icon = value end
+      view.setEnabled = function(value) view.enabled = value end
       if node.id == "input" then
         inputField = view
+        view.getSelectionStart, view.getSelectionEnd = function() return -1 end, function() return -1 end
         view.inputType = node.inputType
         view.setMinLines = function(value) view.minLines = value end
         view.setMaxLines = function(value) view.maxLines = value end
@@ -542,8 +566,14 @@ do
       view.setOrientation = function(value) view.orientation = value end
       view.setOnTouchListener = function(callback) view.touch = callback end
       view.addOnLayoutChangeListener = function(callback) view.layoutChanged = callback.onLayoutChange end
-      view.removeAllViews = function() view.children = {} end
-      view.addView = function(child) view.children[#view.children + 1] = child end
+      view.removeAllViews = function()
+        for _, child in ipairs(view.children) do child.parent = nil end
+        view.children = {}
+      end
+      view.addView = function(child)
+        view.children[#view.children + 1] = child
+        child.parent = view
+      end
       if node.id then binding[node.id] = view end
       for _, child in ipairs(node) do if type(child) == "table" then view.addView(build(child)) end end
       return view
@@ -552,12 +582,40 @@ do
     return build(layout)
   end
   local host = loadModule("activities/layouthelper/LayoutHelperActivity$screen.lua")
-  local opened, reviewed, reset, resource = 0, 0, nil, nil
-  local screen = host.new({
-    saveText = strings.layout_helper_save_source, legacy = noop,
+  local opened, reviewed, saved, copied, undone, reset, resource = 0, 0, 0, 0, 0, nil, nil
+  local screen, nextState
+  local node = { path = "root", label = "TextView", editable = true, canEdit = true, id = "title" }
+  local other = { path = "root/2", label = "ImageView", depth = 1, canCopy = true }
+  local properties = {
+    { name = "layout_width", kind = "size", value = "match", enabled = true },
+    { name = "text", kind = "text", value = "送出", enabled = false, stringResource = "submit" },
+    { name = "maxLines", kind = "integer", value = 3, enabled = true },
+    { name = "hint", kind = "text", value = "Editable hint", enabled = true },
+  }
+  local function update(key, value)
+    local current = {}
+    for k, v in pairs(nextState) do current[k] = v end
+    current[key] = value
+    nextState = current
+    screen.update(current)
+  end
+  local handlers = {
+    canSave = true, legacy = noop, recoverDraft = noop,
     review = function() reviewed = reviewed + 1 end, reset = function(name) reset = name end,
     openString = function(name) resource = name end,
-  })
+    save = function() saved = saved + 1 end,
+    copy = function() copied = copied + 1 end,
+    undo = function() undone = undone + 1 end,
+    mode = function(editing) update("editing", editing) end,
+    select = function(path) update("selected", path == node.path and node or other) end,
+    change = function(name, value)
+      assert(name == "layout_width" and nextState.selected == node)
+      if value ~= "24dp" then screen.error("Invalid dimension"); return false end
+      update("dirty", true)
+      return true
+    end,
+  }
+  screen = host.new(handlers)
   local items = {}
   screen.addMenu({ add = function(label)
     local item = {}
@@ -571,44 +629,47 @@ do
   assert(not reviewItem.visible and items.layout_helper_legacy)
   views.runDynamic.onClick()
   assert(opened == 1)
+  screen.showDynamicPreview("load failed", function() opened = opened + 1 end, true)
+  assert(views.runDynamic.text == "layout_helper_retry_preview" and views.dynamicDetail.text == "load failed" and opened == 1)
+  screen.setDraftIssue("source changed")
+  assert(views.sourceStatus.text == "source changed" and items.layout_helper_recover_draft.visible)
+  screen.setDraftIssue(nil)
 
   local canvas = widget()
   screen.setCanvas(canvas)
-  local node = { path = "root", label = "TextView", editable = true, canEdit = true }
-  screen.update({ editing = true, dirty = true, nodes = { node }, selected = node, properties = {
-    { name = "layout_width", kind = "size", value = "match", enabled = true },
-    { name = "text", kind = "text", value = "送出", enabled = false, stringResource = "submit" },
-    { name = "maxLines", kind = "integer", enabled = true },
-    { name = "hint", kind = "text", value = "Editable hint", enabled = true },
-  } })
+  nextState = { editing = true, dirty = false, canUndo = true, nodes = { node, other }, selected = node, properties = properties }
+  screen.update(nextState)
   assert(views.modeBar.visibility == 0 and views.dynamicPreview.visibility == 8 and views.inspector.visibility == 0)
-  assert(views.actions.visibility == 0 and views.save.text == "layout_helper_save_source" and reviewItem.visible)
-  assert(views.splitter.visibility == 0 and views.canvas.params.height == 304)
+  assert(views.edit.text == "layout_helper_mode_pick" and views.edit.selected and views.edit.icon == "check")
+  assert(views.preview.text == "layout_helper_mode_test" and not views.preview.selected)
+  assert(views.actions.visibility == 0 and views.save.visibility == 8 and not reviewItem.visible)
+  assert(views.splitter.visibility == 0 and views.canvas.params.height == 353)
 
   local function touch(action, y)
     assert(views.splitter.touch(views.splitter, { getActionMasked = function() return action end, getRawY = function() return y end }))
   end
   touch(motion.ACTION_DOWN, 200)
   touch(motion.ACTION_MOVE, 20)
-  assert(views.canvas.params.height == 124 and ratioWrites == 0)
+  assert(views.canvas.params.height == 173 and ratioWrites == 0)
   touch(motion.ACTION_CANCEL, 20)
-  assert(views.canvas.params.height == 304 and ratioWrites == 0)
+  assert(views.canvas.params.height == 353 and ratioWrites == 0)
   touch(motion.ACTION_DOWN, 200)
   touch(motion.ACTION_UP, 400)
-  assert(views.canvas.params.height == 404 and ratioWrites == 1)
-  assert(math.abs(tonumber(storedRatio) - 404 / 552) < 0.00001)
+  assert(views.canvas.params.height == 384 and ratioWrites == 1)
+  assert(math.abs(tonumber(storedRatio) - 384 / 552) < 0.00001)
   keyboardVisible, workspaceHeight = true, 440
   views.workspace.layoutChanged()
   assert(views.splitter.visibility == 8 and views.canvas.params.height == 154)
   keyboardVisible, workspaceHeight = false, 220
   views.workspace.layoutChanged()
-  assert(views.canvas.visibility == 8 and views.inspector.visibility == 0)
+  assert(views.canvas.visibility == 0 and views.canvas.params.height == 132 and views.inspector.visibility == 0)
   width, workspaceHeight = 760, 600
   views.workspace.layoutChanged()
-  assert(views.workspace.orientation == 0 and views.splitter.visibility == 8 and views.inspector.params.width == 342)
+  assert(views.workspace.orientation == 0 and views.splitter.visibility == 8 and views.wideDivider.visibility == 0
+    and views.inspector.params.width == 342)
   width = 400
   views.workspace.layoutChanged()
-  assert(views.splitter.visibility == 0 and views.canvas.params.height == 404 and ratioWrites == 1)
+  assert(views.splitter.visibility == 0 and views.wideDivider.visibility == 8 and views.canvas.params.height == 384 and ratioWrites == 1)
   assert(views.canvas.children[2] == canvas and opened == 1, "Resizing reuses the live preview")
   local function find(view, key)
     if view.text == key then return view end
@@ -618,12 +679,12 @@ do
     end
   end
   local inspector = views.properties
+  assert(find(inspector, "layout_helper_capability_write") and find(inspector, "layout_helper_group_content")
+    and find(inspector, "layout_helper_group_sizing"))
   assert(find(inspector, "layout_helper_prop_width") and find(inspector, "layout_helper_size_fill"))
   assert(not find(inspector, "maxLines"))
-  find(inspector, "layout_helper_more_properties").onClick()
+  find(inspector, "layout_helper_advanced").onClick()
   assert(find(inspector, "maxLines") and screen.getDraft().extraProperties)
-  find(inspector, "layout_helper_reset").onClick()
-  assert(reset == "layout_width", "localized labels never change the source property key")
   local function propertyAction(view, label)
     if view.id == "editValue" and find(view, label) then return view end
     for _, child in ipairs(view.children) do
@@ -631,13 +692,56 @@ do
       if match then return match end
     end
   end
+  find(propertyAction(inspector, "layout_helper_prop_width").getParent(), "layout_helper_reset").onClick()
+  assert(reset == "layout_width", "localized labels never change the source property key")
   assert(propertyAction(inspector, "layout_helper_open_string")).onClick()
   assert(resource == "text")
   assert(propertyAction(inspector, "Editable hint")).onClick()
   assert(inputField.inputType == 0x20001 and inputField.minLines == 2 and inputField.maxLines == 5)
   find(inspector, "layout_helper_cancel_value").onClick()
+
+  assert(propertyAction(inspector, "layout_helper_prop_width")).onClick()
+  inputField.setText("broken")
+  local row = {}
+  env.loadlayout(treeAdapter.layout, row)
+  treeAdapter.bind(row, treeAdapter.data[2])
+  assert(not screen.selectWidget(other.path))
+  views.treeTab.onClick()
+  row.row.onClick()
+  views.preview.onClick()
+  views.undo.onClick()
+  assert(not screen.canTransformCanvas())
+  assert(nextState.selected == node and nextState.editing and undone == 0 and not screen.getDraft().treeOpen
+    and screen.getDraft().field.text == "broken" and find(inspector, "layout_helper_resolve_input"))
+  assert(not nextState.dirty and views.save.visibility == 8 and not reviewItem.visible)
+  find(inspector, "layout_helper_apply_preview").onClick()
+  local fieldDraft = screen.getDraft()
+  assert(fieldDraft.field.error == "Invalid dimension" and find(inspector, "Invalid dimension").visibility == 0)
+  assert(screen.restoreDraft(fieldDraft) and not screen.selectWidget(other.path))
+  assert(find(inspector, "Invalid dimension").visibility == 0 and screen.getDraft().field.text == "broken")
+  inputField.setText("24dp")
+  find(inspector, "layout_helper_apply_preview").onClick()
+  assert(nextState.dirty and not screen.getDraft().field)
+  assert(propertyAction(inspector, "layout_helper_prop_width")).onClick()
+  inputField.setText("32dp")
+  views.save.onClick()
+  assert(saved == 0 and screen.getDraft().field.text == "32dp", "Save cannot publish an older preview while a value is pending")
+  find(inspector, "layout_helper_cancel_value").onClick()
+  assert(screen.selectWidget(other.path))
+  assert(find(inspector, "layout_helper_capability_inspect_copy") and find(inspector, "layout_helper_no_id"))
+  views.preview.onClick()
+  assert(not nextState.editing and views.preview.selected and not views.edit.selected)
+  assert(views.save.visibility == 0 and views.copySource.visibility == 8 and views.sourceStatus.text == "layout_helper_source_pending")
   reviewItem.onMenuItemClick()
-  assert(reviewed == 1)
+  assert(reviewed == 1 and saved == 0)
+  views.save.onClick()
+  assert(saved == 1)
+
+  handlers.canSave = false
+  update("editing", true)
+  assert(views.save.visibility == 8 and views.copySource.visibility == 0 and views.sourceStatus.text == "layout_helper_copy_pending")
+  views.copySource.onClick()
+  assert(copied == 1 and saved == 1)
 end
-print("PASS the screen starts with Run, shows common properties and one Save, and exposes optional review in the menu")
+print("PASS the screen prioritizes the canvas and retains unresolved input across selection, mode, history and draft restore")
 print("ALL-PASS")

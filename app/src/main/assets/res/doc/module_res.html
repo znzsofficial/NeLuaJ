@@ -33,7 +33,7 @@ res/
     init.lua
     port.lua
     land.lua
-  drawable/          -- 项目 assets 位图（png 等）或 .lua 脚本
+  drawable/          -- 项目图片（png 等）或 .lua 脚本
     icon.png
     badge.lua
   font/
@@ -52,106 +52,95 @@ app/src/main/res/drawable/
 </code></pre>
 
       <h2>1. res.string</h2>
-      <p>多语言字符串。加载顺序：</p>
-      <ol>
-        <li><code>res/string/init.lua</code>（可选，公共字符串）</li>
-        <li>设备语言：优先 <code>语言-r地区</code>（如 <code>zh-rCN</code>），再 <code>语言</code>（如 <code>zh</code>）</li>
-        <li><code>res/string/default.lua</code> 返回的默认语言标签（如 <code>"en"</code>）</li>
-        <li>最终兜底 <code>en</code></li>
-      </ol>
+      <p>优先使用 Activity 配置中的首选 locale，取不到时使用进程默认 locale。在 <code>res/string/</code> 中先查地区文件（如 <code>zh-rCN.lua</code>），再查语言文件（如 <code>zh.lua</code>）。两者都没有时采用 <code>default.lua</code> 返回的语言标签；没有返回标签时使用 <code>en</code>。</p>
+      <p>先加载可选的 <code>init.lua</code>，再加载选中的一个语言文件（如存在）。语言文件覆盖同名键，其余键沿用 <code>init.lua</code> 的值，不会逐键查找其他语言文件。</p>
 
-      <pre><code class="language-lua">-- res/string/default.lua
-return "en"
-
--- res/string/zh.lua
-hello = "你好"
+      <p><code>res/string/init.lua</code> 定义基础值：</p>
+      <pre><code class="language-lua">hello = "Hello"
+app_name = "Example"
+</code></pre>
+      <p><code>res/string/default.lua</code> 指定默认语言标签：</p>
+      <pre><code class="language-lua">return "en"
+</code></pre>
+      <p><code>res/string/zh.lua</code> 覆盖中文文案：</p>
+      <pre><code class="language-lua">hello = "你好"
 app_name = "示例"
-
--- 使用
-print(res.string.hello)
+</code></pre>
+      <p>在 Activity 的 <code>main.lua</code> 中读取：</p>
+      <pre><code class="language-lua">print(res.string.hello)
 print(res.string.app_name)
 </code></pre>
 
       <h2>2. res.language</h2>
-      <p>当前实际采用的语言标签字符串，例如 <code>"zh"</code>、<code>"zh-rCN"</code>、<code>"en"</code>。</p>
-      <pre><code class="language-lua">print(res.language)
-if res.language:find("zh") then
-  -- 中文环境
-end
-</code></pre>
+      <p><code>res.string</code> 选用的资源语言标签字符串，例如 <code>"zh"</code>、<code>"zh-rCN"</code>、<code>"en"</code>。Locale 变化后，同一 Lua 状态中再次读取 <code>res.language</code>、<code>res.string</code> 或 <code>res.plurals</code> 会按新的 locale 取资源。</p>
 
       <h2>3. res.plurals</h2>
-      <p>按数量选择文案。语言选择跟随 <code>res.string</code>。俄语（语言标签以 <code>ru</code> 开头）会使用 one/few/many/other 规则。</p>
-      <pre><code class="language-lua">-- res/plurals/en.lua
-apple_count = {
+      <p>按数量选择文案。先加载可选的 <code>res/plurals/init.lua</code>，再加载与 <code>res.string</code> 所选标签对应的文件；没有该文件时仅使用 <code>init.lua</code>，不逐键回退。俄语（语言标签以 <code>ru</code> 开头）使用 <code>one</code> / <code>few</code> / <code>many</code> / <code>other</code> 规则。</p>
+      <p>在 <code>res/plurals/en.lua</code> 中定义：</p>
+      <pre><code class="language-lua">apple_count = {
   zero = "No apples",
   one = "1 apple",
   other = "%d apples",
 }
-
-print(res.plurals.apple_count(0))
+</code></pre>
+      <p>选用 <code>en</code> 时，可在 <code>main.lua</code> 中调用：</p>
+      <pre><code class="language-lua">print(res.plurals.apple_count(0))
 print(res.plurals.apple_count(1))
 print(res.plurals.apple_count(5))
 </code></pre>
 
       <h2>4. res.color</h2>
-      <p>仅在 Activity 上下文可用。先加载 <code>res/color/init.lua</code>，再按是否夜间模式加载 <code>night.lua</code> 或 <code>day.lua</code>。</p>
+      <p>仅在 Activity 上下文可用。先加载 <code>res/color/init.lua</code>，再按当前是否为夜间模式加载 <code>night.lua</code> 或 <code>day.lua</code>（文件存在时）。有效夜间模式变化后，同一 Lua 状态中再次读取时会重新加载基础值和匹配的覆盖文件。</p>
       <p>Material 主题色一般通过布局里的 <code>?attr/…</code> 或运行时的 <code>themeUtil</code> 获取；<code>res.color</code> 更适合工程自定义色值（见 <a class="doc-link" href="color_api.html">颜色与主题</a>）。</p>
       <nav class="doc-nav" aria-label="相关文档">
         <span class="doc-nav-label">取色</span>
         <a class="doc-link" href="color_api.html">颜色与主题</a>
       </nav>
-      <pre><code class="language-lua">-- res/color/day.lua
-accent = 0xFF1976D2
+      <p>在 <code>res/color/day.lua</code> 中定义：</p>
+      <pre><code class="language-lua">accent = 0xFF1976D2
 chip_bg = 0xFFE3F2FD
-
-view.setBackgroundColor(res.color.chip_bg)
+</code></pre>
+      <p>日间模式下，在 <code>main.lua</code> 中给已创建的 <code>view</code> 应用颜色：</p>
+      <pre><code class="language-lua">view.setBackgroundColor(res.color.chip_bg)
 </code></pre>
 
       <h2>5. res.dimen</h2>
-      <p>仅在 Activity 上下文可用。先 <code>init.lua</code>，再按方向加载 <code>port.lua</code> / <code>land.lua</code>。</p>
-      <pre><code class="language-lua">-- res/dimen/port.lua
-title_size = "20sp"
+      <p>仅在 Activity 上下文可用。先加载 <code>res/dimen/init.lua</code>，再按当前方向加载已有的 <code>port.lua</code>（竖屏）、<code>land.lua</code>（横屏）或 <code>undefined.lua</code>（方向未定义）。有效方向变化后，同一 Lua 状态中再次读取时会重新加载基础值和匹配的覆盖文件。</p>
+      <p>在 <code>res/dimen/port.lua</code> 中定义：</p>
+      <pre><code class="language-lua">title_size = "20sp"
 padding = "16dp"
-
-print(res.dimen.title_size)
+</code></pre>
+      <p>竖屏时，在 <code>main.lua</code> 中读取：</p>
+      <pre><code class="language-lua">print(res.dimen.title_size)
 </code></pre>
 
       <h2>6. res.drawable</h2>
-      <p>加载图标 / 图片。结果有缓存。支持两种来源（优先级如下）。</p>
+      <p><code>res.drawable</code> 和布局中的 <code>"@drawable/name"</code> 使用同一查找顺序：</p>
 
-      <h3>查找顺序（当前实现）</h3>
       <ol>
-        <li><strong>Android 原生资源</strong> <code>R.drawable.&lt;name&gt;</code>，再试 <code>R.drawable.ic_&lt;name&gt;</code>（矢量 XML，可 tint）</li>
-        <li><strong>项目 assets</strong> <code>res/drawable/&lt;name&gt;.&lt;ext&gt;</code>（png / jpg / jpeg / gif / webp / svg / bmp / heif / heic / avif）</li>
-        <li><strong>同名 Lua</strong> <code>res/drawable/&lt;name&gt;.lua</code></li>
+        <li><strong>应用原生资源：</strong><code>R.drawable.name</code>，再试 <code>R.drawable.ic_name</code>。</li>
+        <li><strong>工程图片：</strong><code>res/drawable/name.&lt;ext&gt;</code>（png / jpg / gif / webp / jpeg / svg / bmp / heif / heic / avif）。</li>
+        <li><strong>工程脚本：</strong><code>res/drawable/name.lua</code>。</li>
       </ol>
-      <p>因此同名时，<code>app/src/main/res/drawable/file_code.xml</code> 会优先于 assets 里的 <code>file_code.png</code>。App 内置图标建议用 vector XML；项目自定义位图仍可放 assets。</p>
+      <p>Layout Helper 的「兼容编辑」沿用旧查找顺序，工程图片和脚本优先。</p>
+      <p>正式加载器每次使用独立的 <code>Drawable</code> 实例，底层图片解码结果仍可复用。Lua drawable 脚本应每次返回新的 <code>Drawable</code>；加载器可从支持复制的共享模板创建副本，重复返回无法复制的同一实例会报错。</p>
 
       <h3>属性访问</h3>
-      <pre><code class="language-lua">imageView.setImageDrawable(res.drawable.my_icon)
--- 依次尝试 R.drawable.my_icon / ic_my_icon，再 assets 图片 / .lua
-</code></pre>
+      <p>在 <code>main.lua</code> 中，给已创建的 <code>imageView</code> 设置上面目录示例中的 <code>icon</code>：</p>
+      <pre><code class="language-lua">imageView.setImageDrawable(res.drawable.icon)</code></pre>
 
       <h3>函数调用（着色或回调）</h3>
-      <pre><code class="language-lua">local t = this.themeUtil
-
--- 颜色整数：对 Drawable 着色（vector 用 DrawableCompat tint；位图用 SRC_ATOP 滤镜）
-local icon = res.drawable("save", t.primary.main)
+      <p>也可在同一处读取并着色，或通过回调处理本次加载的实例：</p>
+      <pre><code class="language-lua">-- 颜色整数：对本次加载的实例着色
+local icon = res.drawable("save", this.themeUtil.primary.main)
 imageView.setImageDrawable(icon)
 
--- 文件列表常用：按类型 tint
-local folderIcon = res.drawable("folder", t.primary.main)
-local codeIcon = res.drawable("file_code", t.secondary.main)
-
--- 回调：加载后处理 Drawable
-res.drawable("settings", function(icon)
-  icon.setBounds(0, 0, 100, 100)
-  someView.setBackground(icon)
+-- 回调：处理本次加载的 Drawable，调用仍返回该实例
+local iconWithBounds = res.drawable("settings", function(drawable)
+  drawable.setBounds(0, 0, 100, 100)
 end)
 </code></pre>
-      <p>未找到资源时返回 <code>nil</code>。带着色参数时不会污染未着色缓存实例。</p>
-      <p>布局里工具栏图标推荐 <code>src = res.drawable(name, color)</code>。<code>src = "@drawable/name"</code> 的查找顺序与上相同，但<strong>不带颜色</strong>，需再写 <code>iconTint</code>。</p>
+      <p><code>res.drawable</code> 未找到资源时返回 <code>nil</code>，不执行回调。布局中的 <code>src = "@drawable/name"</code> 不自带着色；需要时另设 <code>iconTint</code>，或使用 <code>src = res.drawable(name, color)</code>。</p>
       <nav class="doc-nav" aria-label="相关文档">
         <span class="doc-nav-label">相关文档</span>
         <a class="doc-link" href="module_loadlayout.html">loadlayout · src 详解</a>
@@ -170,15 +159,17 @@ end)
       </table></div>
 
       <h2>7. res.bitmap</h2>
-      <p>与 drawable 相同的 assets 查找路径，返回 <code>Bitmap</code>（Coil 解码）。不走 Android vector 回退。</p>
-      <pre><code class="language-lua">local bmp = res.bitmap.photo
+      <p>只查工程 <code>res/drawable/</code> 下的图片或 <code>.lua</code> 脚本，不查原生资源。普通图片解码为 <code>Bitmap</code>。</p>
+      <p>在 <code>main.lua</code> 中给已创建的 <code>imageView</code> 设置位图：</p>
+      <pre><code class="language-lua">local bmp = res.bitmap.icon
 if bmp then
   imageView.setImageBitmap(bmp)
 end
 </code></pre>
 
       <h2>8. res.font</h2>
-      <p>从 <code>res/font/</code> 加载 <code>.ttf</code> / <code>.otf</code>，返回 <code>Typeface</code>，带缓存。</p>
+      <p>从 <code>res/font/</code> 加载 <code>.ttf</code> / <code>.otf</code>，返回 <code>Typeface</code>。</p>
+      <p>在 <code>main.lua</code> 中给已创建的 <code>textView</code> 设置字体：</p>
       <pre><code class="language-lua">textView.setTypeface(res.font.code)
 </code></pre>
 
@@ -186,9 +177,8 @@ end
       <p>加载 <code>res/layout/&lt;name&gt;.lua</code>，返回布局表，交给 <code>loadlayout</code> 使用。</p>
       <pre><code class="language-lua">local layout = res.layout.main
 activity.setContentView(loadlayout(layout))
--- 或
-activity.setContentView(res.layout.main)
 </code></pre>
+      <p>也可直接调用 <code>activity.setContentView(res.layout.main)</code>。</p>
       <p>布局取色用 <code>"?attr/…"</code>；图标 tint 用 <code>res.drawable("save", this.themeUtil.primary.main)</code>。</p>
       <nav class="doc-nav" aria-label="相关文档">
         <span class="doc-nav-label">相关文档</span>
@@ -209,30 +199,8 @@ local text = res.raw("config")    -- 文本，默认 UTF-8
 local gbk = res.raw("config", "GBK")
 </code></pre>
 
-      <h2>综合示例</h2>
-      <pre><code class="language-lua">require "import"
-activity.dynamicColor()
-
-local t = this.themeUtil
-activity.setTitle(res.string.app_title or "App")
-activity.setContentView(res.view.main)
-
-titleView.setTextColor(t.primary.main)
-titleView.setTypeface(res.font.code)
-iconView.setImageDrawable(res.drawable("logo", t.primary.main))
-
-local cfg = res.raw("config")
-if cfg then
-  print(res.raw("config"))
-end
-</code></pre>
-
-      <h2>补充</h2>
-      <ul>
-        <li><code>res.color</code> / <code>res.dimen</code> 会读当前 Activity 配置；在 Activity 脚本里用最省事。</li>
-        <li>drawable / bitmap / font / raw 有缓存；换了同名文件后，重启进程可看到最新内容。</li>
-        <li>字符串与 plurals 的键名由你的资源文件定义。</li>
-      </ul>
+      <h2>缓存范围</h2>
+      <p><code>res.bitmap</code> 和 <code>res.font</code> 缓存成功加载的结果，<code>res.raw</code> 缓存找到的文件。这些缓存归当前资源表所有；<code>res.raw(name[, charset])</code> 每次调用时读取文件内容。</p>
       <nav class="doc-nav doc-nav-primary" aria-label="继续阅读">
         <span class="doc-nav-label">继续阅读</span>
         <a class="doc-link" href="module_loadlayout.html">loadlayout</a>
