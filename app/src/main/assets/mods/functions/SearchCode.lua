@@ -12,7 +12,6 @@ local M = {}
 local cache
 local matchCase, wholeWord = false, false
 local VISIBLE, GONE = 0, 8
-local MAX_DOCUMENT_UNITS = 1572864
 
 local wordTypes = {
   [Character.NON_SPACING_MARK] = true,
@@ -149,10 +148,15 @@ local function replace(all)
   local replacement = tostring(mReplaceEdit.text)
   local replacementLength = JString(replacement).length()
   local start, finish = starts[first], ends[last]
-  local newSize = text.length()
-  for index = first, last do newSize = newSize + replacementLength - (ends[index] - starts[index]) end
-  -- Reject a bulk expansion before allocating the replacement or changing the document.
-  if newSize > math.max(text.length(), MAX_DOCUMENT_UNITS) then
+  local newBytes = #scan.text + (last - first + 1) * #replacement
+  -- Match coordinates are UTF-16, but the save limit is UTF-8. In case-insensitive
+  -- matches the actual substring can have a different byte length from the query.
+  if scan.matchCase then
+    newBytes = newBytes - (last - first + 1) * #scan.keyword
+  else
+    for index = first, last do newBytes = newBytes - #tostring(text.substring(starts[index], ends[index])) end
+  end
+  if newBytes > EditorUtil.maxSaveBytes() then
     snack(res.string.editor_replace_too_large)
     return
   end

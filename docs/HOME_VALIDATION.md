@@ -24,6 +24,25 @@
 
 在独立 Android 14 AVD 上安装 12-06 的正式签名包，再分别覆盖更新本体 `73 → 74`、Builder `1.3.1 → 1.3.2`。两端均保留首次安装时间和文件访问授权，启动入口正常，共享测试工程 `demo2/init.lua` 仍在。包名、版本、SHA-256 与证书见[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)。整条创建、打包和安装流程的证据仍对应前面的 Debug 联验；实体设备上的覆盖升级和分享目标继续待验。
 
+## 2026-12-08 MD3 Expressive 视觉回归复验
+
+以本体 73（`129b57e`）和 Builder 1.3.1（`32552b4`）的旧界面为对照，在独立 Android 14 AVD 核对两端 Debug：
+
+- 本体 `app/build/outputs/apk/debug/app-74-2026-12-08_20_44_53.APK`，SHA-256 `964d4cbba59056bbf38da2460cdb513fef2454e55b90e5a8854ec06a41fd5073`。首页项目重新使用圆角卡片，Material 竖三点能打开项目菜单。此前同轮 `app-74-2026-12-08_20_35_08.APK` 已检查帮助卡片、顶栏运行和撤销／重做、默认快捷栏、多标签显示，以及缩略图透明叠加的浅色和深色效果；最终包仅补换首页图标。9 套相关 Lua 回归和文档清单检查通过。
+- Builder `../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-08_20_45_59-1.3.2.APK`，SHA-256 `08e8e7fe149edf9f0cb533c1af3b291f2ae97b66db7f35ea702e378d607b1069`。普通手机宽度看到了清缓存和设置底包的顶栏图标。实走项目设置、打包选项、预检、构建导出，在深色 320dp／1.3× 字号下复查成品回执和安装按钮，并从历史打开本次导出的 APK 回执。
+
+截图 `md3e-app-home-light.png`、`md3e-app-help-light.png`、`md3e-editor-light.png`、`md3e-builder-detail-light.png`、`md3e-builder-options-light.png` 和 `md3e-builder-receipt-dark-narrow.png` 留在原 AVD 临时目录。这批视觉证据来自 Debug 候选，相关修复已纳入[正式签名修正版](./AGENT_REFACTORING_MASTER.md#本地-apk)。
+
+## 2026-12-08 工作台功能回归复查
+
+- 本体 Debug `app/build/outputs/apk/debug/app-74-2026-12-08_22_02_26.APK`，SHA-256 `8f35f181632f65c14a4df3d9ca066e0259b90f2be0786a3abf616ad69b3912e4`。62 套 Lua、336 项 JVM 通过。新增回归覆盖目录改名前保存、改名后重绑及保留撤销，切标签取消旧定位，按 UTF-8 保存上限拒绝替换，以及 Agent 更换聊天弹层和撤销最后一轮后的存储重试。
+- Builder Debug `../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-08_22_02_55-1.3.2.APK`，SHA-256 `8346ee08b03faf09d04bde080f9257f584d12c0cf4cba5ced718bdb58fe884ae`。100 项 JVM 通过、无跳过，`BuildPipelineTest` 使用上列本体 Debug 实际重建。打包预检使用冻结副本的 SDK 做签名校验，确认页再次显示图标和启动页的来源。
+- Android 14 AVD 上实际保存了项目版本名并读回 `init.lua`，在圆角摘要页展开文件清单后创建空白工程并进入 `main.lua`。API 浏览器显示 `JSONObject` 的方法，在切换到构造方法后保留搜索词，并能打开完整签名。资源页可切换到颜色类型；Agent 在 320dp／1.3× 深色窗口显示完整的测试文件名，能预览和关闭本轮上下文。模拟器截图以 `workbench-fix-` 开头，留在原临时目录。
+- 本体后续 Debug `app/build/outputs/apk/debug/app-74-2026-12-08_22_23_32.APK`，SHA-256 `bc7334b99b26af54e45fdb9c38e9c394e7675474d830e919150eeb5d53969cba`，补齐同工程目录切换保留 Agent 回合的保护，定向 `TestProjectContext` 及 Debug 构建通过。Android 14 AVD 在目录视图用手势打开抽屉，确认文件尚未保存后再改父目录名；新路径读回完整输入，活动标签仍在。另用 `TestTabletMode` 检查换行缩略图的留位、宽度更新和关闭后的恢复。
+- 同一 AVD 用本体 `22_23_32` 作为底包，在 Builder `22_02_55` 实际预检、构建并导出 APK（保留原 DEX）。用独立小底包验证拆 DEX 后进入类选择器、返回键只收起弹窗并回到等待、再打开并明确保留全部类后导出；完整本体冷拆 DEX 的复验尚未走到选择器。
+
+源码继续使用 74／1.3.2。上述结果为 Debug 复验，重打的正式签名包见[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)。真实模型、外部 MCP 客户端与实体设备沿用当前待办。
+
 ## 当前实现边界
 
 - 首页壳使用有稳定页面标识的可重建 Fragment，按实际窗口宽度选择底栏/导航轨；滚动恢复等待页面数据就绪。桌面策略/接线测试不替代 FragmentManager 的设备恢复测试。

@@ -44,7 +44,10 @@ local function returnsSelf()
     return setmetatable(object, { __index = function() return function() return object end end })
 end
 _G["import"] = noop
-bindClass = returnsSelf
+bindClass = function(name)
+    if name == "com.google.android.material.bottomsheet.BottomSheetDialog" then return function() return returnsSelf() end end
+    return returnsSelf()
+end
 local held, busy = false, false
 luajava = { newInstance = returnsSelf, kotlinObject = function(name)
     assert(name == "com.nekolaska.io.FileMutationEngine")
@@ -363,7 +366,22 @@ assert(rowCallbacks.getItemCount() == 1)
 btnFileLocate.onClick()
 assert(revealed == 1 and bindRow(1).title == "main.lua")
 
-local menu
+bindRow(0).contents.onClick()
+local readNow, completeRead = xTask
+xTask = function(run, receive)
+    completeRead = function() receive(run()) end
+    return { cancel = noop }
+end
+revealed = nil
+btnFileLocate.onClick()
+assert(completeRead, "Locate is waiting for the folder read")
+browser.refreshActiveFile(sourceDir .. "/other.lua")
+completeRead()
+assert(bindRow(1).title == "main.lua" and not revealed, "a late Locate loads rows without scrolling to the previous tab")
+xTask = readNow
+browser.refreshActiveFile(editing)
+
+local menu, dirMenu = nil, public.dirMenu
 public.dirMenu = function(path, _, options) assert(path == layoutFolder); menu = options end
 browser.copyPaths({ sourceFile })
 bindRow(0).more.onClick()
@@ -422,6 +440,55 @@ assert(menuItems.Folders.order < menuItems["New file"].order and menuItems.Folde
 browser.setWidePane(false, 264)
 assert(btnFileParent.visibility == 0 and btnFileNew.visibility == 0)
 print("PASS tree opening, locating, scoped targets, and retained expansion work through the shared browser")
+
+do
+    local oldPath, newPath = sourceDir .. "/src", sourceDir .. "/lib"
+    current, buffer = oldPath .. "/editing.lua", "unwritten input"
+    local saveBlocked, renameCalls, shown, field = true, 0, nil, nil
+    function EditorUtil.prepareFileOperation(action, args, token)
+        assert(held and token == "editor-token" and action == "rename_file")
+        assert(args.path == oldPath and args.new_path == newPath)
+        if saveBlocked then error("save failed") end
+        return { text = buffer }
+    end
+    function EditorUtil.finishFileOperation(snapshot, effects)
+        assert(not held and snapshot.text == buffer)
+        assert(effects.outcome == "committed" and effects.changes[1].path == oldPath)
+        assert(effects.changes[2].path == newPath and effects.changes[2].afterKind == "dir")
+        current = newPath .. "/editing.lua"
+        return true
+    end
+    LuaFileUtil.child = function(parent, name) return parent .. "/" .. name end
+    LuaFileUtil.renameWithin = function(path, name)
+        assert(held and path == oldPath and name == "lib")
+        renameCalls = renameCalls + 1
+        return "ok"
+    end
+    res.layout = { dir_menu = "directory actions", dialog_fileinput = "name entry" }
+    loadlayout = function(layout, views)
+        if layout == "name entry" then
+            field = { setHint = noop, setText = noop }
+            views.file_name = field
+        else
+            shown = views
+            for _, id in ipairs({"pathText", "nameText", "button_copy", "button_cut", "button_delete",
+                "button_rename", "button_cdir", "button_cfile"}) do views[id] = returnsSelf() end
+        end
+        return {}
+    end
+    local function rename()
+        dirMenu(oldPath, "src")
+        shown.button_rename.onClick()
+        field.text = "lib"
+        confirm()
+    end
+    rename()
+    assert(renameCalls == 0 and message == "Save failed" and buffer == "unwritten input")
+    saveBlocked = false
+    rename()
+    assert(renameCalls == 1 and current == newPath .. "/editing.lua" and buffer == "unwritten input")
+end
+print("PASS directory rename protects edits before moving files and reconciles the tabs only after success")
 
 local Paths = require "activities.main.FileBrowserPath"
 local sameNames = Paths.describe("/storage/emulated/0/a/a/b", "/storage/emulated/0/", "Storage")

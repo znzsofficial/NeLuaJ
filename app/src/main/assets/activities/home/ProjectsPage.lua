@@ -3,7 +3,6 @@ local M = {}
 local File = luajava.bindClass("java.io.File")
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
-local MaterialCardView = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local EditText = luajava.bindClass("androidx.appcompat.widget.AppCompatEditText")
 local UI = require "mods.ui.Components"
 local ImageView = luajava.bindClass("androidx.appcompat.widget.AppCompatImageView")
@@ -22,7 +21,7 @@ local built, adapter, job, directoryJob, directoryDialog
 local views, projects, adapterData = {}, {}, {}
 local generation, directoryGeneration = 0, 0
 local state, query, disposed = "loading", "", false
-local onSurface, secondary, ripple, moreIcon
+local onSurface, secondary
 local rowUpdates, renderedRecent, renderedHistory
 local recent, recentExpanded, recentFailed = {}, false, false
 local hasLoaded = false
@@ -142,6 +141,12 @@ local function renderList()
   renderStatus()
 end
 
+local function projectMore(id, onClick)
+  return { ImageView, id = id, styleAttr = "?attr/actionOverflowButtonStyle", iconTint = secondary,
+    layout_width = "48dp", layout_height = "48dp", clickable = true, focusable = true,
+    contentDescription = S.more, tooltipText = S.more, onClick = onClick }
+end
+
 local function renderHistoryRows()
   views.recentToggle.setChecked(recentExpanded)
   views.recentToggle.setIcon(res.drawable(recentExpanded and "s_up" or "s_down"))
@@ -149,18 +154,23 @@ local function renderHistoryRows()
   if not recentExpanded or renderedHistory == renderedRecent then return end
   renderedHistory = renderedRecent
   views.recentRow.removeAllViews()
+  local historyColor = colors.getColorSurfaceContainerLow()
   for i = 2, #recent do
     local project = recent[i]
     local title = project.appName or project.name
     local open, menu, longClick = projectActions(project)
-    views.recentRow.addView(loadlayout({ LinearLayout, orientation = "horizontal", gravity = "center_vertical",
-      minHeight = "48dp", backgroundResource = ripple, layout_width = "match", layout_height = "wrap",
+    local row = Style.card {
+      CardBackgroundColor = historyColor, minHeight = "48dp", layout_marginTop = "8dp",
       focusable = true, clickable = true, longClickable = true, contentDescription = title .. "\n" .. project.path,
       onClick = open, onLongClick = longClick,
-      { MaterialTextView, text = title, textSize = "14sp", textColor = onSurface, layout_marginStart = "12dp",
-        layout_width = "0dp", layout_weight = 1, layout_height = "wrap", maxLines = 2, ellipsize = "end" },
-      UI.iconButton { icon = moreIcon, description = S.more, props = { onClick = menu } },
-    }))
+      { LinearLayout, orientation = "horizontal", gravity = "center_vertical", layout_gravity = "center_vertical",
+        layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "4dp",
+        { MaterialTextView, text = title, textSize = "14sp", textColor = onSurface, layout_marginEnd = "8dp",
+          layout_width = "0dp", layout_weight = 1, layout_height = "wrap", maxLines = 2, ellipsize = "end" },
+        projectMore(nil, menu),
+      },
+    }
+    views.recentRow.addView(loadlayout(row, {}, LinearLayout.LayoutParams))
   end
 end
 
@@ -291,11 +301,6 @@ function M.build()
   if built then return built end
   disposed = false
   onSurface, secondary = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
-  local attrs = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
-  ripple = attrs.getResourceId(0, 0)
-  attrs.recycle()
-  moreIcon = activity.getDrawable(android.R.drawable.ic_menu_more)
-  local surfaceCard = colors.getColorSurfaceContainer()
   local create = Style.action("btnNew", S.home_create_project)
   local folder = Style.action("openDirectory", S.home_open_directory, "quiet")
   local clear = UI.iconButton { id = "clear", icon = res.drawable("close"), description = S.clear,
@@ -306,8 +311,7 @@ function M.build()
   built = loadlayout(Style.listPage({ LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
     backgroundColor = colors.getColorSurface(), paddingLeft = "20dp", paddingRight = "20dp",
     Style.header(S.home_tab_projects, create),
-    { MaterialCardView, radius = "16dp", cardElevation = 0, strokeWidth = 0,
-      CardBackgroundColor = surfaceCard, layout_width = "match", layout_height = "wrap",
+    Style.card {
       { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
         layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "4dp",
         { ImageView, src = res.drawable("search", secondary), layout_width = "20dp", layout_height = "20dp",
@@ -324,9 +328,7 @@ function M.build()
       accessibilityLiveRegion = 1, layout_width = "match", layout_height = "wrap", paddingBottom = "8dp", visibility = 8 },
     { LinearLayout, orientation = "vertical", id = "recentBlock", visibility = 8,
       layout_width = "match", layout_height = "wrap", layout_marginTop = "8dp",
-      { MaterialCardView, id = "continueProject", radius = "16dp", cardElevation = 0, strokeWidth = 0,
-        CardBackgroundColor = surfaceCard, clickable = true, focusable = true, longClickable = true,
-        layout_width = "match", layout_height = "wrap", minHeight = "64dp",
+      Style.card { id = "continueProject", minHeight = "64dp", clickable = true, focusable = true, longClickable = true,
         { LinearLayout, orientation = "horizontal", gravity = "center_vertical", layout_width = "match", layout_height = "wrap",
           paddingStart = "16dp", paddingEnd = "4dp", paddingTop = "8dp", paddingBottom = "8dp",
           { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
@@ -335,7 +337,7 @@ function M.build()
             { MaterialTextView, id = "continueName", textSize = "16sp", textStyle = "bold", textColor = onSurface,
               layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
           },
-          UI.iconButton { id = "continueMore", icon = moreIcon, description = S.more },
+          projectMore("continueMore"),
         },
       },
       UI.button { id = "recentToggle", text = S.home_recent_projects, variant = "text", props = { checkable = true } },
@@ -353,17 +355,21 @@ function M.build()
   }, { RecyclerView, id = "projectList", layout_width = "match",
       clipToPadding = false, paddingBottom = "24dp" }), views)
   views.pageHeader.setId(0x00d0f002)
-  local rowLayout = { LinearLayout, id = "projectRow", orientation = "horizontal", gravity = "center_vertical",
-    layout_width = "match", layout_height = "wrap", minHeight = "64dp", paddingStart = "8dp",
-    paddingTop = "6dp", paddingBottom = "6dp", backgroundResource = ripple,
+  local rowLayout = Style.card { id = "projectRow", minHeight = "80dp", layout_marginBottom = "12dp",
     clickable = true, focusable = true, longClickable = true,
-    { ImageView, id = "icon", layout_width = "32dp", layout_height = "32dp", scaleType = "fitCenter", importantForAccessibility = 2 },
-    { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
-      layout_marginStart = "12dp", layout_marginEnd = "8dp",
-      { MaterialTextView, id = "title", textSize = "16sp", textColor = onSurface, maxLines = 2, ellipsize = "end" },
-      { MaterialTextView, id = "metadata", textSize = "12sp", textColor = secondary, maxLines = 2, ellipsize = "end" },
+    { LinearLayout, orientation = "horizontal", gravity = "center_vertical", layout_gravity = "center_vertical",
+      layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "4dp",
+      paddingTop = "16dp", paddingBottom = "16dp",
+      { ImageView, id = "icon", layout_width = "44dp", layout_height = "44dp", scaleType = "fitCenter", importantForAccessibility = 2 },
+      { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1, layout_height = "wrap",
+        layout_marginStart = "16dp", layout_marginEnd = "8dp",
+        { MaterialTextView, id = "title", textSize = "16sp", textStyle = "bold", textColor = onSurface,
+          maxLines = 2, ellipsize = "end" },
+        { MaterialTextView, id = "metadata", textSize = "12sp", textColor = secondary, maxLines = 2,
+          ellipsize = "end", layout_marginTop = "4dp" },
+      },
+      projectMore("projectMore"),
     },
-    UI.iconButton { id = "projectMore", icon = moreIcon, description = S.more },
   }
   adapter = LuaRecyclerAdapter(activity, adapterData, rowLayout)
   rowUpdates = Rows.new(adapterData, adapter, function(row) return row.path end,

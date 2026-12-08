@@ -182,7 +182,10 @@ local function renameEffects(from, to)
 end
 local operation = editor.prepareFileOperation("rename_file", { path = "/project", new_path = "/renamed" })
 disk["/renamed/a.lua"], disk["/project/a.lua"] = disk["/project/a.lua"], nil
+local loadBuffer = mLuaEditor.setText
+mLuaEditor.setText = function() error("An unchanged rename must preserve the editor's undo history") end
 assert(editor.finishFileOperation(operation, renameEffects("/project", "/renamed")))
+mLuaEditor.setText = loadBuffer
 assert(session.current() == "/renamed/a.lua" and buffer == "second AI update")
 assert(tabs.Table["/renamed/a.lua"] and not tabs.Table["/project/a.lua"])
 -- Undo a directory rename uses the reversed path mapping, then redo uses the original.
@@ -498,6 +501,8 @@ print("PASS draft failure and oversize defer refresh and tab changes; clean buff
 -- The real search controller uses JVM Unicode matching with an editor double
 -- that exposes the native UTF-16 range and records one undo batch per edit.
 do
+  local saveLimit = 1572864
+  editor.setTestStorage({ editorSaveLimitBytes = function() return saveLimit end })
   luajava = java
   local function javaString(text) return java.newInstance("java.lang.String", text) end
   local function widget()
@@ -622,6 +627,19 @@ do
   mSearchEdit.setText("")
   search_replace_all.onClick()
   assert(message == "Enter a term" and #undo == 3)
+
+  local cat = string.char(231, 140, 171)
+  S.editor_replace_too_large = "Too large to save"
+  saveLimit = 7
+  loadBuffer("/search/f.lua", "foo foo")
+  mSearchEdit.setText("foo")
+  mReplaceEdit.setText(cat .. cat .. cat)
+  search_replace_all.onClick()
+  assert(buffer == "foo foo" and message == "Too large to save" and #undo == 3,
+    "replacement with the same UTF-16 length may exceed the UTF-8 save limit")
+  mReplaceEdit.setText(cat)
+  search_replace_all.onClick()
+  assert(buffer == cat .. " " .. cat and #undo == 4, "a result exactly at the byte limit can be saved")
 end
 print("PASS search checks the current binding and selection, matches Unicode whole words, and bulk replacement uses one range")
 
@@ -635,7 +653,7 @@ do
     end
     return bindClass(name)
   end}
-  local openTabs = 0
+  local openTabs, tabVisibility = 0, nil
   mTab = {
     newTab = function()
       local tab = {view = {setOnTouchListener = function() end}}
@@ -646,12 +664,13 @@ do
     addTab = function() openTabs = openTabs + 1 end,
     removeTab = function() openTabs = openTabs - 1 end,
     getTabCount = function() return openTabs end,
+    setVisibility = function(value) tabVisibility = value end,
   }
   package.loaded["activities.main.Workspace"] = {saveFor = function() end}
   local labels = assert(loadfile(assets .. "mods/utils/TabUtil.lua"))()
   local a, b, c = "/Projects/A/src/main.lua", "/Projects/B/src/main.lua", "/Projects/B/tests/main.lua"
   local tab = labels.add(a, {select = false})
-  assert(tab.title == "main.lua" and tab.description == a)
+  assert(tab.title == "main.lua" and tab.description == a and tabVisibility == 0)
   labels.add(c, {select = false})
   assert(labels.label(a) == "main.lua · src" and labels.label(c) == "main.lua · tests")
   labels.add(b, {select = false})

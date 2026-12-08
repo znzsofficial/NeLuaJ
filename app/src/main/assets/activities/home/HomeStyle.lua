@@ -3,12 +3,21 @@
 local M = {}
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local TextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
+local MaterialCardView = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local UI = require "mods.ui.Components"
 local CoordinatorLayout = luajava.bindClass("androidx.coordinatorlayout.widget.CoordinatorLayout")
 local AppBarLayout = luajava.bindClass("com.google.android.material.appbar.AppBarLayout")
 
 function M.action(id, text, kind)
   return UI.button { id = id, text = text, variant = kind == "quiet" and "text" or kind }
+end
+
+function M.card(layout)
+  table.insert(layout, 1, MaterialCardView)
+  layout.layout_width, layout.layout_height = "match", "wrap"
+  layout.radius, layout.cardElevation, layout.strokeWidth = "16dp", 0, 0
+  layout.CardBackgroundColor = layout.CardBackgroundColor or this.themeUtil.getColorSurfaceContainer()
+  return layout
 end
 
 function M.header(title, action)

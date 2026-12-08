@@ -2,15 +2,18 @@ require "mods.bootstrap"
 import "android.content.ClipData"
 import "android.content.Context"
 import "android.graphics.drawable.ColorDrawable"
+import "android.view.View"
 import "android.widget.ArrayAdapter"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
 import "com.google.android.material.snackbar.Snackbar"
 this.dynamicColor()
 
+local Lookup = require "mods.ui.LookupStyle"
 local S, colors = res.string, this.themeUtil
-local argument = ...
+local argument, initialQuery = ...
 local dexPath = type(argument) == "string" and argument:match("^dex:(.+)$") or nil
 local includeNested = argument == true
+local scopeChoices = { S.api_scope_top, S.api_scope_nested }
 local openClassId = 1
 local views = {}
 local content = loadlayout(res.layout.api_main, views)
@@ -71,8 +74,7 @@ local function loadCatalog()
   local nested = includeNested
   classes, displayed = nil, {}
   views.clist.setAdapter(ArrayAdapter(activity, R.layout.item_check))
-  views.scope.setText(dexPath and (dexPath:match("[^/]+$") or dexPath)
-    or (nested and S.api_scope_nested or S.api_scope_top))
+  if not dexPath then views.scope.setText(scopeChoices[nested and 2 or 1]) end
   showStatus(S.api_loading)
   job = xTask(function()
     local source
@@ -102,22 +104,23 @@ end
 
 local function openClass(name)
   name = tostring(name or ""):match("^%s*(.-)%s*$")
-  if name ~= "" then activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { name }) end
+  if name ~= "" then activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { name, true }) end
 end
 
-views.scope.setEnabled(not dexPath)
-views.scope.onClick = function()
-  MaterialAlertDialogBuilder(activity).setTitle(S.lookup_scope)
-    .setSingleChoiceItems({ S.api_scope_top, S.api_scope_nested }, includeNested and 1 or 0, function(dialog, which)
-      dialog.dismiss()
-      local nested = which == 1
-      if nested == includeNested then return end
-      includeNested = nested
+if dexPath then
+  views.scope.setVisibility(View.GONE)
+  views.dexName.setText(dexPath:match("[^/]+$") or dexPath)
+  views.dexName.setVisibility(View.VISIBLE)
+else
+  views.scope.onClick = function()
+    Lookup.choose(S.lookup_scope, scopeChoices, includeNested and 2 or 1, function(index)
+      includeNested = index == 2
       loadCatalog()
-    end).setNegativeButton(android.R.string.cancel, nil).show()
+    end)
+  end
 end
 views.retry.onClick = loadCatalog
-views.edit.addTextChangedListener { onTextChanged = search }
+Lookup.bindSearch(views.edit, views.clearQuery, search)
 views.clist.onItemLongClick = function(_, _, position)
   local name = displayed[position + 1]
   if name then copyClass(name) end
@@ -156,8 +159,9 @@ end
 function onResult(_, text)
   if type(text) ~= "string" then return end
   views.edit.setText(text)
-  views.edit.setSelection(views.edit.getEditText().length())
+  views.edit.setSelection(views.edit.getText().length())
 end
 
 function onDestroy() nextRequest() end
+if type(initialQuery) == "string" then onResult(nil, initialQuery) end
 loadCatalog()

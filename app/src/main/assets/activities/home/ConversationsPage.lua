@@ -5,7 +5,6 @@ local RecyclerView = luajava.bindClass("androidx.recyclerview.widget.RecyclerVie
 local LinearLayoutManager = luajava.bindClass("androidx.recyclerview.widget.LinearLayoutManager")
 local LuaRecyclerAdapter = luajava.bindClass("com.androlua.adapter.LuaRecyclerAdapter")
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
-local MaterialCardView = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local ImageView = luajava.bindClass("androidx.appcompat.widget.AppCompatImageView")
 local Dialog = luajava.bindClass("com.google.android.material.dialog.MaterialAlertDialogBuilder")
 local Snackbar = luajava.bindClass("com.google.android.material.snackbar.Snackbar")
@@ -220,8 +219,7 @@ function M.build()
   }, { RecyclerView, id = "convList", layout_width = "match",
       clipToPadding = false, paddingTop = "8dp", paddingBottom = "24dp" }), views)
   views.pageHeader.setId(0x00d1f002)
-  local rowLayout = { MaterialCardView, id = "conversationRow", radius = "16dp", cardElevation = 0, strokeWidth = 0,
-    CardBackgroundColor = colors.getColorSurfaceContainer(), layout_width = "match", layout_height = "wrap",
+  local rowLayout = Style.card { id = "conversationRow",
     layout_marginBottom = "12dp", minHeight = "80dp", clickable = true, focusable = true, longClickable = true,
     { LinearLayout, orientation = "horizontal", layout_width = "match", layout_height = "wrap", padding = "16dp",
       { ImageView, src = res.drawable("ic_comment", colors.getColorOnSurfaceVariant()),
@@ -230,7 +228,7 @@ function M.build()
         layout_height = "wrap", layout_marginStart = "16dp",
         { MaterialTextView, id = "title", textSize = "16sp", textStyle = "bold", textColor = colors.getColorOnSurface(),
           layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
-        { MaterialTextView, id = "project", textSize = "14sp", textColor = colors.getColorOnSurface(),
+        { MaterialTextView, id = "project", textSize = "14sp", textColor = colors.getColorPrimary(),
           layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "4dp" },
         { MaterialTextView, id = "updated", textSize = "14sp", textColor = colors.getColorOnSurfaceVariant(),
           layout_width = "match", layout_height = "wrap", visibility = 8 },

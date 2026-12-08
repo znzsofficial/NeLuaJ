@@ -8,7 +8,7 @@ local File = bindClass "java.io.File"
 local Color = bindClass "android.graphics.Color"
 local _M = {}
 local loadedPath, loadedText, diskVersion
-local saveFailed, shownSaveState
+local saveFailed
 local ProjectContext = require "mods.project.ProjectContext"
 local testStorage, native
 
@@ -28,6 +28,10 @@ local function storage()
     if testStorage then return testStorage end
     if not native then native = luajava.kotlinObject("com.nekolaska.io.FileMutationEngine") end
     return native
+end
+
+function _M.maxSaveBytes()
+    return storage().editorSaveLimitBytes()
 end
 
 local function observe(path)
@@ -96,23 +100,10 @@ function _M.bufferText()
 end
 
 function _M.refreshBufferState(text)
-    local path = Session.current()
-    if not path or not mLuaEditor then return end
-    local state
-    if saveFailed then
-        state = "save_fail"
-    else
-        text = text or _M.bufferText()
-        state = path == loadedPath and text == loadedText and "editor_buffer_saved" or "editor_buffer_unsaved"
-        if state == "editor_buffer_saved" and mLuaEditor.setEdited then mLuaEditor.setEdited(false) end
+    if not saveFailed and loadedPath and Session.isCurrent(loadedPath) and mLuaEditor and mLuaEditor.setEdited
+        and (text or _M.bufferText()) == loadedText then
+        mLuaEditor.setEdited(false)
     end
-    if editor_save_state and state ~= shownSaveState then
-        local colors = this.themeUtil
-        editor_save_state.setText(res.string[state])
-        editor_save_state.setTextColor(saveFailed and colors.getColorError() or colors.getColorOnSurfaceVariant())
-        shownSaveState = state
-    end
-    if editor_save_state then editor_save_state.setVisibility(0) end
 end
 
 local function preserveDraft(target, replacementText)
@@ -322,8 +313,7 @@ end
 --- 不清除工程名——人还在工程里，只是没打开文件。
 function _M.enterEmptyState()
     loadedPath, loadedText, diskVersion = nil, nil, nil
-    saveFailed, shownSaveState = false, nil
-    if editor_save_state then editor_save_state.setVisibility(8) end
+    saveFailed = false
     clearFile()
     if mLuaEditor then
         mLuaEditor.setText("")
@@ -430,7 +420,6 @@ end
 
 local function failedSave(reason)
     saveFailed = true
-    _M.refreshBufferState()
     return false, reason
 end
 
@@ -711,7 +700,12 @@ function _M.finishExternalWrite(snapshot, target, force, expectedVersion)
         local ready, reason = withQuietTabs(ensureTab, target)
         if not ready then return false, tostring(reason) end
     end
-    bindFile(target, text, version)
+    if target ~= snapshot.path and loadedPath == snapshot.path and loadedText == text
+        and diskVersion == version and editorText(mLuaEditor) == text then
+        _M.rebindPath(target) -- A pure rename keeps the loaded document and its undo history.
+    else
+        bindFile(target, text, version)
+    end
     Session.remember(target)
     if type(snapshot.cursor) == "number" then Session.setCursor(target, snapshot.cursor) end
     if target ~= snapshot.path then

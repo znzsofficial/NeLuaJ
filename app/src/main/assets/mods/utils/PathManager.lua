@@ -27,6 +27,10 @@ _M.updateDir = function(path)
     attempt("workspace.save", function()
         return require("activities.main.Workspace").saveFor(previous.directory)
     end, true)
+    local nextScope = ProjectContext.projectKeyOf(normalized, previous.projectsRoot) or normalized
+    if nextScope == previous.scopePath then
+        return ProjectContext.setDirectory(normalized), diagnostics
+    end
     attempt("agent.beforeChange", function()
         local ChatUI = require "mods.agent.ChatUI"
         if ChatUI.onBeforeProjectChange then return ChatUI.onBeforeProjectChange() end

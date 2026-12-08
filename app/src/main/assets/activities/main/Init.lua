@@ -6,7 +6,6 @@ import "java.io.File"
 import "androidx.appcompat.app.ActionBarDrawerToggle"
 import "androidx.core.view.GravityCompat"
 import "com.google.android.material.dialog.MaterialAlertDialogBuilder"
-import "com.google.android.material.button.MaterialButton"
 
 import "mods.utils.EditorUtil"
 
@@ -15,6 +14,7 @@ local TabletMode = require "activities.main.TabletMode"
 local FunctionBar = require "activities.main.FunctionBar"
 local SymbolBar = require "activities.main.SymbolBar"
 local SearchCode = require "mods.functions.SearchCode"
+local UI = require "mods.ui.Components"
 
 local VISIBLE = 0
 local INVISIBLE = 4
@@ -50,7 +50,6 @@ _M.refreshRunButtons = function()
   if not runButton and not shortcut then return end
   local caption, description, enabled = Actions.runButtonText()
   if runButton then
-    runButton.setText(caption)
     runButton.setContentDescription(description)
     runButton.setTooltipText(description)
     runButton.setEnabled(enabled)
@@ -64,27 +63,17 @@ _M.refreshRunButtons = function()
   end
 end
 
-_M.bindToolbarRun = function(item)
+_M.bindToolbarRun = function(item, icon)
   runItem = item
-  runButton = loadlayout {
-    MaterialButton,
-    styleAttr = "?attr/borderlessButtonStyle",
-    layout_width = "wrap",
-    layout_height = "wrap",
-    minWidth = "56dp",
-    maxWidth = "132dp",
-    minHeight = "48dp",
-    maxLines = 2,
-    ellipsize = "end",
-    paddingStart = "8dp",
-    paddingEnd = "8dp",
-    insetTop = 0,
-    insetBottom = 0,
-    allCaps = false,
-    textSize = "13sp",
-    onClick = function(view) Actions.pressRun(view) end,
-    onLongClick = function() Actions.pickRunKeyMode(); return true end,
-  }
+  runButton = loadlayout(UI.iconButton {
+    icon = icon,
+    props = {
+      layout_width = "48dp",
+      layout_height = "48dp",
+      onClick = function(view) Actions.pressRun(view) end,
+      onLongClick = function() Actions.pickRunKeyMode(); return true end,
+    },
+  })
   item.setActionView(runButton)
   _M.refreshRunButtons()
 end

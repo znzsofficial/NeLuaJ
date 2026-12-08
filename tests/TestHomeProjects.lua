@@ -108,9 +108,13 @@ luajava = {
   end,
 }
 Bean = { Path = { app_root_pro_dir = "/Projects", agent_root_dir = "/agents" } }
+local surfaceContainer, surfaceContainerLow = 1, 2
 this = { checkStoragePermission = function() return permission end, requestStoragePermission = function() error("use shell permission action") end,
   dpToPx = function(n) return n end,
-  themeUtil = setmetatable({}, { __index = function() return function() return 0 end end }) }
+  themeUtil = setmetatable({
+    getColorSurfaceContainer = function() return surfaceContainer end,
+    getColorSurfaceContainerLow = function() return surfaceContainerLow end,
+  }, { __index = function() return function() return 0 end end }) }
 activity = { isFinishing = function() return false end, isDestroyed = function() return false end,
   getDrawable = function(id) return id end,
   obtainStyledAttributes = function() return { getResourceId = function() return 7 end, recycle = function() end } end }
@@ -207,7 +211,12 @@ assert(allViews.search.layout.backgroundColor == 0 and allViews.search.layout.mi
 assert(allViews.pageHeader.layout[2].layout_scrollFlags == 5 and allViews.projectList.layout.layout_height == "match",
   "headers must scroll away rather than reducing a short viewport to a zero-height list")
 assert(allViews.projectList.layout.layout_behavior == "@string/appbar_scrolling_view_behavior")
-assert(adapters[1].layout.minHeight == "64dp" and adapters[1].layout[4].contentDescription == "more")
+local projectCard = adapters[1].layout
+local materialCard = classCache["com.google.android.material.card.MaterialCardView"]
+assert(projectCard[1] == materialCard and projectCard.radius == "16dp" and
+  projectCard.CardBackgroundColor == surfaceContainer and projectCard.layout_marginBottom == "12dp")
+assert(projectCard.minHeight == "80dp" and projectCard[2][4].contentDescription == "more")
+assert(projectCard[2][3][2].textStyle == "bold" and projectCard[2][3][2].maxLines == 2)
 assert(#jobs == 0, "shell owns initial loading")
 permission = false
 Page.refresh()
@@ -226,6 +235,15 @@ assert(allViews.continueName.text == "Writer" and allViews.recentBlock.visibilit
 assert(allViews.recentToggle.visibility == 0 and allViews.recentRow.visibility == 8 and #allViews.recentRow.children == 0)
 allViews.recentToggle.onClick()
 assert(allViews.recentRow.visibility == 0 and #allViews.recentRow.children == 1)
+local historyCard = allViews.recentRow.children[1].layout
+assert(historyCard[1] == materialCard and historyCard.radius == "16dp" and
+  historyCard.CardBackgroundColor == surfaceContainerLow and historyCard.minHeight == "48dp" and
+  historyCard.layout_marginTop == "8dp")
+assert(allViews.continueProject.layout.CardBackgroundColor == surfaceContainer)
+for _, more in ipairs({allViews.continueMore.layout, adapters[1].layout[2][4], historyCard[2][3]}) do
+  assert(more.styleAttr == "?attr/actionOverflowButtonStyle" and more.contentDescription == "more",
+    "all project menus use the native vertical overflow icon with its own accessible label")
+end
 allViews.search.setText("WRITER")
 assert(#adapters[1].data == 1 and adapters[1].data[1].title == "Writer")
 assert(allViews.recentBlock.visibility == 8 and allViews.resultCount.text == "Results: 1" and allViews.clear.visibility == 0)

@@ -228,11 +228,40 @@ function _M.promptCreate(directory, isDir, validate)
         .show()
 end
 
-local function saveBeforeRename()
-    local ok, saved = pcall(EditorUtil.save)
-    if ok and (saved == true or saved == "same") then return true end
-    _M.snack(res.string.save_fail)
-    return false
+local function renameEntry(path, name, kind, validate)
+    local parent = tostring(File(path).getParent())
+    if not checkActionPath(validate, path, parent) then return end
+    local target = LuaFileUtil.child(parent, name)
+    if not target then _M.snack(res.string.rename_fail); return end
+    if target == path then return end
+
+    local result, detail = BrowserFileOps.withWriteToken("browser-rename", function(token)
+        if validate and not (validate(path) and validate(parent)) then return nil, "missing" end
+        local prepared, snapshot = pcall(EditorUtil.prepareFileOperation, "rename_file",
+            { path = path, new_path = target }, token)
+        if not prepared then return nil, "save" end
+        return nameResult(LuaFileUtil.renameWithin(path, name)), snapshot
+    end)
+    if result == "same" then return end
+    if result ~= "ok" then
+        local message = result == "exists" and res.string.have_same_name
+            or detail == "busy" and res.string.file_ops_busy
+            or detail == "missing" and res.string.editor_folder_missing
+            or detail == "save" and res.string.save_fail or res.string.rename_fail
+        _M.snack(message)
+        return
+    end
+
+    -- File and folder menus share the existing editor rename reconciliation.
+    local called, synced = pcall(EditorUtil.finishFileOperation, detail, {
+        outcome = "committed",
+        changes = {
+            { kind = "rename", path = path, from = path, to = target, afterKind = "missing" },
+            { kind = "rename", path = target, from = path, to = target, afterKind = kind },
+        },
+    })
+    MainActivity.RecyclerView.update()
+    if not called or not synced then _M.snack(res.string.editor_rename_refresh_failed:format(target)) end
 end
 
 function _M.createProject(name)
@@ -277,39 +306,7 @@ function _M.fileMenu(path, name, options)
                 .setTitle(res.string.file_name)
                 .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
                 .setPositiveButton(android.R.string.ok, function()
-            if not checkActionPath(validate, path, parent) then return end
-            local text = sublayout.file_name.text
-            local new_path = LuaFileUtil.child(parent, text)
-            if not new_path then
-                _M.snack(res.string.rename_fail)
-                return
-            end
-            if new_path == path then return end
-            local wasCurrent = EditorUtil.currentFile() == path
-            if wasCurrent then
-                if not saveBeforeRename() or not checkActionPath(validate, path, parent) then return end
-            end
-            local result = nameResult(LuaFileUtil.renameWithin(path, text))
-            if result == "same" then return end
-            if result == "exists" then
-                _M.snack(res.string.have_same_name)
-                return
-            end
-            if result ~= "ok" then
-                _M.snack(res.string.rename_fail)
-                return
-            end
-            swipeRefresh.setRefreshing(true)
-            if wasCurrent then
-                EditorUtil.rebindPath(new_path)
-                TabUtil.add(new_path, { select = false })
-            end
-            TabUtil.remove(path)
-            if wasCurrent then
-                local entry = TabUtil.Table[new_path]
-                if entry and entry.obj then entry.obj.select() end
-            end
-            MainActivity.RecyclerView.update()
+            renameEntry(path, sublayout.file_name.text, "file", validate)
         end)
                 .setNegativeButton(android.R.string.cancel, nil)
                 .show();
@@ -414,36 +411,7 @@ function _M.dirMenu(path, name, options)
                 .setTitle(res.string.dir_name)
                 .setView(loadlayout(res.layout.dialog_fileinput, sublayout))
                 .setPositiveButton(android.R.string.ok, function()
-            local text = sublayout.file_name.text
-            if validate then
-                local parent = tostring(File(path).getParent())
-                if not checkActionPath(validate, path, parent) then return end
-                local current = EditorUtil.currentFile()
-                if ProjectContext.contains(current, path) then
-                    local target = LuaFileUtil.child(parent, text)
-                    if not target then
-                        _M.snack(res.string.rename_fail)
-                        return
-                    end
-                    if target == path then return end
-                    -- Keep edits before checkAll closes tabs under the old directory.
-                    if not checkActionPath(validate, current) or not saveBeforeRename() then return end
-                    if not checkActionPath(validate, path, parent) then return end
-                end
-            end
-            local result = nameResult(LuaFileUtil.renameWithin(path, text))
-            if result == "same" then return end
-            if result == "exists" then
-                _M.snack(res.string.have_same_name)
-                return
-            end
-            if result ~= "ok" then
-                _M.snack(res.string.rename_fail)
-                return
-            end
-            swipeRefresh.setRefreshing(true)
-            MainActivity.RecyclerView.update()
-            TabUtil.checkAll()
+            renameEntry(path, sublayout.file_name.text, "dir", validate)
         end)
                 .setNegativeButton(android.R.string.cancel, nil)
                 .show();

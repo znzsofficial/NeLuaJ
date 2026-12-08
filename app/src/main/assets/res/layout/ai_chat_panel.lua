@@ -1,6 +1,7 @@
 local UI = require("mods.ui.Components")
 local ColorStateList = bindClass "android.content.res.ColorStateList"
 local MaterialTextView = bindClass "com.google.android.material.textview.MaterialTextView"
+local MaterialButton = bindClass "com.google.android.material.button.MaterialButton"
 local MaterialCardView = bindClass "com.google.android.material.card.MaterialCardView"
 local MaterialDivider = bindClass "com.google.android.material.divider.MaterialDivider"
 local LinearLayout = bindClass "android.widget.LinearLayout"
@@ -26,12 +27,13 @@ local function chevron(size)
 end
 
 return {
+  -- Let BottomSheetDialog draw the rounded Material surface behind the content.
   LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "match",
-  backgroundColor = colors.surface.main,
   {
     LinearLayout, orientation = "horizontal", gravity = "center_vertical",
-    layout_width = "match", layout_height = "wrap", padding = "8dp",
-    iconButton("btnClose", "s_down", S.ai_close),
+    layout_width = "match", layout_height = "wrap",
+    paddingStart = "12dp", paddingEnd = "12dp", paddingTop = "16dp", paddingBottom = "8dp",
+    iconButton("btnClose", "ic_close", S.ai_close),
     {
       LinearLayout, id = "sessionHeader", orientation = "horizontal", gravity = "center_vertical",
       layout_width = "0dp", layout_weight = 1, layout_height = "wrap", minHeight = "48dp",
@@ -39,16 +41,16 @@ return {
       {
         LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1,
         layout_height = "wrap", importantForAccessibility = 4,
-        { MaterialTextView, id = "aiTitle", text = S.ai_chat, textSize = "17sp", textStyle = "bold",
+        { MaterialTextView, id = "aiTitle", text = S.ai_chat, styleAttr = "?attr/textAppearanceTitleMedium",
           textColor = ink, layout_width = "match", layout_height = "wrap", maxLines = 1, ellipsize = "end" },
-        { MaterialTextView, id = "aiProject", text = S.ai_project_unknown, textSize = "12sp", textColor = muted,
+        { MaterialTextView, id = "aiProject", text = S.ai_project_unknown,
+          styleAttr = "?attr/textAppearanceBodySmall", textColor = muted,
           layout_width = "match", layout_height = "wrap", maxLines = 1, ellipsize = "end" },
       },
       chevron("18dp"),
     },
     iconButton("btnCommands", "ic_command", S.ai_cd_commands),
   },
-  { MaterialDivider, dividerColor = colors.outline.variant },
   {
     MaterialCardView, id = "planStrip", visibility = GONE, radius = "12dp", cardElevation = 0, strokeWidth = 0,
     cardBackgroundColor = colors.surface.container, clickable = true, focusable = true,
@@ -64,14 +66,15 @@ return {
     },
   },
   {
-    FrameLayout, layout_width = "match", layout_height = "0dp", layout_weight = 1,
+    FrameLayout, id = "messageFrame", layout_width = "match", layout_height = "0dp", layout_weight = 1,
     { RecyclerView, id = "msgRecycler", layout_width = "match", layout_height = "match",
       padding = "12dp", paddingBottom = "4dp", clipToPadding = false },
     iconButton("btnJumpLatest", "s_down", S.ai_jump_latest, "tonal", {
       layout_gravity = "bottom|end", layout_marginEnd = "16dp", layout_marginBottom = "12dp", visibility = GONE,
     }),
   },
-  { MaterialDivider, dividerColor = colors.outline.variant },
+  { MaterialDivider, id = "composerDivider", dividerColor = colors.outline.variant,
+    layout_width = "match", layout_height = "wrap", layout_marginStart = "12dp", layout_marginEnd = "12dp" },
   {
     LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
     paddingStart = "12dp", paddingEnd = "12dp", paddingTop = "4dp", paddingBottom = "8dp",
@@ -84,17 +87,20 @@ return {
       { MaterialTextView, id = "loadingText", textSize = "13sp", textColor = muted,
         accessibilityLiveRegion = 1, layout_width = "0dp", layout_weight = 1, layout_height = "wrap" },
     },
-    {
-      LinearLayout, orientation = "horizontal", gravity = "center_vertical",
-      layout_width = "match", layout_height = "wrap",
-      UI.button { id = "modelChip", text = S.ai_add_model, variant = "tonal", props = {
-        textSize = "12sp", maxLines = 1, ellipsize = "end", layout_width = "0dp", layout_weight = 1,
-      } },
-      UI.button { id = "ctxChip", variant = "tonal", props = {
-        visibility = GONE, textSize = "12sp", maxLines = 1, ellipsize = "end",
-        layout_width = "0dp", layout_weight = 1, layout_marginStart = "8dp",
-      } },
-    },
+    UI.button { id = "modelChip", text = S.ai_add_model, variant = "tonal", props = {
+      maxWidth = "216dp", singleLine = true, ellipsize = "end", layout_marginBottom = "4dp",
+      icon = res.drawable("s_down"), iconGravity = MaterialButton.ICON_GRAVITY_END,
+      iconSize = this.dpToPx(18), iconPadding = this.dpToPx(4),
+      paddingStart = "16dp", paddingEnd = "12dp",
+    } },
+    UI.button { id = "contextAction", variant = "text", props = {
+      layout_width = "match", layout_marginBottom = "4dp", visibility = GONE,
+      singleLine = true, ellipsize = "middle", textColor = muted,
+      gravity = "start|center_vertical", textAlignment = "gravity",
+      paddingStart = "16dp", paddingEnd = "12dp",
+      icon = res.drawable("ic_chevron_right"), iconGravity = MaterialButton.ICON_GRAVITY_END,
+      iconSize = this.dpToPx(18), iconPadding = this.dpToPx(8), iconTint = muted,
+    } },
     {
       LinearLayout, orientation = "horizontal", gravity = "bottom",
       layout_width = "match", layout_height = "wrap",

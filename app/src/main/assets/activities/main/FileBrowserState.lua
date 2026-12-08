@@ -318,6 +318,11 @@ local function new(options)
         return true
     end
 
+    function browser.cancelReveal()
+        -- The directory read may still populate an open branch; it must not scroll.
+        if current then current.reveal = nil end
+    end
+
     function browser.dispose()
         local previous = current
         current, disposed = nil, true

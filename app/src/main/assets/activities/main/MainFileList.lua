@@ -222,6 +222,7 @@ function M.refreshActiveFile(path)
     if activeFile == path then return end
     local previous = activeFile
     activeFile = path
+    if model then model.cancelReveal() end
     if not snapshot or disposed then return end
     for index, item in ipairs(snapshot.rows) do
         if not item.isDirectory and not item.kind and (item.path == previous or item.path == activeFile) then

@@ -14,7 +14,6 @@ local RecyclerView = luajava.bindClass("androidx.recyclerview.widget.RecyclerVie
 local LinearLayoutManager = luajava.bindClass("androidx.recyclerview.widget.LinearLayoutManager")
 local LuaRecyclerAdapter = luajava.bindClass("com.androlua.adapter.LuaRecyclerAdapter")
 local TextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
-local Card = luajava.bindClass("com.google.android.material.card.MaterialCardView")
 local ChipGroup = luajava.bindClass("com.google.android.material.chip.ChipGroup")
 local TextWatcher = luajava.bindClass("android.text.TextWatcher")
 local EditorInfo = luajava.bindClass("android.view.inputmethod.EditorInfo")
@@ -53,17 +52,12 @@ function M.build(title, state)
   local query, category = state.query or "", state.category or 0
   local colors, S = this.themeUtil, res.string
   local onSurface, secondary = colors.getColorOnSurface(), colors.getColorOnSurfaceVariant()
-  local cardColor = colors.getColorSurfaceContainer()
-  local attrs = activity.obtainStyledAttributes({ android.R.attr.selectableItemBackground })
-  local ripple = attrs.getResourceId(0, 0)
-  attrs.recycle()
   local hint = S.help_search_hint or catalog.localize("搜索帮助文档", "Search help docs")
   local allTopics = S.help_category_all or catalog.localize("全部分类", "All topics")
   local header = { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
     paddingLeft = "20dp", paddingRight = "20dp", paddingTop = title and 0 or "8dp" }
   if title then header[#header + 1] = Style.header(title) end
-  header[#header + 1] = { Card, radius = "16dp", cardElevation = 0, strokeWidth = 0,
-    CardBackgroundColor = cardColor, layout_width = "match", layout_height = "wrap",
+  header[#header + 1] = Style.card {
     { LinearLayout, orientation = "horizontal", gravity = "center_vertical",
       layout_width = "match", layout_height = "wrap", paddingStart = "16dp", paddingEnd = "4dp",
       { ImageView, src = res.drawable("search", secondary), layout_width = "20dp", layout_height = "20dp",
@@ -122,15 +116,16 @@ function M.build(title, state)
   end
 
   local rowLayout = { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    layout_marginBottom = "12dp",
     { TextView, id = "section", textSize = "14sp", textStyle = "bold", textColor = secondary,
-      layout_width = "match", layout_height = "wrap", paddingTop = "16dp", paddingBottom = "4dp", visibility = 8 },
-    { LinearLayout, id = "docRow", orientation = "vertical", gravity = "center_vertical",
-      layout_width = "match", layout_height = "wrap", backgroundResource = ripple, padding = "8dp",
-      minHeight = "64dp", clickable = true, focusable = true,
-      { TextView, id = "title", textSize = "16sp", textColor = onSurface,
-        layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
-      { TextView, id = "description", textSize = "13sp", textColor = secondary,
-        layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "4dp" },
+      layout_width = "match", layout_height = "wrap", paddingTop = "12dp", paddingBottom = "12dp", visibility = 8 },
+    Style.card { id = "docRow", minHeight = "72dp", clickable = true, focusable = true,
+      { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "16dp",
+        { TextView, id = "title", textSize = "16sp", textStyle = "bold", textColor = onSurface,
+          layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end" },
+        { TextView, id = "description", textSize = "13sp", textColor = secondary,
+          layout_width = "match", layout_height = "wrap", maxLines = 2, ellipsize = "end", layout_marginTop = "6dp" },
+      },
     },
   }
   local data = {}

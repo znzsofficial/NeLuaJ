@@ -122,8 +122,12 @@ assert(#events == 0 and Context.isCurrent(beforeInvalid, "editor"))
 workspaceDouble.saveFor = function() return false end -- non-editor skip is normal
 current, diagnostics = PathManager.updateDir("/Projects/Alpha")
 assert(#diagnostics == 0)
+events = {}
+current, diagnostics = PathManager.updateDir("/Projects/Alpha/src")
+assert(current.directory == "/Projects/Alpha/src" and current.scopePath == "/Projects/Alpha" and #events == 0,
+    "browsing within one project keeps the current Agent turn and conversation")
 package.loaded["mods.agent.AgentChat"].syncAgentProjectScope = function() return false end
-current, diagnostics = PathManager.updateDir("/Projects/Alpha")
+current, diagnostics = PathManager.updateDir("/Projects/Beta")
 assert(#diagnostics == 1 and diagnostics[1].stage == "agent.rebind")
 assert(#warnings == 6)
 print = realPrint

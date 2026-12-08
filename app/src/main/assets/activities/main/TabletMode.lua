@@ -195,7 +195,7 @@ function _M.apply()
   local editorDp = width - (enabled and drawerDp or 0)
   local fontScale = math.max(1, tonumber(this.getResources().getConfiguration().fontScale) or 1)
   local readableCodeDp = (enabled and TABLET_CODE_DP or PHONE_CODE_DP) * fontScale
-  local minimapFits = editorDp - minimapDp - 1 >= readableCodeDp
+  local minimapFits = editorDp - minimapDp >= readableCodeDp
 
   attachFilePane(enabled, drawerW)
 

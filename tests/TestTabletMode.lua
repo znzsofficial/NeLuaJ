@@ -39,7 +39,7 @@ drawer.removeView = function() error("DrawerLayout must keep its direct child wh
 drawer.addOnLayoutChangeListener = function(listener) drawer.listener = listener end
 drawer.removeOnLayoutChangeListener = function() end
 editor_empty_state, editor_empty_hint, open_drawer_btn = view(), view(), view()
-side_divider, mCodeMinimap, minimap_divider = view(), view(), view()
+side_divider, mCodeMinimap = view(), view()
 search_query_row, search_query_entry, search_replace_row, mReplaceEdit = view(), view(), view(), view()
 this = {
   getSharedData = function() return saved end,
@@ -121,7 +121,9 @@ width, configWidth, metricsWidth = 743, 743, 743
 mode.apply(); assert(not mode.isTabletMode() and minimapFits)
 width, configWidth, metricsWidth = 744, 744, 744
 mode.apply(); assert(mode.isTabletMode() and head.lp.width == 264 and not minimapFits)
-width, configWidth, metricsWidth = 817, 817, 817
+width, configWidth, metricsWidth = 815, 815, 815
+mode.apply(); assert(mode.isTabletMode() and not minimapFits)
+width, configWidth, metricsWidth = 816, 816, 816
 mode.apply(); assert(mode.isTabletMode() and minimapFits and mCodeMinimap.lp.width == 72)
 saved = false
 mode.apply(); assert(head.parent == file_drawer_host and not mode.isTabletMode())
@@ -146,4 +148,41 @@ assert(head.parent == file_drawer_host and file_drawer_host.lp.width == 184 and 
 assert(not panePinned and paneWidth == 184, "the file browser gets the actual pane width even without a pinned-mode change")
 assert(search_query_row.orientation == 1 and search_replace_row.orientation == 1)
 assert(search_query_entry.lp.width == -1 and mReplaceEdit.lp.width == -1, "narrow search fields keep the full width")
+
+do
+  local file, wrap = "/main.lua", false
+  package.loaded["mods.editor.EditorSession"] = { current = function() return file end }
+  bindClass = function(name)
+    if name == "android.graphics.Color" then return { argb = function(alpha) return alpha end } end
+    if name == "android.view.View" then return { VISIBLE = 0, GONE = 8 } end
+    return { MinimapConfig = function() return {} end, ScaleListener = function(listener) return listener end }
+  end
+  this.getSharedData = function(key, fallback)
+    if key == "editor_word_wrap" then return wrap end
+    return fallback
+  end
+  mLuaEditor, mCodeMinimap = view(), view()
+  local margin, config = 0, nil
+  mLuaEditor.lp.getMarginEnd = function() return margin end
+  mLuaEditor.lp.setMarginEnd = function(value) margin = value end
+  mCodeMinimap.lp.width = 52
+  mCodeMinimap.configure = function(value) config = value end
+  for _, method in ipairs({ "setScale", "setScaleListener", "attachToEditor", "detachEditor",
+      "scheduleCodeRefresh", "syncVisibleRangeFromEditor" }) do
+    mCodeMinimap[method] = function() end
+  end
+
+  local minimap = assert(loadfile(assets .. "mods/editor/EditorMinimap.lua"))()
+  minimap.setSpaceAvailable(true)
+  assert(margin == 0 and config.backgroundColor == 0, "default viewport keeps the transparent overlay")
+  wrap = true
+  minimap.refresh()
+  assert(margin == 52, "wrapped text must stay outside the interactive area")
+  mCodeMinimap.lp.width = 72
+  minimap.setSpaceAvailable(true)
+  assert(margin == 72, "resizing updates the inset without detaching the minimap")
+  file = nil
+  minimap.syncVisibility()
+  assert(margin == 0 and mCodeMinimap.visibility == 8, "closing the file removes the minimap and its inset")
+end
 print("ALL-PASS")

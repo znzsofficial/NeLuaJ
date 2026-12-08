@@ -27,7 +27,8 @@ local CATALOG = {
 }
 
 local DEFAULT_IDS = {
-  "save", "undo", "redo", "format",
+  "save", "backup", "format", "analysis_import", "api", "resource",
+  "search", "build", "create_project", "project_settings", "help",
 }
 
 local function catalogById()

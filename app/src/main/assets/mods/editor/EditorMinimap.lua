@@ -16,6 +16,18 @@ local function enabled()
     return value == true or value == "true" or value == 1
 end
 
+local function updateEditorInset(visible)
+    if not mLuaEditor then return end
+    local wrap = this.getSharedData("editor_word_wrap", false)
+    local params = mLuaEditor.getLayoutParams()
+    -- Wrapped text must end before the minimap’s interactive strip.
+    local inset = visible and (wrap == true or wrap == "true" or wrap == 1) and mCodeMinimap.getLayoutParams().width or 0
+    if params.getMarginEnd() ~= inset then
+        params.setMarginEnd(inset)
+        mLuaEditor.setLayoutParams(params)
+    end
+end
+
 local function canShow()
     return spaceAvailable and Session.current() ~= nil and mLuaEditor ~= nil and enabled()
 end
@@ -76,15 +88,15 @@ end
 
 function _M.refresh(full)
     if not mCodeMinimap then return end
-    if not canShow() then
+    local visible = canShow()
+    updateEditorInset(visible)
+    if not visible then
         mCodeMinimap.setVisibility(GONE)
-        if minimap_divider then minimap_divider.setVisibility(GONE) end
         if attached then mCodeMinimap.detachEditor() end
         attached = nil
         return
     end
     mCodeMinimap.setVisibility(VISIBLE)
-    if minimap_divider then minimap_divider.setVisibility(VISIBLE) end
     pcall(function()
         mCodeMinimap.setBackgroundColor(0)
         mCodeMinimap.setClickable(true)
@@ -105,7 +117,9 @@ function _M.refresh(full)
 end
 
 function _M.syncVisibility()
-    if canShow() ~= (attached ~= nil) then _M.refresh(true) end
+    if not mCodeMinimap then return end
+    local visible = canShow()
+    if visible ~= (attached ~= nil) then _M.refresh(true) else updateEditorInset(visible) end
 end
 
 function _M.setSpaceAvailable(value)

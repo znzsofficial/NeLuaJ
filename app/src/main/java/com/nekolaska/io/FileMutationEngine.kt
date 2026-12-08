@@ -1322,6 +1322,8 @@ object FileMutationEngine {
                 "error" to obj("code" to (if (e is Failure) e.code else "LEGACY_INVALID"), "message" to e.message)).toString()
         }
     }
+    fun editorSaveLimitBytes(): Int = MAX_BYTES
+
     fun saveText(token: String, path: String, text: String, expectedVersion: String): String {
         val local = if (token.isEmpty()) tryAcquire("editor") else token
         var published = false

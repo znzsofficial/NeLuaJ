@@ -14,8 +14,6 @@ local ScrollView = luajava.bindClass("android.widget.ScrollView")
 local Typeface = luajava.bindClass("android.graphics.Typeface")
 local WindowManager = luajava.bindClass("android.view.WindowManager")
 
-import "androidx.core.graphics.ColorUtils"
-
 local AgentChat = require("mods.agent.AgentChat")
 local ToolRegistry = require("mods.agent.ToolRegistry")
 local ProjectContext = require("mods.project.ProjectContext")
@@ -52,7 +50,7 @@ local GONE = 8
 local function messages()
   return Session.messages()
 end
-local dialog = nil
+local dialog, releasePanel
 local views = {}
 -- View ownership stays here; AgentTurn only publishes plain stream snapshots.
 local streamView = {}
@@ -104,8 +102,10 @@ end
 local function updateModelLabel()
   if not views.modelChip then return end
   local name = AgentChat.getCurrentModelName()
+  local description = name ~= "" and (S.ai_cd_switch_model .. ": " .. name) or S.ai_add_model
   views.modelChip.setText(name ~= "" and name or S.ai_add_model)
-  views.modelChip.setContentDescription((name ~= "" and (S.ai_cd_switch_model .. ": " .. name)) or S.ai_add_model)
+  views.modelChip.setContentDescription(description)
+  views.modelChip.setTooltipText(description)
 end
 
 local function currentProjectName()
@@ -254,29 +254,25 @@ updatePlanStrip = function()
   views.planStrip.setVisibility(VISIBLE)
 end
 
---- 编辑器上下文指示：显示发送时将附带的上下文摘要，点击预览/本次跳过。
---- buildContext 静默拼接当前文件内容——这里让它可见、可控。
+--- Show what the next turn will attach and let the user preview or skip it.
 local skipContext = false
 
-local function updateContextChip()
-  if not views.ctxChip then return end
-  local context = AgentChat.buildContext()
-  if context == "" then
+local function updateContextAction(context)
+  local button = views.contextAction
+  if not button then return end
+  if (context or AgentChat.buildContext()) == "" then
     skipContext = false
-    views.ctxChip.setVisibility(GONE)
+    button.setVisibility(GONE)
     return
   end
-  local thisFile = Bean and Bean.Path and Bean.Path.this_file or ""
-  local name = thisFile ~= "" and tostring(thisFile):gsub("^.*/", "") or S.ai_ctx_env
-  local label
-  if skipContext then
-    label = S.ai_ctx_skipped
-  else
-    label = S.ai_ctx_chip:format(name)
-  end
-  views.ctxChip.setText(label)
-  views.ctxChip.setContentDescription(label)
-  views.ctxChip.setVisibility(VISIBLE)
+  local path = tostring(Bean and Bean.Path and Bean.Path.this_file or "")
+  local name = path ~= "" and displayField(path:match("[^/]+$") or path) or S.ai_ctx_env
+  local label = skipContext and S.ai_ctx_skipped or S.ai_ctx_chip:format(name)
+  local description = skipContext and (label .. " · " .. name) or label
+  button.setText(label)
+  button.setTooltipText(description)
+  button.setContentDescription(description .. ". " .. S.ai_preview)
+  button.setVisibility(VISIBLE)
 end
 
 
@@ -302,8 +298,10 @@ local function updateComposer()
   views.btnSend.setEnabled(not active and not waiting and tostring(views.msgInput.text):find("%S") ~= nil)
   views.btnStop.setVisibility(active and VISIBLE or GONE)
   views.btnStop.setEnabled(active)
-  views.modelChip.setEnabled(not active and not waiting)
-  views.ctxChip.setEnabled(not active and not waiting)
+  local canAdjust = not active and not waiting
+  views.modelChip.setEnabled(canAdjust)
+  views.contextAction.setEnabled(canAdjust)
+  views.contextAction.setAlpha(canAdjust and 1 or 0.38)
 end
 
 local fmtTokens = TextUtil.fmtTokens
@@ -1007,26 +1005,32 @@ end
 
 saveHistory = function(updates)
   local projectPath = AgentChat.getCurrentProjectPath()
-  if not Session.canPersist(projectPath, updates) then return false end
+  local id, workset = Session.id(), messages()
+  local merged = {}
+  if type(updates) == "table" then
+    for key, value in pairs(updates) do merged[key] = value end
+  end
+  -- A failed whole-turn undo can be retried only against that same empty workset.
+  local pending = unsavedHistory
+  if #workset == 0 and pending and pending.emptyUndo and pending.messages == workset
+      and pending.id == id and pending.projectPath == projectPath then
+    merged.__allow_empty = true
+  end
+  if not Session.canPersist(projectPath, merged) then return false end
   -- 镜像同步会话级状态：任务计划与累计用量随每次落盘持久化，
   -- 与工具回合的状态提交合并为同一次写入
-  local merged = updates
-  if type(updates) ~= "table" or updates.todos == nil then
-    merged = {}
-    if type(updates) == "table" then
-      for key, value in pairs(updates) do merged[key] = value end
-    end
+  if merged.todos == nil then
     merged.todos = TodoManager.get() or {}
     merged.usage = Session.usageRecord()
   end
-  local id, workset = Session.id(), Session.messages()
   local ok, saved = pcall(AgentChat.saveConversation, id, workset, merged)
   if ok and saved then
     if unsavedHistory and unsavedHistory.messages == workset then unsavedHistory = nil end
     Session.syncHadMessages()
     return saved
   end
-  unsavedHistory = { id = id, projectPath = projectPath, messages = workset }
+  unsavedHistory = { id = id, projectPath = projectPath, messages = workset,
+    emptyUndo = #workset == 0 and merged.__allow_empty == true }
   return false
 end
 
@@ -1097,13 +1101,7 @@ loadHistory = function(resetTurnHistory)
   if not conv then
     Session.beginDraft(projectPath)
     TodoManager.set(nil)
-    if views.aiTitle then views.aiTitle.setText(S.ai_new_conv) end
-    if updateProjectLabel then updateProjectLabel() end
-    updatePlanStrip()
-    renderCards(true)
-    return 0
-  end
-  if not keepWorkset then
+  elseif not keepWorkset then
     Session.activate(conv, projectPath)
     -- 会话的任务计划随会话切换整体注入（空/缺失即清空）
     TodoManager.set(conv.todos)
@@ -1121,21 +1119,19 @@ loadHistory = function(resetTurnHistory)
     end
     Session.syncHadMessages()
   end
-  if views.aiTitle and conv then views.aiTitle.setText(convName(conv)) end
+  if views.aiTitle then views.aiTitle.setText(conv and convName(conv) or S.ai_new_conv) end
   updateProjectLabel()
+  updateContextAction()
   updatePlanStrip()
-  renderCards(not Session.loaded())
+  renderCards()
   return #messages()
 end
 
-renderCards = function(isDraft)
+renderCards = function()
   -- 重建气泡：统一由 RecyclerView 虚拟化 Adapter 数据驱动更新
   local welcomeData = nil
-  if #messages() == 0 then
-    welcomeData = {
-      title = isDraft and S.ai_new_conv or S.ai_welcome_title,
-      body = isDraft and S.ai_start_chat or S.ai_welcome_body,
-    }
+  if Session.loaded() and #messages() == 0 then
+    welcomeData = { title = S.ai_welcome_title, body = S.ai_welcome_body }
   end
   local cards = MessageItemFlattener.flatten(messages(), {
     activeStream = AgentTurn.activeStream(),
@@ -1146,6 +1142,11 @@ renderCards = function(isDraft)
     isToolError = isToolError,
   })
   currentVisualCards = cards
+  if views.messageFrame then
+    local visibility = #cards > 0 and VISIBLE or GONE
+    views.messageFrame.setVisibility(visibility)
+    views.composerDivider.setVisibility(visibility)
+  end
   if chatAdapter then
     chatAdapter.submitMessages(cards)
   end
@@ -1159,10 +1160,10 @@ end
 -- ─── 发送消息 ──
 
 local function dispatchUserTurn(text)
-  local context = not skipContext and AgentChat.buildContext() or ""
-  local request = context ~= "" and (context .. "\n\n用户问题: " .. text) or text
+  local context = not skipContext and AgentChat.buildContext() or nil
+  local request = context and context ~= "" and (context .. "\n\n用户问题: " .. text) or text
   skipContext, followLatest, composerNotice = false, true, nil
-  updateContextChip()
+  updateContextAction(context)
   AgentTurn.bumpGeneration()
   AgentTurn.send(false, request)
   refreshMessageList()
@@ -1300,7 +1301,6 @@ local function switchToConversation(conv)
   AgentTurn.invalidate()
   Session.beginSwitch(conv.id, AgentChat.getCurrentProjectPath())
   loadHistory(true)
-  updateContextChip()
   if views.msgInput then views.msgInput.setText("") end
   return true
 end
@@ -1322,8 +1322,8 @@ newConversation = function()
   if updateProjectLabel then updateProjectLabel() end
   updatePlanStrip()
   if views.msgInput then views.msgInput.setText("") end
-  updateContextChip()
-  renderCards(true)
+  updateContextAction()
+  renderCards()
   return true
 end
 
@@ -1377,9 +1377,11 @@ end
 
 function _M.show(startDraft)
   if startDraft and waitingForFile() then print(S.ai_file_result_pending); return false end
-  if dialog and dialog.isShowing() then
-    saveHistory()
-    dialog.dismiss()
+  if dialog then
+    local previous = dialog
+    -- Android queues the dismiss listener; release the old views before rebinding.
+    if releasePanel then releasePanel() end
+    previous.dismiss()
   end
 
   views = {}
@@ -1403,7 +1405,7 @@ function _M.show(startDraft)
   -- 初始化 RecyclerView 适配器（真机环境加载，单测环境自动降级）
   local detachScroll
   pcall(function()
-    if views.msgRecycler and not chatAdapter then
+    if views.msgRecycler then
       local RecyclerView = luajava.bindClass("androidx.recyclerview.widget.RecyclerView")
       local LinearLayoutManager = luajava.bindClass("androidx.recyclerview.widget.LinearLayoutManager")
       local AgentChatAdapter = luajava.bindClass("com.nekolaska.agent.adapter.AgentChatAdapter")
@@ -1568,7 +1570,7 @@ function _M.show(startDraft)
               radius = "16dp",
               CardElevation = 0,
               strokeWidth = "0dp",
-              CardBackgroundColor = ColorSurfaceContainerLow,
+               CardBackgroundColor = ColorUtil.surface.container,
               layout_width = "match",
               layout_height = "wrap",
               {
@@ -1645,7 +1647,7 @@ function _M.show(startDraft)
       window.getAttributes().gravity = 80  -- Gravity.BOTTOM
       window.setBackgroundDrawableResource(android.R.color.transparent)
       pcall(function()
-        local nav = ColorUtil.surface.main
+        local nav = ColorSurfaceContainerLow
         window.setNavigationBarColor(nav)
         -- 底栏露在 Activity 窗口上，对话打开时跟输入区同一色。
         local host = activity.getWindow()
@@ -1660,20 +1662,21 @@ function _M.show(startDraft)
   end)
 
   -- 关闭面板只保存会话，不取消后台请求；停止按钮和上下文切换负责取消。
-  dialog.setOnDismissListener(function()
-    if detachScroll then pcall(detachScroll) end
+  releasePanel = function()
     if dialog ~= panel then return end
+    if detachScroll then pcall(detachScroll) end
     saveHistory()
     streamView = {}
     chatAdapter = nil
     views = {}
-    dialog = nil
+    dialog, releasePanel = nil, nil
     if savedNav ~= nil then
       pcall(function()
         activity.getWindow().setNavigationBarColor(savedNav)
       end)
     end
-  end)
+  end
+  panel.setOnDismissListener(releasePanel)
 
   if views.btnSend then
     views.btnSend.onClick = function() sendMessage() end
@@ -1722,16 +1725,18 @@ function _M.show(startDraft)
   end
 
   -- 上下文指示点击：预览本次将附带的内容，并可在“附带/跳过”间切换
-  if views.ctxChip then
-    views.ctxChip.onClick = function()
+  if views.contextAction then
+    views.contextAction.onClick = function()
       local context = AgentChat.buildContext()
-      if context == "" then return end
+      if context == "" then updateContextAction(context); return end
+      local wasSkipped, workset = skipContext, messages()
       MaterialAlertDialogBuilder(activity)
-        .setTitle(S.ai_ctx_preview_title)
+        .setTitle(wasSkipped and S.ai_ctx_skipped or S.ai_ctx_preview_title)
         .setMessage(context)
-        .setPositiveButton(skipContext and S.ai_ctx_resume or S.ai_ctx_skip, function()
-          skipContext = not skipContext
-          updateContextChip()
+        .setPositiveButton(wasSkipped and S.ai_ctx_resume or S.ai_ctx_skip, function()
+          if dialog ~= panel or not panel.isShowing() or messages() ~= workset then return end
+          skipContext = not wasSkipped
+          updateContextAction()
         end)
         .setNegativeButton(S.ai_close, nil)
         .show()
@@ -1747,9 +1752,7 @@ function _M.show(startDraft)
 
   -- 标题栏关闭/收起按钮
   if views.btnClose then
-    views.btnClose.onClick = function()
-      if dialog then dialog.dismiss() end
-    end
+    views.btnClose.onClick = function() panel.dismiss() end
   end
 
   -- 标题点击切换会话
@@ -1787,17 +1790,15 @@ function _M.show(startDraft)
     local keepWorkset = AgentTurn.isActive() or AgentTurn.hasPendingFileResult()
     loadHistory(not keepWorkset)
   end
-  updateContextChip()
-
-  dialog.setOnShowListener(function()
-    expandSheet(dialog, content)
+  panel.setOnShowListener(function()
+    if dialog == panel and panel.isShowing() then expandSheet(panel, content) end
   end)
-  dialog.show()
-  expandSheet(dialog, content)
+  panel.show()
+  expandSheet(panel, content)
   updateComposer()
   AgentTurn.rerenderStream()
 
-  return dialog
+  return panel
 end
 
 function _M.onBeforeProjectChange()
@@ -1811,10 +1812,6 @@ function _M.refreshProjectContext()
   Session.reset()
   if not dialog or not dialog.isShowing() then return end
   loadHistory(true)
-  local conv = AgentChat.getCurrentConv()
-  if views.aiTitle then views.aiTitle.setText(conv and convName(conv) or S.ai_new_conv) end
-  updateProjectLabel()
-  updateContextChip()
   if views.msgInput then views.msgInput.setText("") end
 end
 

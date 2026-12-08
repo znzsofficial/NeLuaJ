@@ -330,8 +330,10 @@ assert(populatedHelp.children[1] == docList, "Home must keep its existing saved-
 assert(docList.node.paddingLeft == "20dp")
 local docs, docLayout = docList.adapter.data, docList.adapter.layout
 assert(#docs == 3 and docs[1].section.visibility == 0 and docs[2].section.visibility == 8 and docs[3].section.text == "Code")
-assert(docLayout[3].minHeight == "64dp" and docLayout[3].backgroundResource == 73)
-assert(docLayout[3][3].maxLines == 2, "help descriptions retain their two-line space")
+local docCard = docLayout[3]
+assert(docCard.minHeight == "72dp" and docCard.radius == "16dp" and docLayout.layout_marginBottom == "12dp",
+  "help articles keep their rounded card and row spacing")
+assert(docCard[2][3].maxLines == 2, "help descriptions retain their two-line space")
 local shellInflations = helpInflations
 local search = findView(populatedHelp, "docSearch")
 local categories = findView(populatedHelp, "categories")

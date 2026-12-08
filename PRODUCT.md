@@ -10,4 +10,4 @@ Lua / Android hobbyists and plugin authors who need a local IDE with project man
 product
 
 ## Brand notes
-Material 3 Dynamic Color via theme seed; restrained accent; system-adjacent tool UI rather than marketing brand.
+Material 3 Expressive with Dynamic Color via the theme seed; restrained accent; system-adjacent tool UI rather than marketing brand. Use the last shipped NeLuaJ+ and Builder as the visual baseline during workflow changes: keep their rounded Material cards, tonal grouping, and recognizable toolbar icons. Use the Material vertical overflow icon for row actions. Compare rendered screens against that baseline before release, including narrow windows and dark mode.

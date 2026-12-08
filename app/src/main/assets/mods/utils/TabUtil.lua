@@ -57,7 +57,7 @@ local function updateLabels()
             end
         end
     end
-    if editorTabRow then editorTabRow.setVisibility(next(tabTable) and 0 or 8) end
+    mTab.setVisibility(next(tabTable) and 0 or 8)
     local EditorUtil = package.loaded["mods.utils.EditorUtil"]
     if EditorUtil and EditorUtil.refreshTabTitle then EditorUtil.refreshTabTitle() end
     local Init = package.loaded["activities.main.Init"]

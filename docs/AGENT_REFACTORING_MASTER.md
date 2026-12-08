@@ -204,7 +204,14 @@ Builder Debug 构建与 24 项定向 JVM 回归通过：签名身份稳定、工
 
 ### 本地 APK
 
-**2026-12-08 正式签名 Release**：
+**74／1.3.2 修正版 Release**（包含 [MD3 Expressive 和工作台功能回归修复](./HOME_VALIDATION.md#2026-12-08-工作台功能回归复查)）：
+
+- **NeLuaJ+ 74**：`app/build/outputs/apk/release-signed/app-74-2026-12-08_23_03_00.APK`，版本名 `74_20261208_2303`，SHA-256 `7bbfe8aca4000300a5e914d94797c24a3f0468222c06aa0380b0578486ec254e`。
+- **Builder 1.3.2**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-08_23_03_40-1.3.2.APK`，版本码 `13`，SHA-256 `ebe3ff14222c5efa4e47e05d019143a8d125192280d484db8e19c17b8007e745`。
+
+两份修正版沿用下列同版本初版的分发证书，已核对 APK 清单和 V2 签名。本体中 34 个修改或新增的随包文件均与源码逐字节一致。Android 14 AVD 上从同版本初版覆盖安装，文件访问授权保留，两端主界面正常打开。
+
+**2026-12-08 的 74／1.3.2 初版 Release**：
 
 - **NeLuaJ+ 74**：`app/build/outputs/apk/release-signed/app-74-2026-12-08_19_52_55.APK`，版本名 `74_20261208_1952`，SHA-256 `c856b9383a9d4f6c06a30b047cb0b2e472d9099013e8e3bc784d0bc7a4584d89`。
 - **Builder 1.3.2**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-08_19_55_20-1.3.2.APK`，版本码 `13`，SHA-256 `c4f524c8584d22820b5486b7aa015d4cc2cbe6cfdad3255bf65fa6512f5fcb69`。

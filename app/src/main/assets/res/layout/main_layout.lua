@@ -235,35 +235,14 @@ return {
         },
       },
       {
-        LinearLayout,
-        id = "editorTabRow",
+        TabLayout,
+        id = "mTab",
         layout_width = "match",
-        layout_height = "wrap",
-        gravity = "center_vertical",
+        layout_height = "48dp",
+        TabMode = 0,
+        BackgroundColor = ColorBackground,
+        Elevation = "0dp",
         visibility = 8,
-        {
-          TabLayout,
-          id = "mTab",
-          layout_height = "48dp",
-          layout_width = "0dp",
-          layout_weight = 1,
-          TabMode = 0,
-          BackgroundColor = ColorBackground,
-          Elevation = "0dp",
-        },
-        {
-          MaterialTextView,
-          id = "editor_save_state",
-          layout_width = "wrap",
-          layout_height = "wrap",
-          layout_marginStart = "4dp",
-          layout_marginEnd = "12dp",
-          maxWidth = "104dp",
-          maxLines = 2,
-          ellipsize = "end",
-          textSize = "12sp",
-          visibility = 8,
-        },
       },
       {
         MaterialDivider,
@@ -305,72 +284,60 @@ return {
             },
           },
           {
-            LinearLayout,
+            FrameLayout,
             layout_width = "match",
             layout_height = "0dp",
             layout_weight = 1,
             {
-              FrameLayout,
-              layout_width = "0dp",
+              EnhancedLuaEditor,
               layout_height = "match",
-              layout_weight = 1,
-              {
-                EnhancedLuaEditor;
-                layout_height = "fill";
-                layout_width = "fill";
-                id = "mLuaEditor";
-              };
-              {
-                LinearLayout;
-                id = "editor_empty_state";
-                layout_width = "match";
-                layout_height = "match";
-                orientation = "vertical";
-                gravity = "center";
-                backgroundColor = ColorBackground;
-                padding = "24dp";
-                {
-                  MaterialTextView,
-                  id = "editor_empty_title";
-                  layout_width = "wrap",
-                  layout_height = "wrap",
-                  text = res.string.no_file,
-                  textSize = "18sp",
-                  textColor = ColorOnSurface,
-                  gravity = "center",
-                };
-                {
-                  MaterialTextView,
-                  id = "editor_empty_hint";
-                  layout_width = "wrap",
-                  layout_height = "wrap",
-                  text = res.string.no_file_hint,
-                  textSize = "14sp",
-                  textColor = ColorOnSurfaceVar,
-                  gravity = "center",
-                  layout_marginTop = "8dp",
-                  layout_marginBottom = "16dp",
-                };
-                {
-                  MaterialButton,
-                  id = "open_drawer_btn";
-                  layout_width = "wrap";
-                  layout_height = "wrap";
-                  text = res.string.open_file_drawer,
-                };
-              };
-            };
+              layout_width = "match",
+              id = "mLuaEditor",
+            },
             {
-              MaterialDivider,
-              layout_width = "1dp",
-              layout_height = "fill",
-              id = "minimap_divider",
-              visibility = 8,
+              LinearLayout,
+              id = "editor_empty_state",
+              layout_width = "match",
+              layout_height = "match",
+              orientation = "vertical",
+              gravity = "center",
+              backgroundColor = ColorBackground,
+              padding = "24dp",
+              {
+                MaterialTextView,
+                id = "editor_empty_title",
+                layout_width = "wrap",
+                layout_height = "wrap",
+                text = res.string.no_file,
+                textSize = "18sp",
+                textColor = ColorOnSurface,
+                gravity = "center",
+              },
+              {
+                MaterialTextView,
+                id = "editor_empty_hint",
+                layout_width = "wrap",
+                layout_height = "wrap",
+                text = res.string.no_file_hint,
+                textSize = "14sp",
+                textColor = ColorOnSurfaceVar,
+                gravity = "center",
+                layout_marginTop = "8dp",
+                layout_marginBottom = "16dp",
+              },
+              {
+                MaterialButton,
+                id = "open_drawer_btn",
+                layout_width = "wrap",
+                layout_height = "wrap",
+                text = res.string.open_file_drawer,
+              },
             },
             {
               LuaCodeMinimapView,
               layout_width = "52dp",
-              layout_height = "fill",
+              layout_height = "match",
+              layout_gravity = "end",
               id = "mCodeMinimap",
               visibility = 8,
             };

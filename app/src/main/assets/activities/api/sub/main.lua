@@ -1,9 +1,9 @@
 require "mods.bootstrap"
 import "android.content.ClipData"
 import "android.content.Context"
+import "android.graphics.Rect"
 import "android.graphics.drawable.ColorDrawable"
 import "android.view.View"
-import "android.widget.ArrayAdapter"
 import "android.widget.ImageView"
 import "android.widget.LinearLayout"
 import "android.widget.ScrollView"
@@ -14,7 +14,9 @@ import "com.google.android.material.snackbar.Snackbar"
 import "com.google.android.material.textview.MaterialTextView"
 import "activities.api.sub.util"
 
-local name = tostring(... or "")
+local Lookup = require "mods.ui.LookupStyle"
+local classArgument, returnsToIndex = ...
+local name = tostring(classArgument or "")
 local S, colors = res.string, this.themeUtil
 this.setTheme(R.style.Theme_NeLuaJ_Material3_DynamicColors)
 this.dynamicColor()
@@ -58,16 +60,34 @@ end
 
 local function splitMember(raw, category)
   if category == "hh" or category == "aa" or category == "dd" then return "", raw end
-  local modifier, body = raw:match("^(.* )(%S+)$")
+  local modifier, body = raw:match("^(.*) (%S+)$")
   if not body then return "", raw end
-  if category == "bb" or category == "cc" then
-    local simple = targetClass.getSimpleName()
-    local owner = body:find(simple, 1, true)
-    if owner then body = body:sub(owner) end
+  if category == "bb" then
+    body = body:match("([^.$()]+%b())$") or body
   elseif category == "ee" then
     body = body:match("[^.]+$") or body
   end
   return modifier, body
+end
+
+local function shortType(qualified)
+  local base, varargs = qualified:match("^(.-)(%.%.%.)$")
+  base = base or qualified
+  return (base:match("[^.]+$") or base):gsub("%$", ".") .. (varargs or "")
+end
+
+local className = tostring(targetClass.getName())
+local function methodText(body, modifiers, qualified)
+  local owner, member, parameters = body:match("^([^()]+)%.([^().]+)%(([^()]*)%)$")
+  if not owner then return body, modifiers end
+  if not qualified then
+    parameters = parameters:gsub("[^,]+", shortType)
+    modifiers = modifiers:gsub("%S+$", shortType)
+  end
+  if owner ~= className then
+    modifiers = modifiers .. " · " .. (qualified and owner or shortType(owner))
+  end
+  return member .. "(" .. parameters:gsub(",", ", ") .. ")", modifiers
 end
 
 local function sortedKeys(keys)
@@ -77,11 +97,26 @@ local function sortedKeys(keys)
   return result
 end
 
-local methodKinds = {}
+local methodKinds, methodRows, methodTitles = {}, {}, {}
 for _, raw in ipairs(classInfo.cc) do
-  local modifiers = splitMember(raw, "cc")
-  modifiers = modifiers:gsub("^public%s+", ""):match("^%s*(.-)%s*$")
-  if modifiers ~= "" then methodKinds[modifiers] = true end
+  local modifiers, body = splitMember(raw, "cc")
+  local label = modifiers:gsub("^public%s+", ""):match("^%s*(.-)%s*$")
+  if label ~= "" then methodKinds[label] = true end
+  local title, metadata = methodText(body, modifiers)
+  methodRows[raw] = { title = title, metadata = metadata, filter = label }
+  local previous = methodTitles[title]
+  if previous == nil then
+    methodTitles[title] = raw
+  elseif previous ~= raw then
+    methodTitles[title] = false
+  end
+end
+-- Keep qualifiers when different signatures would display the same shortened title.
+for raw, entry in pairs(methodRows) do
+  if methodTitles[entry.title] == false then
+    local modifiers, body = splitMember(raw, "cc")
+    entry.title, entry.metadata = methodText(body, modifiers, true)
+  end
 end
 local methodChoices = sortedKeys(methodKinds)
 table.insert(methodChoices, 1, S.api_all_methods)
@@ -92,20 +127,11 @@ for _, nested in luajava.iterate(android.R.getClasses()) do
 end
 local resourceChoices = sortedKeys(resourceNames)
 
-local function setChoices(spinner, items)
-  local adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_item)
-  for _, item in ipairs(items) do adapter.add(item) end
-  adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-  spinner.setAdapter(adapter)
-end
-setChoices(views.spc, methodChoices)
-setChoices(views.sph, resourceChoices)
-
-local item = { LinearLayout, orientation = "vertical", layout_height = "wrap", layout_width = "match",
+local item = { LinearLayout, orientation = "vertical", gravity = "center_vertical", layout_height = "wrap", layout_width = "match",
   minHeight = "48dp", paddingStart = "16dp", paddingEnd = "16dp", paddingTop = "8dp", paddingBottom = "8dp",
-  { MaterialTextView, id = "memberBody", layout_width = "match", layout_height = "wrap", textSize = "15sp",
+  { MaterialTextView, id = "memberBody", layout_width = "match", layout_height = "wrap", textSize = "16sp",
     textColor = "?attr/colorOnSurface" },
-  { MaterialTextView, id = "memberModifier", layout_width = "match", layout_height = "wrap", textSize = "13sp",
+  { MaterialTextView, id = "memberMetadata", layout_width = "match", layout_height = "wrap", textSize = "12sp",
     textColor = "?attr/colorOnSurfaceVariant" },
 }
 
@@ -132,20 +158,30 @@ local function render()
   end
   local methodFilter = selected == "cc" and methodPosition > 1 and methodChoices[methodPosition] or nil
   displayed = {}
-  local members = selected == "hh" and resourceMembers() or classInfo[selected]
+  local members = selected == "hh" and resourceMembers() or classInfo[selected] or {}
   for _, raw in ipairs(members) do
-    local modifiers, body = splitMember(raw, selected)
-    local label = modifiers:gsub("^public%s+", ""):match("^%s*(.-)%s*$")
-    if (not methodFilter or label == methodFilter)
-        and (query == "" or raw:lower():find(query, 1, true) or body:lower():find(query, 1, true)) then
-      displayed[#displayed + 1] = { raw = raw, body = body, modifiers = modifiers }
+    local method = selected == "cc" and methodRows[raw]
+    local metadata, body
+    if method then
+      metadata, body = method.metadata, method.title
+    else
+      metadata, body = splitMember(raw, selected)
+    end
+    if (not methodFilter or method.filter == methodFilter)
+        and (query == "" or raw:lower():find(query, 1, true) or body:lower():find(query, 1, true)
+          or (method and metadata:lower():find(query, 1, true))) then
+      displayed[#displayed + 1] = { raw = raw, body = body, metadata = metadata }
     end
   end
-  table.sort(displayed, function(a, b) return a.body:lower() < b.body:lower() end)
+  table.sort(displayed, function(a, b)
+    local first, second = a.body:lower(), b.body:lower()
+    if first == second then return a.raw < b.raw end
+    return first < second
+  end)
   local rows = {}
   for i, entry in ipairs(displayed) do
     rows[i] = { memberBody = entry.body,
-      memberModifier = { text = entry.modifiers, visibility = entry.modifiers == "" and View.GONE or View.VISIBLE } }
+      memberMetadata = { text = entry.metadata, visibility = entry.metadata == "" and View.GONE or View.VISIBLE } }
   end
   views.li.setAdapter(LuaAdapter(activity, rows, item))
   views.status.setText(#rows > 0 and S.lookup_item_count:format(#rows)
@@ -155,8 +191,21 @@ end
 local function selectCategory(key)
   selected = key
   for _, category in ipairs(categories) do views[category].setChecked(category == key) end
-  views.spc.setVisibility(key == "cc" and #methodChoices > 1 and View.VISIBLE or View.GONE)
-  views.sph.setVisibility(key == "hh" and #resourceChoices > 1 and View.VISIBLE or View.GONE)
+  views.methodFilter.setVisibility(key == "cc" and #methodChoices > 1 and View.VISIBLE or View.GONE)
+  views.resourceFilter.setVisibility(key == "hh" and #resourceChoices > 1 and View.VISIBLE or View.GONE)
+  if key == "cc" then
+    local choice = methodChoices[methodPosition]
+    views.methodFilter.setText(choice)
+    views.methodFilter.setContentDescription(S.api_method_filter .. ": " .. choice)
+  elseif key == "hh" then
+    views.resourceFilter.setText(S.resource_type .. ": " .. resourceChoices[resourcePosition])
+  end
+  local chip = views[key]
+  chip.post(function()
+    if selected == key and chip.isAttachedToWindow() then
+      chip.requestRectangleOnScreen(Rect(0, 0, chip.getWidth(), chip.getHeight()), true)
+    end
+  end)
   render()
 end
 
@@ -166,15 +215,19 @@ for _, key in ipairs(categories) do
   views[key].onClick = function() selectCategory(key) end
   if available and not selected then selected = key end
 end
-views.ed.addTextChangedListener { onTextChanged = render }
-views.spc.setOnItemSelectedListener { onItemSelected = function(_, _, index)
-  methodPosition = index + 1
-  if selected == "cc" then render() end
-end }
-views.sph.setOnItemSelectedListener { onItemSelected = function(_, _, index)
-  resourcePosition = index + 1
-  if selected == "hh" then render() end
-end }
+Lookup.bindSearch(views.ed, views.clearQuery, render)
+views.methodFilter.onClick = function()
+  Lookup.choose(S.api_method_filter, methodChoices, methodPosition, function(index)
+    methodPosition = index
+    selectCategory("cc")
+  end)
+end
+views.resourceFilter.onClick = function()
+  Lookup.choose(S.resource_type, resourceChoices, resourcePosition, function(index)
+    resourcePosition = index
+    selectCategory("hh")
+  end)
+end
 
 local detailLayout = { ScrollView, layout_width = "match", layout_height = "wrap",
   { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "24dp",
@@ -254,11 +307,15 @@ views.li.onItemClick = function(_, _, position)
       local first, last = preview.detail.getSelectionStart(), preview.detail.getSelectionEnd()
       if first > last then first, last = last, first end
       if first < 0 or first == last then feedback = S.api_select_query_text return end
-      local selectedText = tostring(preview.detail.getText().subSequence(first, last))
-      if pcall(bindClass, selectedText) then
+      local selectedText = tostring(preview.detail.getText().subSequence(first, last)):match("^%s*(.-)%s*$")
+      if selectedText == "" then feedback = S.api_select_query_text return end
+      local found, class = pcall(bindClass, selectedText)
+      if found and class then
         activity.newActivity(activity.getLuaPath("activities/api/sub/main"), { selectedText })
-      else
+      elseif returnsToIndex == true then
         activity.result({ selectedText })
+      else
+        require("mods.utils.ActivityUtil").open("api", false, selectedText)
       end
     end)
   else

@@ -435,8 +435,10 @@ function onCreateOptionsMenu(menu)
 
   local run = menu.add(res.string.run_code)
   run.setShowAsAction(SHOW_AS_ACTION_ALWAYS)
-  Init.bindToolbarRun(run)
-  addAction(menu, res.string.search, icon("search"), Actions.showSearchBar, SHOW_AS_ACTION_ALWAYS)
+  Init.bindToolbarRun(run, icon("play"))
+  addAction(menu, res.string.undo, icon("undo"), Actions.undo, SHOW_AS_ACTION_ALWAYS)
+  addAction(menu, res.string.redo, icon("redo"), Actions.redo, SHOW_AS_ACTION_ALWAYS)
+  addAction(menu, res.string.search, icon("search"), Actions.showSearchBar, SHOW_AS_ACTION_IF_ROOM)
   addAction(menu, res.string.ai_chat, icon("ic_agent_notify"), Actions.openAiChat, SHOW_AS_ACTION_IF_ROOM)
 
   -- 分组子菜单
@@ -446,8 +448,6 @@ function onCreateOptionsMenu(menu)
   addItem(fileMenu, res.string.ai_restore_draft, Actions.restoreExternalDraftCurrentFile, nil, icon("undo"))
 
   local codeMenu = menu.addSubMenu(res.string.code .. "…")
-  addItem(codeMenu, res.string.undo, Actions.undo, nil, icon("undo"))
-  addItem(codeMenu, res.string.redo, Actions.redo, nil, icon("redo"))
   addItem(codeMenu, res.string.format, Actions.formatCode, nil, icon("format"))
   addItem(codeMenu, res.string.block_comment, Actions.toggleBlockComment, nil, icon("comment"))
   addItem(codeMenu, res.string.check_error, Actions.checkError, nil, icon("bug_report"))

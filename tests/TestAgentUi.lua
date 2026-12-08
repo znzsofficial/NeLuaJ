@@ -50,6 +50,8 @@ local function widget()
       return function(value) assert(type(value) == "number"); v.visibility = value end
     elseif key == "setText" then
       return function(text) v.text = text; return v end
+    elseif key == "setContentDescription" then
+      return function(description) v.contentDescription = description end
     elseif key == "setEnabled" then
       return function(enabled) assert(type(enabled) == "boolean"); v.enabled = enabled end
     elseif key == "setError" then
@@ -74,6 +76,7 @@ local function bindClass(name)
       BUTTON_POSITIVE = -1, valueOf = function(x) return x end,
       LayoutParams = function() return {} end,
       MONOSPACE = "monospace",
+      ICON_GRAVITY_END = 3,
       getItemCount = function() return 0 end,
       override = function(methods)
         assert(name == "androidx.recyclerview.widget.RecyclerView$OnScrollListener")
@@ -790,12 +793,18 @@ do
   env.res.layout = { ai_chat_panel = assert(loadfile(assets .. "res/layout/ai_chat_panel.lua"))() }
   agent.getCurrentModelName = function() return "Test model" end
   selected = { id = nextConv.id, name = nextConv.name, messages = history }
-  agent.buildContext = function() return "" end
+  local filename = "documentation-preview-with-a-long-名前.lua"
+  local oldFile = env.Bean.Path.this_file
+  env.Bean.Path.this_file = project .. "/" .. filename
+  local context = "Current file: " .. env.Bean.Path.this_file
+  local S = env.res.string
+  S.ai_ctx_chip = "Context: %s"
+  agent.buildContext = function() return context end
   agent.hasApiKey = function() return true end
   turn.hasPendingFileResult = function() return false end
   turn.rerenderStream = function() end
   local panelIndex = #layouts + 1
-  chat.show()
+  local panel = chat.show()
   local input = assert(layouts[panelIndex].msgInput)
   assert(input.layoutNode.inputType:find("textMultiLine", 1, true))
   assert(input.layoutNode.singleLine ~= true and input.maxLines == 4)
@@ -818,6 +827,95 @@ do
   assert(rawget(recycler, "pendingScroll") and panelViews.btnJumpLatest.visibility == 8)
   print("PASS native scroll wiring follows the last row only while the user is at the end")
   print("PASS chat panel applies the four-line cap after inflating a multiline input")
+
+  local attachment = panelViews.contextAction
+  local attachedLabel = S.ai_ctx_chip:format(filename)
+  assert(attachment.layoutNode.styleAttr == "?attr/borderlessButtonStyle" and attachment.layoutNode.layout_width == "match")
+  assert(attachment.layoutNode.singleLine and attachment.layoutNode.ellipsize == "middle")
+  assert(attachment.text == attachedLabel and attachment.contentDescription:find(filename, 1, true))
+  attachment.onClick()
+  local skipPreview = dialogs[#dialogs]
+  assert(skipPreview.title == S.ai_ctx_preview_title and skipPreview.message == context)
+  assert(skipPreview.positiveLabel == S.ai_ctx_skip)
+  skipPreview.onPositive()
+  assert(attachment.text == S.ai_ctx_skipped)
+  assert(attachment.contentDescription == attachment.text .. " · " .. filename .. ". " .. S.ai_preview)
+  attachment.onClick()
+  local preview = dialogs[#dialogs]
+  assert(preview.title == S.ai_ctx_skipped and preview.positiveLabel == S.ai_ctx_resume)
+  print("PASS context announces the complete filename and previews the correct attachment state")
+
+  turn.invalidate = function() end
+  -- Android removes the old window before delivering its OnDismissListener.
+  panel.dismiss = function() panel.isDismissed = true end
+  local draftIndex = #layouts + 1
+  local replacement = chat.show(true)
+  local draft = layouts[draftIndex]
+  assert(draft.msgRecycler.adapter and draft.msgRecycler.adapter ~= recycler.adapter)
+  assert(draft.contextAction.text == attachedLabel and draft.messageFrame.visibility == 8)
+  assert(draft.composerDivider.visibility == 8 and draft.msgRecycler.adapter.getItemCount() == 0)
+  assert(rawget(recycler, "drawListener") == nil)
+  panel.onDismiss()
+  assert(replacement.isShowing() and turnConfig.refreshMessageList())
+  skipPreview.onPositive()
+  assert(draft.contextAction.text == attachedLabel, "a preview from the previous panel changed the draft")
+  print("PASS a queued dismiss cannot leave the replacement draft without its own transcript")
+
+  local requests = {}
+  agent.createConversation = function() return { id = "draft", messages = {} } end
+  agent.selectSkill = function() end
+  turn.bumpGeneration = function() end
+  turn.send = function(isContinue, request)
+    assert(not isContinue)
+    requests[#requests + 1] = request
+  end
+  draft.contextAction.onClick()
+  dialogs[#dialogs].onPositive()
+  draft.msgInput.setText("Without attachment")
+  draft.btnSend.onClick()
+  assert(requests[1] == "Without attachment" and draft.contextAction.text == attachedLabel)
+  assert(draft.messageFrame.visibility == 0 and draft.composerDivider.visibility == 0)
+  draft.msgInput.setText("With attachment")
+  draft.btnSend.onClick()
+  assert(requests[2]:find(context, 1, true) == 1 and session.messages()[2].content == "With attachment")
+  context = ""
+  draft.contextAction.onClick()
+  assert(draft.contextAction.visibility == 8, "unavailable editor context must hide the action")
+  replacement.dismiss()
+  env.Bean.Path.this_file = oldFile
+  print("PASS context suppression is consumed by one dispatched turn")
+
+  selected = { id = "undo", name = "Only turn", messages = {
+    { role = "user", content = "Question" }, { role = "assistant", content = "Answer" },
+  } }
+  agent.getCurrentConv = function()
+    return { id = selected.id, name = selected.name, messages = { table.unpack(selected.messages) } }
+  end
+  agent.createConversation = function() error("an empty draft must not create a conversation") end
+  local undoPanel = chat.show()
+  local commands = upvalue(layouts[#layouts].btnCommands.onClick, "showCommandMenu")
+  local undoTurn = upvalue(commands, "undoLastTurn")
+  local startDraft = captured["mods.agent.ConvUi"].onNew
+  local writes, storageReady = {}, false
+  agent.saveConversation = function(id, workset, updates)
+    local explicitUndo = id == selected.id and #workset == 0 and updates.__allow_empty == true
+    writes[#writes + 1] = explicitUndo
+    if not storageReady or not explicitUndo then return false end
+    selected.messages = {}
+    return true
+  end
+  assert(undoTurn() and #session.messages() == 0 and #writes == 1 and writes[1])
+  local emptied = session.messages()
+  session.setMessages({})
+  assert(not chat.saveCurrentConversation() and #writes == 1, "undo permission leaked to another workset")
+  session.setMessages(emptied)
+  assert(not startDraft() and session.id() == selected.id and #selected.messages == 2)
+  assert(#writes == 2 and writes[2])
+  storageReady = true
+  assert(startDraft() and #writes == 3 and writes[3] and #selected.messages == 0 and not session.loaded())
+  assert(not chat.saveCurrentConversation() and #writes == 3, "a fresh draft must not be saved")
+  undoPanel.dismiss()
+  print("PASS a failed last-turn undo can be retried before starting a draft")
 end
 
 -- 验证 ConvUi 会话管理器的置顶常驻新建按钮、独立滚动列表与空状态

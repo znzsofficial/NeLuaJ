@@ -94,6 +94,9 @@ package.loaded["activities.main.TabletMode"]={isLargeScreen=function()return fal
 local FunctionBarConfig = assert(loadfile(assets .. "mods/utils/FunctionBarConfig.lua"))()
 package.loaded["mods.utils.FunctionBarConfig"] = FunctionBarConfig
 assert(FunctionBarConfig.parseIds("java_editor") == nil, "a retired-only configuration must use the defaults")
+assert(table.concat(FunctionBarConfig.getDefaultIds(), ",") ==
+  "save,backup,format,analysis_import,api,resource,search,build,create_project,project_settings,help",
+  "default toolbar keeps the established editor and project shortcuts")
 saved.function_bar = "save\njava_editor\nredo\nbackup"
 saved.function_tab_text_size, saved.symbol_bar_text_size = "5", 20
 loadlayout(assert(loadfile(assets.."res/layout/setting_layout.lua"))())

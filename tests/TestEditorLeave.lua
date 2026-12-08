@@ -64,7 +64,7 @@ print("PASS actual LeaveGuard success, failure, cancel, stale callbacks and expl
 local noop = function() end
 -- MCP lifecycle is a separate native boundary from the leave/save guard.
 package.loaded["mods.mcp.EditorBridge"] = { register = noop, unregister = noop, dispatch = noop }
-res = { string = setmetatable({}, { __index = function(_, k) return k end }), drawable = function() end }
+res = { string = setmetatable({}, { __index = function(_, k) return k end }), drawable = function(name) return name end }
 android = { R = { string = { cancel = "cancel" }, id = { home = 1 } } }
 GravityCompat = { START = 1 }
 local dialogs, back, finished, saves, saveResult, buffer, drawerOpen, searchVisible
@@ -92,7 +92,8 @@ local editor = {
   end,
 }
 local actions = { hideSearchBar = function() searchVisible = false end }
-local init = { Actions = actions, VISIBLE = 0, bindToolbarRun = noop, isTabletMode = function() return false end }
+local init = { Actions = actions, VISIBLE = 0, bindToolbarRun = function(item, icon) item.icon = icon end,
+  isTabletMode = function() return false end }
 package.loaded.environment = true
 package.loaded["activities.main.Init"] = init
 package.loaded["mods.utils.AppInit"] = {}
@@ -141,12 +142,18 @@ start(false)
 local menuActions = {}
 local function menu()
   return { addSubMenu = menu, add = function(title)
-    local item = { setIcon = noop, setShowAsAction = noop }
+    local item = {}
+    item.setIcon = function(icon) item.icon = icon end
+    item.setShowAsAction = function(flags) item.flags = flags end
     menuActions[title] = item
     return item
   end }
 end
 assert(onCreateOptionsMenu(menu()))
+for title, icon in pairs({ run_code = "play", undo = "undo", redo = "redo" }) do
+  assert(menuActions[title].flags == 2 and menuActions[title].icon == icon, title .. " must stay in the top toolbar")
+end
+assert(menuActions.search.flags == 1, "search can move to overflow to keep the primary icons visible")
 menuActions.exit.onMenuItemClick()
 assert(finished == 0 and saves == 1 and #dialogs == 1, "menu exit must use the same guard")
 saveResult = "same"

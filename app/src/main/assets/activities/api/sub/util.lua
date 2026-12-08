@@ -53,7 +53,8 @@ function assignClass(str)
             str = str:sub(1, a)
         end
 
-        if not str:find("Object%.") then
+        local owner = str:match("%s([^%s(]+)%.[^.%s(]+%(")
+        if owner ~= "java.lang.Object" then
             insert(eee.cc, str)
         end
 

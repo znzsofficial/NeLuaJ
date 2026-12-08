@@ -12,6 +12,7 @@ import "com.google.android.material.snackbar.Snackbar"
 import "android.widget.ArrayAdapter"
 
 this.dynamicColor()
+local Lookup = require "mods.ui.LookupStyle"
 local res = res
 local table = table
 local insert = table.insert
@@ -34,6 +35,24 @@ require("mods.utils.SystemBars").apply(
   activity.getWindow(),
   ColorUtil.getColorBackground()
 )
+
+function onConfigurationChanged(config)
+  local width = tonumber(config.screenWidthDp) or 0
+  local scale = tonumber(config.fontScale) or 1
+  -- Leave room for two readable labels and their chevrons inside the 16dp gutters.
+  local stack = width > 0 and width - 32 < 304 * math.max(1, scale)
+  local gap = math.floor(this.dpToPx(8) + 0.5)
+  local LayoutParams = LinearLayout.LayoutParams
+  views.filters.setOrientation(stack and LinearLayout.VERTICAL or LinearLayout.HORIZONTAL)
+  for i, button in ipairs({ views.source, views.kind }) do
+    local params = LayoutParams(stack and LayoutParams.MATCH_PARENT or 0, LayoutParams.WRAP_CONTENT, stack and 0 or 1)
+    if i == 1 then
+      if stack then params.bottomMargin = gap else params.setMarginEnd(gap) end
+    end
+    button.setLayoutParams(params)
+  end
+end
+onConfigurationChanged(activity.getResources().getConfiguration())
 
 -- 自动扫描所有可用的 R 类
 local knownRClasses = {
@@ -134,10 +153,11 @@ local function renderFieldList()
   resourceList.setAdapter(adapter)
   local status = #displayed > 0 and S.lookup_item_count:format(#displayed)
     or query ~= "" and S.search_no_result or S.lookup_empty
-  if scanFailed or fieldsFailed then status = S.lookup_load_failed end
+  local failed = scanFailed or fieldsFailed
+  if failed then status = S.lookup_load_failed end
   if scanJob then status = S.lookup_loading end
   views.status.setText(status)
-  views.retry.setVisibility((scanFailed or fieldsFailed) and View.VISIBLE or View.GONE)
+  views.retry.setVisibility(failed and not scanJob and View.VISIBLE or View.GONE)
 end
 
 local function refreshFieldList()
@@ -162,6 +182,7 @@ local function selectSource(index)
   views.kind.setEnabled(#kinds > 0)
   if not ok then
     fieldsFailed, currentFields = true, {}
+    views.kind.setText(S.resource_type)
     renderFieldList()
     return
   end
@@ -296,20 +317,13 @@ local function loadSources()
   end, "default")
 end
 
-local function choose(title, labels, selected, changed)
-  MaterialAlertDialogBuilder(activity).setTitle(title)
-    .setSingleChoiceItems(labels, selected - 1, function(dialog, which)
-      dialog.dismiss()
-      if which + 1 ~= selected then changed(which + 1) end
-    end).setNegativeButton(android.R.string.cancel, nil).show()
-end
 views.source.onClick = function()
   local labels = {}
   for i, source in ipairs(sources) do labels[i] = source.name end
-  choose(S.resource_source, labels, sourceIndex, selectSource)
+  Lookup.choose(S.resource_source, labels, sourceIndex, selectSource)
 end
 views.kind.onClick = function()
-  choose(S.resource_type, kinds, kindIndex, function(index)
+  Lookup.choose(S.resource_type, kinds, kindIndex, function(index)
     kindIndex = index
     refreshFieldList()
   end)
@@ -317,7 +331,7 @@ end
 views.retry.onClick = function()
   if scanFailed then loadSources() else selectSource(sourceIndex) end
 end
-searchEdit.addTextChangedListener { onTextChanged = renderFieldList }
+Lookup.bindSearch(searchEdit, views.clearQuery, renderFieldList)
 
 -- 列表点击
 resourceList.onItemClick = function(_, _, position)
