@@ -647,32 +647,64 @@ do
   local function menu()
     return { add = function() return {} end, addSubMenu = menu }
   end
-  luajava = {bindClass = function(name)
+  luajava = {createProxy = function(_, proxy) return proxy end, bindClass = function(name)
     if name == "androidx.appcompat.widget.PopupMenu" then
       return function() return {getMenu = menu, getDragToOpenListener = function() end} end
     end
+    if name == "com.google.android.material.textview.MaterialTextView" then return {} end
     return bindClass(name)
   end}
+  android = { R = { id = { text1 = 1 } } }
+  local tabColors = {}
+  loadlayout = function(layout)
+    assert(layout.singleLine and layout.ellipsize == "middle")
+    local label = {}
+    label.setId = function(value) label.id = value end
+    label.setTextColor = function(value) label.colors = value end
+    return label
+  end
   local openTabs, tabVisibility = 0, nil
+  local preDraw, selectedIndex, scrolledTo
+  local observer = {
+    isAlive = function() return true end,
+    addOnPreDrawListener = function(listener) preDraw = listener end,
+    removeOnPreDrawListener = function(listener) assert(preDraw == listener); preDraw = nil end,
+  }
   mTab = {
     newTab = function()
       local tab = {view = {setOnTouchListener = function() end}}
       tab.setText = function(text) tab.title = text end
       tab.setContentDescription = function(value) tab.description = value end
+      tab.setCustomView = function(value) tab.label = value end
+      tab.getPosition = function() return tab.position end
       return tab
     end,
-    addTab = function() openTabs = openTabs + 1 end,
+    getTabTextColors = function() return tabColors end,
+    addTab = function(tab, position) tab.position = position; openTabs = openTabs + 1 end,
     removeTab = function() openTabs = openTabs - 1 end,
     getTabCount = function() return openTabs end,
     setVisibility = function(value) tabVisibility = value end,
+    getViewTreeObserver = function() return observer end,
+    getSelectedTabPosition = function() return selectedIndex end,
+    setScrollPosition = function(position, offset, selected)
+      assert(offset == 0 and selected)
+      scrolledTo = position
+    end,
   }
   package.loaded["activities.main.Workspace"] = {saveFor = function() end}
   local labels = assert(loadfile(assets .. "mods/utils/TabUtil.lua"))()
   local a, b, c = "/Projects/A/src/main.lua", "/Projects/B/src/main.lua", "/Projects/B/tests/main.lua"
   local tab = labels.add(a, {select = false})
   assert(tab.title == "main.lua" and tab.description == a and tabVisibility == 0)
+  assert(tab.label.id == android.R.id.text1 and tab.label.colors == tabColors and tab.view.onLongClick)
   labels.add(c, {select = false})
   assert(labels.label(a) == "main.lua · src" and labels.label(c) == "main.lua · tests")
+  selectedIndex = 1
+  labels.revealRestored(c)
+  assert(preDraw.onPreDraw() and not preDraw and scrolledTo == 1)
+  labels.revealRestored(c)
+  selectedIndex = 0
+  assert(preDraw.onPreDraw() and not preDraw and scrolledTo == 1, "a stale restore must not scroll to another tab")
   labels.add(b, {select = false})
   assert(labels.label(a) == "main.lua · A/src" and labels.label(b) == "main.lua · B/src")
   assert(labels.label(c) == "main.lua · tests")

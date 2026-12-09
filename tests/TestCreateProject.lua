@@ -164,6 +164,7 @@ local views, jobs, returned, finished, tree = {}, {}, nil, false, nil
 local reviewed, previewFailure, generateFailure, back, focused, title, subtitle, toast
 local keyboardHides, orientation, writes = 0, 1, 0
 local delayedActions = {}
+local motionEnabled = true
 local function field(node)
   local view = { text = node.text or "", checked = node.checked == true,
     visibility = node.visibility == "gone" and 8 or 0, scrollY = 0, icon = node.icon,
@@ -204,6 +205,22 @@ local function field(node)
   function view.getEditText() return view end
   function view.requestFocus() focused = view end
   function view.getWindowToken() return "creation_window" end
+  function view.getLayoutDirection() return 0 end
+  function view.setAlpha(value) view.alpha = value end
+  function view.setTranslationX(value) view.translationX = value end
+  function view.animate()
+    local animation = {}
+    function animation.cancel() end
+    function animation.translationX(value) animation.endX = value return animation end
+    function animation.alpha(value) animation.endAlpha = value return animation end
+    function animation.setDuration() return animation end
+    function animation.setInterpolator() return animation end
+    function animation.start()
+      view.enteredFrom = view.translationX
+      view.translationX, view.alpha = animation.endX, animation.endAlpha
+    end
+    return animation
+  end
   view.onClick = node.onClick
   return view
 end
@@ -211,6 +228,10 @@ local ids = setmetatable({}, { __index = function(_, key) return key end })
 local fakeR = { style = ids, attr = ids }
 luajava = { bindClass = function(name)
   if name:match("%.R$") then return fakeR end
+  if name == "android.animation.ValueAnimator" then
+    return { areAnimatorsEnabled = function() return motionEnabled end }
+  end
+  if name == "android.view.animation.DecelerateInterpolator" then return function() return {} end end
   if name == "android.text.TextWatcher" or name == "android.graphics.drawable.ColorDrawable" then
     return function(value) return value end
   end
@@ -385,14 +406,18 @@ end
 choices[1].onClick()
 assert(views.project_template_summary.text == "template_empty_title" and views.primary_review.enabled)
 assert(subtitle == "Step 2 of 3")
+assert(views.configuration.enteredFrom > 0 and views.configuration.translationX == 0)
 views.primary_review.onClick()
 runJob()
 assert(views.review.visibility == 0 and reviewed.templateId == "empty")
 assert(subtitle == "Step 3 of 3" and views.primary_create.text == "project_create_and_open")
 back()
+assert(views.configuration.enteredFrom < 0 and views.review.alpha == 1)
 finishTapGuard()
+motionEnabled = false
 back()
-assert(views.templates.visibility == 0)
+assert(views.templates.visibility == 0 and views.templates.enteredFrom == nil)
+motionEnabled = true
 
 -- Exercise every dropdown combination on the blank template: exact legacy
 -- theme values and generator flags must survive the new presentation.

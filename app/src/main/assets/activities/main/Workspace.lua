@@ -125,6 +125,7 @@ function _M.restoreCurrent()
         EditorUtil.fromRecy = true
         if EditorUtil.load(active) and EditorUtil.currentFile() == active then
             if ws.select then EditorUtil.setSelection(tonumber(ws.select) or 0) end
+            TabUtil.revealRestored(active)
             restored = true
         end
     end

@@ -6,6 +6,12 @@ local function parentOf(path)
     return parent == "" and "/" or parent
 end
 
+function M.direction(previous, path)
+    if not previous or previous == path then return end
+    if ProjectContext.contains(path, previous) then return 1 end
+    if ProjectContext.contains(previous, path) then return -1 end
+end
+
 -- Keep the current directory and its parent in view. Earlier ancestors remain
 -- navigable through one menu, with names relative to the visible storage root.
 function M.describe(path, storageRoot, storageLabel)

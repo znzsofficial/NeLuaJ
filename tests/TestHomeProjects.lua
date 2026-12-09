@@ -20,6 +20,7 @@ local util = {
   lastModified = function() return 100 end,
 }
 local allViews, jobs, adapters, notices, nav = {}, {}, {}, {}, {}
+local deferred = {}
 local inflations, drawables = 0, 0
 local createDeps, shownDialog
 local function view()
@@ -28,6 +29,13 @@ local function view()
   v.setError = function(t) v.error = t end
   v.getText = function() return v.text end
   v.setVisibility = function(x) v.visibility = x end
+  v.getVisibility = function() return v.visibility end
+  v.postDelayed = function(callback, delay)
+    assert(delay == 180)
+    deferred[callback] = true
+    return true
+  end
+  v.removeCallbacks = function(callback) deferred[callback] = nil end
   v.setEnabled = function(x) v.enabled = x end
   v.setChecked = function(x) v.checked = x end
   v.setIcon = function(x) v.icon = x end
@@ -61,6 +69,7 @@ local function makeDialog()
   return d
 end
 luajava = {
+  createProxy = function(_, object) return object.run end,
   kotlinObject = function(name)
     if name ~= "com.nekolaska.data.ProjectInitEditor" then return util end
     return { summary = function(path)
@@ -82,6 +91,9 @@ luajava = {
       }
     end end
     if name == "android.text.TextWatcher" then return function(t) return t end end
+    if name == "android.graphics.drawable.GradientDrawable" then
+      return function() return { setColor = function() end, setCornerRadius = function() end } end
+    end
     if name == "com.google.android.material.dialog.MaterialAlertDialogBuilder" then return makeDialog end
     if name == "com.google.android.material.snackbar.Snackbar" then
       return { LENGTH_LONG = 1, make = function(_, msg) notices[#notices + 1] = msg return { show = function() end } end }
@@ -127,6 +139,7 @@ loadlayout = function(layout, binding)
   local v = view()
   v.layout = layout
   v.text = layout.text or ""
+  v.visibility = layout.visibility or 0
   if layout.id then allViews[layout.id] = v if binding then binding[layout.id] = v end end
   for i = 2, #layout do if type(layout[i]) == "table" then v.addView(loadlayout(layout[i], binding)) end end
   return v
@@ -226,10 +239,17 @@ allViews.retry.onClick()
 assert(denied == 1)
 permission = true
 Page.refresh()
-assert(allViews.status.text == "home_loading" and #adapters[1].data == 0)
+assert(allViews.status.text == "" and allViews.loadingRows.visibility == 8 and #adapters[1].data == 0)
 assert(allViews.retry.visibility == 8, "no retry button while loading")
+local reveal = next(deferred)
+assert(reveal)
+deferred[reveal] = nil
+reveal()
+assert(allViews.loadingRows.visibility == 0 and allViews.loadingRows.layout.importantForAccessibility == 4)
+assert(allViews.allProjects.description == "home_loading" and allViews.allProjects.layout.accessibilityLiveRegion == 1)
 finish(1)
-assert(#adapters[1].data == 2)
+assert(#adapters[1].data == 2 and allViews.loadingRows.visibility == 8 and next(deferred) == nil)
+assert(allViews.allProjects.description == nil)
 assert(allViews.statusBlock.visibility == 8 and allViews.retry.visibility == 8, "successful list has no leftover status/actions")
 assert(allViews.continueName.text == "Writer" and allViews.recentBlock.visibility == 0)
 assert(allViews.recentToggle.visibility == 0 and allViews.recentRow.visibility == 8 and #allViews.recentRow.children == 0)

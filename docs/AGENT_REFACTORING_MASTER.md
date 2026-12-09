@@ -10,14 +10,14 @@
 
 ## 工作台与 Builder 交接
 
-本批从本体 `129b57e` 与 Builder `32552b4` 起步，分发版本为本体 `74` 与 Builder `1.3.2`（版本码 `13`）。[本地 APK](#本地-apk)列出正式签名包、Debug 验收包及各自的验证范围。保留两仓的 `gradle/libs.versions.toml` 及 Builder 的 `gradle/wrapper/gradle-wrapper.properties`。
+当前分发版本为本体 `75` 与 Builder `1.3.3`（版本码 `14`）。两端以 `82e86cf`／`93032fe` 对应的 `74`／`1.3.2` 修正版为基线，收口文件栏与打包动效、窄窗布局和文案。[本地 APK](#本地-apk)记录签名包；[动效回归](./HOME_VALIDATION.md#2026-12-09-文件栏与打包动效回归)区分 Debug 验收和正式包覆盖安装。两仓的 `gradle/libs.versions.toml` 及 Builder 的 `gradle/wrapper/gradle-wrapper.properties` 沿用原配置。
 
 - **工程与编辑器**：[HOME.md](./HOME.md) 记录工程搜索、会话跳转、查找替换的文件绑定与窄窗策略。`empty`「空白工程」排第一，以一行 `activity.setContentView(res.layout.main)` 加载独立空布局；现有 `blank`「空白页面」继续带工具栏逻辑和示例文案。入口、布局、项目自带模块、沙盒与打包的差异优先查[工程开发约定](../app/src/main/assets/res/doc/project_development.md)，供内置 Agent 和外部 MCP 共用。
 - **布局与 Agent**：[布局助手](./LuaLayout.md#702-首次编辑与草稿恢复)区分「点选控件」「测试交互」「应用到预览」与写回源文件；未应用的字段要处理后才能切换，版本冲突保留草稿，旧编辑入口仍用于兼容。Agent 输入旁显示模型与本次附带的编辑器内容，工具按回合折叠，文件确认显示目标、范围及后果；入站 MCP 的监听状态与出站工具目录可用是两回事。入口见 [AIAgent.md](./AIAgent.md#ui-与国际化) 和 [MCP_SERVER.md](./MCP_SERVER.md#从编辑器打开连接面板)。
 - **随包文档**：12-07 工作台联验后继续整理了 `res` 运行时和内置文档。编辑器 Agent 从应用根目录读取随包文档；MCP 返回相关文档 ID，正文示例同步当前 API。这些改动已进入 12-08 的本体 Debug。
 - **四套新模板**：2026-12-08 追加了网络数据、文件导入／导出、底部多栏目和离线资料库。本体 74 已包含这些模板；验证所用 Debug 的路径、哈希和验证边界见[四套模板实测](./PROJECT_TEMPLATES.md#2026-12-08-四套模板实测)。
-- **编辑器工程树**：提供工程树与目录视图、定位、按需展开和显式写入目标。最新包含工程树的本体 Debug 与设备证据见[工程树模拟器验证](./HOME_VALIDATION.md#2026-12-08-工程树模拟器验证)。
-- **配套 Builder**：从 IDE「项目 → 打包 APK」交接经过保存及 canonical 工程根校验。Builder 的配置草稿显式应用和保存，预检冻结项目与底包，确认页列版本、预计输出和签名。类选择返回只回到等待，明确选择移除、保留或取消才推进。成功回执与构建历史共用成品信息，交接给系统安装器或分享前再次核验。Android 14 的普通单 APK 可能返回 `null` 的 `splitNames`，按无拆分处理；真正的拆分底包仍拒绝。实现与验证入口在相邻 Builder 仓库的 `docs/BuilderMaintenance.md`。
+- **编辑器工程树**：文件 Tab 普通字号约 38dp，恢复工作区后显示活动标签。目录和工程树共用扫描与文件操作；进退目录有方向反馈，树只更新受影响的分支。慢读局部占位，热读不闪加载提示。定位、按需展开和显式写入目标见 [HOME.md](./HOME.md#工程树和目录视图)。
+- **配套 Builder**：从 IDE「项目 → 打包 APK」交接经过保存及 canonical 工程根校验。预检冻结项目和底包，确认页首屏显示工程、底包、签名、输出，详情可展开。应用卡随内容滚动；底部主操作随阶段更新，类选择返回只回到等待。成功回执与构建历史共用成品信息，交接系统安装器或分享前再次核验。Android 14 的普通单 APK 可能返回 `null` 的 `splitNames`，按无拆分处理；真正的拆分底包仍拒绝。实现与验收入口在 Builder 仓库的 `docs/BuilderMaintenance.md`。
 
 续接顺序：
 
@@ -203,6 +203,13 @@ Builder Debug 构建与 24 项定向 JVM 回归通过：签名身份稳定、工
 共用文件按改动归组：`com/nekolaska/io/FileMutationEngine.kt` 同时包含内置检查点复核版本、入站授权与整文件读取；`McpProjectBackend.kt`、`McpProjectBackendTest.kt` 和 `com/nekolaska/io/ScopedFileMutationBackend.kt` 跨入站两组。双语资源中 `ai_*` 归内置 Agent／出站，`mcp_*` 归入站面板。每个提交须带上所用接口及回归；有依赖的变更可一起提交，避免按整文件拆出缺少实现的中间版本。
 
 ### 本地 APK
+
+**75／1.3.3 正式签名 Release**（[工作台动效、打包页与文案收口](./HOME_VALIDATION.md#2026-12-09-文件栏与打包动效回归)）：
+
+- **NeLuaJ+ 75**：`app/build/outputs/apk/release-signed/app-75-2026-12-09_16_07_59.APK`，版本名 `75_20261209_1607`，SHA-256 `11eacb0bc67d8822c93ecfc846cb49ade0c2163778ebddf1b8e944774b588f46`。
+- **Builder 1.3.3**：`../NeLuaJ+Builder/app/build/outputs/apk/release-signed/Builder-2026-12-09_16_09_00-1.3.3.APK`，版本码 `14`，SHA-256 `2bfd768c6e8462ab885095f2860c6c51de9462999f807a3a65f4a713bdc58bca`。
+
+两包已读回清单并通过对齐检查及 V2 验签，沿用上一版分发证书。签名证书 SHA-256：`8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8`。本体成品中 16 个修改或新增的 Lua 资产与源码逐字节一致。Android 14 AVD 覆盖安装 `74 → 75` 与 `1.3.2 → 1.3.3` 两端通过，保留文件访问授权，可正常启动。
 
 **74／1.3.2 修正版 Release**（包含 [MD3 Expressive 和工作台功能回归修复](./HOME_VALIDATION.md#2026-12-08-工作台功能回归复查)）：
 

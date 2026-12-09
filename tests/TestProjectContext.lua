@@ -149,7 +149,7 @@ end }
 local Session = assert(loadfile(assets .. "mods/editor/EditorSession.lua"))()
 package.loaded["mods.editor.EditorSession"] = Session
 local tabTable, added, loaded, stored = {}, {}, {}, {}
-local saveResult, selected = true, nil
+local saveResult, selected, revealed = true, nil, nil
 package.loaded["mods.utils.LuaKV"] = {
     set = function(ns, key, value)
         assert(ns == "workspace")
@@ -164,6 +164,7 @@ package.loaded["mods.utils.TabUtil"] = {
         assert(options.select == false)
         added[#added + 1] = path
     end,
+    revealRestored = function(path) revealed = path end,
 }
 package.loaded["mods.utils.EditorUtil"] = {
     currentFile = function() return Session.current() end,
@@ -194,7 +195,7 @@ assert(Workspace.saveFor("/ProjectsBackup/Alpha") == false)
 assert(Workspace.saveFor("/Projects") == false)
 assert(Workspace.restoreCurrent())
 assert(#added == 1 and added[1] == "/Projects/Alpha/src/other.lua")
-assert(#loaded == 1 and loaded[1] == "/Projects/Alpha/main.lua" and selected == 17)
+assert(#loaded == 1 and loaded[1] == "/Projects/Alpha/main.lua" and selected == 17 and revealed == loaded[1])
 
 -- A corrupt/old record must not import another project's tabs or cursor state.
 stored["/Projects/Alpha"] = {

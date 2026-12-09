@@ -126,8 +126,8 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestSessionState | `mods/agent/SessionState.lua` | 会话工作集、快照与撤销/恢复 |
 | TestChangeSet | `mods/agent/ChangeSet.lua` | 旧格式文本、二进制和目录快照的只读检查，以及损坏、跨工程与超限历史 |
 | TestFileMutationService | `mods/files/FileMutationService.lua` | 统一入口、固定作用域、版本候选、取消收尾、恢复重播与主线程通知；进程级队列路由及无 UI 回调时释放令牌 |
-| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 剪切重试、标签结果、显式粘贴目标；工程树和目录切换、底部路径及窄栏入口 |
-| TestFileBrowserState | `activities/main/FileBrowserState.lua` | 树展开、目录读取失败、工作区恢复、定位、并发取消与过期回包 |
+| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 剪切重试、标签结果、显式粘贴目标；目录进退、工程树局部通知与实时点击、图标刷新和窄栏入口 |
+| TestFileBrowserState | `activities/main/FileBrowserState.lua` | 树展开、目录失败重试、工作区恢复、定位、慢读占位、并发取消与过期回包 |
 | TestExternalFileFacade | `mods/files/ExternalFileFacade.lua` | 固定授权工程、客户端版本前置条件、持久请求去重、无 UI 恢复和提交后取消通知 |
 | TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空；布局应用检查原标签和版本，验证刷新失败后旧文本不能回写 |
 | TestLayoutTools | `mods/agent/ToolSchemas.lua`、`mods/agent/ToolExecutor.lua`、`mods/agent/AgentChat.lua` | 布局工具 schema、策略和分发；不执行 Android 布局分析器 |
@@ -139,9 +139,9 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestHomeShell | `activities/home/HomeActivity.lua`、`mods/help/DocList.lua`、`activities/help/HelpActivity.lua` | 首页宿主与页面重建；共用帮助搜索、分类、返回和文章直达；Android 依赖用替身 |
 | TestHomeRows | `activities/home/HomeRows.lua` | 不变快照跳过绑定、行复用、连续区间通知与随机增删改重排回放；不代表帧率实测 |
 | TestHomeNavigation | `activities/home/HomeNavigation.lua` | 独立创建页结果与 pending 去重、保存确认失败重试、请求归属与销毁抑制 |
-| TestHomeProjects | `activities/home/ProjectsPage.lua` | 工程搜索、后台归属、权限/错误、未变刷新零额外绑定/最近卡片创建 |
+| TestHomeProjects | `activities/home/ProjectsPage.lua` | 工程搜索、后台归属、权限与错误、延迟局部骨架、未变刷新零额外绑定 |
 | TestHomeConversations | `activities/home/ConversationsPage.lua` | 会话元信息、错误恢复、新建/打开、大列表未变跳过及单行更新 |
-| TestCreateProject | `activities/projectcreate/CreateProjectActivity.lua` | 独立创建页控制器及真实 Activity/布局宿主替身流程、模板选择／配置／确认、异步生命周期与结果回传 |
+| TestCreateProject | `activities/projectcreate/CreateProjectActivity.lua` | 独立创建页控制器及真实 Activity/布局宿主替身流程、模板选择／配置／确认、换步动效开关、异步生命周期与结果回传 |
 | TestTemplateGenerator | `mods/project/templates/Generator.lua` | 参数与主题兼容、生成产物语法、模块复制、发布竞争、失败清理及真实 JVM 文件系统；不替代 Android 运行/打包验收 |
 | TestTemplateScreen | `templates/shared/screen.lua.tpl` | 原始布局与已包装布局、运行时主题和 ActionBar、默认标题、正文 `toolbar` 不与外壳混用；Android 依赖使用替身 |
 | TestTemplateBehavior | `templates/` 生成产物 | Blank 的纯布局及可编辑提示、Form 的正文布局/输入校验/含 `%` 的清空标签、清单恢复、详情导航、WebView 资源与生命周期 |

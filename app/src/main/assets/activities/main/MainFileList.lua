@@ -117,22 +117,20 @@ end
 local function publish(value)
     local scope = ProjectContext.snapshot()
     if not modeIsCurrent(value, scope) then return end
-    if not snapshot or value.mode ~= snapshot.mode or
-        (value.mode == "directory" and value.directory ~= snapshot.directory) or value.root ~= snapshot.root then
-        selecting, selected = false, {}
-    end
+    local switched = not snapshot or value.mode ~= snapshot.mode or value.root ~= snapshot.root
+        or (value.mode == "directory" and value.directory ~= snapshot.directory)
+    if switched then selecting, selected = false, {} end
     snapshot = value
     local keep = {}
     for _, path in ipairs(rowPaths()) do if selected[path] then keep[path] = true end end
     selected = keep
-    swipeRefresh.setRefreshing(false)
-    local message = value.status == "loading" and S.home_loading
-        or value.status == "empty" and S.editor_folder_empty
+    if switched or not value.loading then swipeRefresh.setRefreshing(false) end
+    local message = value.status == "empty" and S.editor_folder_empty
         or value.status == "failed" and S.editor_folder_failed
     if message then fileListStatus.setText(message) end
     fileListStatusBar.setVisibility(message and VISIBLE or GONE)
     fileListRetry.setVisibility(value.status == "failed" and VISIBLE or GONE)
-    view.replace(value.rows)
+    view.submit(value, switched)
     renderChrome()
     if value.revealIndex then view.reveal(value.revealIndex) end
     if value.revealMissing then MainActivity.Public.snack(S.editor_reveal_unavailable) end
@@ -223,6 +221,7 @@ function M.refreshActiveFile(path)
     local previous = activeFile
     activeFile = path
     if model then model.cancelReveal() end
+    if view then view.cancelReveal() end
     if not snapshot or disposed then return end
     for index, item in ipairs(snapshot.rows) do
         if not item.isDirectory and not item.kind and (item.path == previous or item.path == activeFile) then
@@ -266,7 +265,13 @@ local function openItem(item)
         return
     end
     if item.isDirectory then
-        if treeVisible() then model.toggle(path) else M.openDirectory(path) end
+        if treeVisible() then
+            view.endTreeMotion()
+            if item.expanded then view.cancelReveal() end
+            model.toggle(path)
+        else
+            M.openDirectory(path)
+        end
         return
     end
 
@@ -433,7 +438,7 @@ function M.init()
         end,
         more = moreItem,
     })
-    model = State.new({ read = loadDirectory, changed = publish })
+    model = State.new({ read = loadDirectory, changed = publish, delaySkeleton = view.delaySkeleton })
     return M
 end
 
@@ -552,6 +557,7 @@ end
 function M.dispose()
     disposed = true
     if model then model.dispose() end
+    if view then view.dispose() end
 end
 
 return M

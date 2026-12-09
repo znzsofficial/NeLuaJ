@@ -215,6 +215,10 @@ local function readDirectory(path, treeRoot, systemRoot, projectsRoot, parentLab
             }
             if entry.isDirectory then
                 entry.img = resolveFolderIcon(name, isProjectsListing)
+                if isProjectsListing then
+                    local icon = File(entry.path .. "/icon.png")
+                    if icon.isFile() then entry.iconRevision = icon.lastModified() .. ":" .. icon.length() end
+                end
             else
                 local extension = name:match("%.([^%.]+)$")
                 local fileType = extension and fileTypes[extension:lower()]

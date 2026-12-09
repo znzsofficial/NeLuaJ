@@ -11,7 +11,7 @@ local function entry(path, isDirectory)
 end
 
 local function deferred()
-    local reads, events = {}, {}
+    local reads, events, delays = {}, {}, {}
     local browser = State.new {
         read = function(path, root, done)
             local request = { path = path, root = root, done = done, cancels = 0 }
@@ -22,6 +22,11 @@ local function deferred()
             end
         end,
         changed = function(snapshot) events[#events + 1] = snapshot end,
+        delaySkeleton = function(run)
+            local delay = { run = run, cancels = 0 }
+            delays[#delays + 1] = delay
+            return function() delay.cancels = delay.cancels + 1 end
+        end,
     }
     local function latest() return events[#events] end
     local function readAt(index, path, root)
@@ -29,7 +34,7 @@ local function deferred()
         assert(request.path == path and request.root == root, "unexpected read: " .. request.path)
         return request.done
     end
-    return browser, reads, events, latest, readAt
+    return browser, reads, events, latest, readAt, delays
 end
 
 local function row(snapshot, path, kind)
@@ -53,7 +58,7 @@ do
     up.is_up = true
     assert(browser.show("/files/.", nil, "tree"))
     assert(latest().mode == "directory" and latest().root == nil and latest().directory == "/files")
-    assert(latest().status == "loading" and #latest().rows == 0)
+    assert(latest().loading and not latest().status and #latest().rows == 0)
     assert(not browser.show("/files/", nil, "directory") and #reads == 1 and #events == 1)
     local done = readAt(1, "/files", nil)
     done({ up })
@@ -75,7 +80,7 @@ end
 print("PASS directory fallback, parent-only empty state, refresh failure, and retry")
 
 do
-    local browser, reads, _, latest, readAt = deferred()
+    local browser, reads, _, latest, readAt, delays = deferred()
     local a, b, nested = entry("/p/a", true), entry("/p/b", true), entry("/p/a/nested", true)
     local file = entry("/p/a/file.lua")
     local up = entry("/", true)
@@ -88,10 +93,12 @@ do
     assert(a.depth == nil and a.expanded == nil and #rootEntries == 6)
     assert(not browser.toggle("/p") and not browser.toggle("/p-other/leak.lua"))
     assert(browser.toggle("/p/a/./"))
-    local loading = assert(row(latest(), a.path, "status"))
-    assert(loading.depth == 1 and loading.status == "loading")
+    assert(not row(latest(), a.path, "status") and not row(latest(), a.path, "skeleton"))
+    delays[2].run()
+    assert(row(latest(), a.path, "skeleton").depth == 1 and not row(latest(), b.path, "skeleton"))
     readAt(2, a.path, "/p")({ nested, file })
-    assert(row(latest(), file.path).depth == 1 and row(latest(), file.path).openAction == "editor")
+    assert(row(latest(), file.path).depth == 1 and row(latest(), file.path).openAction == "editor"
+        and not row(latest(), a.path, "skeleton"))
     assert(not browser.toggle(file.path) and browser.toggle(nested.path))
     readAt(3, nested.path, "/p")({})
     local empty = assert(row(latest(), nested.path, "status"))
@@ -126,7 +133,7 @@ do
     assert(browser.refresh() and #reads == 4)
     local stale = readAt(4, "/p", "/p")
     assert(browser.refresh() and #reads == 5)
-    assert(reads[4].cancels == 1 and reads[1].cancels == 0 and latest().status == "loading")
+    assert(reads[4].cancels == 1 and reads[1].cancels == 0 and latest().loading)
     local before = #events
     stale({})
     assert(#events == before and row(latest(), file.path))
@@ -254,7 +261,7 @@ do
     readAt(1, "/p", "/p")({ entry("/p/stale.lua") })
     readAt(2, "/other", "/other")(nil)
     readAt(3, "/p", nil)({ entry("/p/stale-directory.lua") })
-    assert(#events == before and latest().status == "loading" and #latest().rows == 0)
+    assert(#events == before and latest().loading and #latest().rows == 0)
     readAt(4, "/p", "/p")({ entry("/p/current.lua") })
     assert(#latest().rows == 1 and latest().rows[1].path == "/p/current.lua")
     assert(browser.refresh())
@@ -267,6 +274,44 @@ do
     assert(not browser.retry() and not browser.reveal("/p/current.lua") and not browser.toggle("/p"))
 end
 print("PASS switching back and disposal cannot revive old reads")
+
+do
+    local browser, reads, events, latest, readAt, delays = deferred()
+    local file = entry("/a/main.lua")
+    browser.show("/a", nil, "directory")
+    assert(not latest().skeleton)
+    readAt(1, "/a", nil)({ file })
+    local before = #events
+    assert(delays[1].cancels == 1)
+    delays[1].run()
+    assert(#events == before, "a quick successful read never shows the placeholder")
+    browser.refresh()
+    assert(#delays == 1 and latest().loading and latest().rows[1] == file, "warm refresh keeps the listing")
+    readAt(2, "/a", nil)({})
+    browser.refresh()
+    assert(#delays == 1 and latest().status == "empty", "a previously scanned empty folder is warm too")
+    browser.show("/b", nil, "directory")
+    delays[2].run()
+    assert(latest().loading and latest().skeleton and not latest().status)
+    browser.show("/p", "/p", "tree", { "a", "b" })
+    assert(not latest().skeleton and reads[4].cancels == 1)
+    local a, b = entry("/p/a", true), entry("/p/b", true)
+    readAt(5, "/p", "/p")({ a, b })
+    assert(#delays == 4, "a queued branch has no loading timer")
+    delays[4].run()
+    assert(row(latest(), a.path, "skeleton") and not row(latest(), b.path, "skeleton"))
+    browser.toggle(a.path)
+    assert(not row(latest(), a.path, "skeleton") and #delays == 5 and reads[6].cancels == 1)
+    before = #events
+    delays[4].run()
+    readAt(6, a.path, "/p")({ file })
+    assert(#events == before)
+    browser.dispose()
+    assert(delays[5].cancels == 1 and reads[7].cancels == 1)
+    delays[5].run()
+    assert(#events == before, "disposal invalidates a queued placeholder")
+end
+print("PASS delayed skeletons are cold-read-only, branch-local, and cancelled with their reads")
 
 do
     local browser, depth, reads, cancels = nil, 0, 0, 0

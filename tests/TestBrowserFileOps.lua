@@ -49,7 +49,7 @@ bindClass = function(name)
     return returnsSelf()
 end
 local held, busy = false, false
-luajava = { newInstance = returnsSelf, kotlinObject = function(name)
+luajava = { newInstance = returnsSelf, createProxy = function(_, methods) return methods end, kotlinObject = function(name)
     assert(name == "com.nekolaska.io.FileMutationEngine")
     return {
         tryAcquire = function()
@@ -84,6 +84,20 @@ R = { layout = {} }
 android = { R = { string = {}, attr = { selectableItemBackground = 1 } } }
 activity = { obtainStyledAttributes = returnsSelf }
 mRecycler, swipeRefresh = returnsSelf(), returnsSelf()
+swipeRefresh.setRefreshing = function(value) swipeRefresh.refreshing = value end
+local motionEnabled, slideOffsets, skeletonTimer = false, {}, nil
+ValueAnimator = { areAnimatorsEnabled = function() return motionEnabled end }
+View = { LAYOUT_DIRECTION_RTL = 1 }
+mRecycler.isShown = function() return true end
+mRecycler.getLayoutDirection = function() return 0 end
+mRecycler.postOnAnimation = function(runnable) runnable.run() end
+mRecycler.postDelayed = function(runnable) skeletonTimer = runnable; return true end
+mRecycler.removeCallbacks = function(runnable)
+    if skeletonTimer == runnable then skeletonTimer = nil end
+end
+mRecycler.setTranslationY = function(offset)
+    if offset ~= 0 then slideOffsets[#slideOffsets + 1] = offset end
+end
 fileNormalBar, fileSelectBar = returnsSelf(), returnsSelf()
 fileSelectionCount, btnFileSelectionMore = returnsSelf(), returnsSelf()
 fileSelectionCount.setText = function(value) fileSelectionCount.label = value end
@@ -121,11 +135,17 @@ PopupMenu = function()
     }
     return { getMenu = function() return menu end, show = noop }
 end
-local rowCallbacks
+local rowCallbacks, notifications = nil, {}
 PopupRecyclerAdapter = setmetatable({ PopupCreator = function(callbacks) return callbacks end }, {
     __call = function(_, _, callbacks)
         rowCallbacks = callbacks
-        return returnsSelf()
+        local adapter = returnsSelf()
+        for _, method in ipairs({ "notifyDataSetChanged", "notifyItemChanged", "notifyItemRangeInserted", "notifyItemRangeRemoved" }) do
+            adapter[method] = function(position, count)
+                notifications[#notifications + 1] = { method = method, position = position, count = count }
+            end
+        end
+        return adapter
     end,
 })
 xTask = function(run, receive) receive(run()) end
@@ -137,12 +157,15 @@ local activePath = sourceDir .. "/editing.lua"
 local disk = { [sourceFile] = true, [sourceDir] = true, [activePath] = true }
 local listed, children = {}, {}
 local folders, redirects = { [sourceDir] = true, ["/projects"] = true, ["/"] = true }, {}
+local iconMtime = 1
 local scanFails = false
 File = function(path)
     return {
         exists = function() return disk[path] == true or folders[path] == true end,
         isDirectory = function() return folders[path] == true end,
         isFile = function() return disk[path] == true and path ~= sourceDir end,
+        lastModified = function() return iconMtime end,
+        length = function() return 20 end,
         canRead = function() return true end,
         getParent = function() local parent = path:match("^(.*)/[^/]+$"); return parent ~= "" and parent or "/" end,
         getCanonicalPath = function() return redirects[path] or path end,
@@ -195,6 +218,10 @@ package.loaded["mods.utils.TabUtil"] = {
 }
 for name, imported in pairs({
     ["java.io.File"] = File,
+    ["android.animation.ValueAnimator"] = ValueAnimator,
+    ["android.graphics.drawable.GradientDrawable"] = returnsSelf,
+    ["android.view.View"] = View,
+    ["android.widget.FrameLayout"] = {},
     ["com.androlua.LuaTarget"] = {},
     ["android.content.Intent"] = {},
     ["android.webkit.MimeTypeMap"] = {},
@@ -308,7 +335,7 @@ for position, path in ipairs(listed) do -- row 0 is the parent directory
         row = returnsSelf(), disclosure = returnsSelf() }
     local icon
     view.name.setCompoundDrawablesRelative = function(drawable) icon = drawable and drawable.name end
-    rowCallbacks.onBindViewHolder({ Tag = view }, position)
+    rowCallbacks.onBindViewHolder({ Tag = view, getBindingAdapterPosition = function() return position end }, position)
     assert(icon == "file_java", "expected Java icon for " .. path)
     if position == 1 then
         canOpen = false
@@ -332,6 +359,25 @@ assert(fileListStatusBar.visibility == 0 and rowCallbacks.getItemCount() == 0,
 print("PASS file types, save failures, selection counts and directory scan failures use the browser's real entry points")
 
 scanFails = false
+do
+    local icon = sourceDir .. "/icon.png"
+    children["/projects"] = { sourceDir }
+    Bean.Path.this_dir = "/projects"
+    browser.update()
+    local function expectIconUpdate()
+        local count = #notifications
+        browser.update()
+        assert(#notifications == count + 1 and notifications[#notifications].method == "notifyItemChanged",
+            "a project icon change must rebind only its existing row")
+    end
+    disk[icon] = true
+    expectIconUpdate()
+    iconMtime = iconMtime + 1
+    expectIconUpdate()
+    disk[icon] = nil
+    expectIconUpdate()
+    children["/projects"] = nil
+end
 local layoutFolder = sourceDir .. "/layout"
 local editing = layoutFolder .. "/main.lua"
 local redirect = sourceDir .. "/linked"
@@ -345,8 +391,10 @@ local function bindRow(index)
     local view = { name = returnsSelf(), check = returnsSelf(), contents = returnsSelf(), more = returnsSelf(),
         row = returnsSelf(), disclosure = returnsSelf() }
     view.name.setText = function(value) view.title = value end
-    rowCallbacks.onBindViewHolder({ Tag = view }, index)
-    return view
+    local holder = { Tag = view, position = index }
+    holder.getBindingAdapterPosition = function() return holder.position end
+    rowCallbacks.onBindViewHolder(holder, index)
+    return view, holder
 end
 local function chooseMode(label, previous)
     btnFileMore.onClick(btnFileMore)
@@ -416,11 +464,38 @@ assert(copyCount == beforeGuardedMove and disk[editing] and message == "Done 0 /
 redirects[editing] = nil
 
 chooseMode("Folders", "Tree")
+motionEnabled = true
+local oldRowCount = rowCallbacks.getItemCount()
+local oldParent = bindRow(0)
+xTask = function(run, receive)
+    completeRead = function() receive(run()) end
+    return { cancel = noop }
+end
 assert(browser.openDirectory(layoutFolder))
 assert(fileCurrentDirectory.label == "layout" and btnFileParent.label == "project")
+assert(rowCallbacks.getItemCount() == oldRowCount, "navigation holds the already drawn rows before the placeholder delay")
+oldParent.contents.onClick()
+assert(Bean.Path.this_dir == layoutFolder, "held rows cannot navigate or apply actions to the new directory")
+completeRead()
+xTask = readNow
 btnFileParent.onClick(btnFileParent)
 assert(Bean.Path.this_dir == sourceDir, "the visible parent in the footer navigates directly")
+assert(slideOffsets[1] > 0 and slideOffsets[2] < 0 and #slideOffsets == 2)
+local beforeRefresh = #notifications
+xTask = function(run, receive)
+    completeRead = function() receive(run()) end
+    return { cancel = noop }
+end
+swipeRefresh.refreshing = true
+browser.update()
+assert(swipeRefresh.refreshing and not skeletonTimer, "a warm pull refresh keeps its indicator until loaded")
+completeRead()
+assert(not swipeRefresh.refreshing)
+xTask = readNow
+assert(#slideOffsets == 2 and #notifications == beforeRefresh, "an unchanged refresh leaves the rows in place")
+motionEnabled = false
 assert(browser.openDirectory(layoutFolder))
+assert(#slideOffsets == 2, "directory transitions honor disabled animators")
 chooseMode("Tree", "Folders")
 folders[layoutFolder] = nil
 children[sourceDir] = { redirect }
@@ -440,6 +515,51 @@ assert(menuItems.Folders.order < menuItems["New file"].order and menuItems.Folde
 browser.setWidePane(false, 264)
 assert(btnFileParent.visibility == 0 and btnFileNew.visibility == 0)
 print("PASS tree opening, locating, scoped targets, and retained expansion work through the shared browser")
+
+do
+    local sibling = sourceDir .. "/z.lua"
+    folders[layoutFolder], disk[sibling] = true, true
+    children[sourceDir] = { layoutFolder, sibling }
+    chooseMode("Tree", "Folders")
+    local branch = bindRow(0)
+    local follower, holder = bindRow(1)
+    assert(follower.title == "z.lua")
+    browser.refreshActiveFile(sibling)
+    local scheduledReveal, postNow = nil, mRecycler.postOnAnimation
+    mRecycler.postOnAnimation = function(runnable) scheduledReveal = runnable end
+    btnFileLocate.onClick()
+    assert(scheduledReveal, "Locate defers the scroll to the next frame")
+    local before = #notifications
+    xTask = function(run, receive)
+        completeRead = function() receive(run()) end
+        return { cancel = noop }
+    end
+    branch.contents.onClick()
+    assert(rowCallbacks.getItemCount() == 2 and fileListStatusBar.visibility == 8 and skeletonTimer,
+        "waiting starts without inserting a loading row or message")
+    assert(#notifications == before + 1 and notifications[before + 1].method == "notifyItemChanged"
+        and notifications[before + 1].position == 0, "only the arrow row changes immediately")
+    local timer = skeletonTimer
+    skeletonTimer = nil
+    timer.run()
+    assert(rowCallbacks.getItemCount() == 3 and rowCallbacks.getItemViewType(1) ~= rowCallbacks.getItemViewType(2)
+        and rowCallbacks.getPopupText(nil, 1) == "")
+    assert(notifications[#notifications].method == "notifyItemRangeInserted"
+        and notifications[#notifications].position == 1 and notifications[#notifications].count == 1)
+    scheduledReveal.run()
+    assert(revealed == 2, "Locate resolves its file after the branch changes the indices")
+    mRecycler.postOnAnimation = postNow
+    holder.position = 2 -- RecyclerView offsets an unaffected holder without rebinding it.
+    follower.contents.onClick()
+    assert(current == sibling, "a shifted holder opens its live file")
+    branch.contents.onClick()
+    assert(rowCallbacks.getItemCount() == 2 and notifications[#notifications].method == "notifyItemRangeRemoved")
+    completeRead()
+    assert(rowCallbacks.getItemCount() == 2, "the cancelled scan cannot replace the branch's placeholder")
+    xTask = readNow
+    chooseMode("Folders", "Tree")
+end
+print("PASS local tree notifications keep untouched holder clicks live across a slow expansion and collapse")
 
 do
     local oldPath, newPath = sourceDir .. "/src", sourceDir .. "/lib"

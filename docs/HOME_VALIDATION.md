@@ -4,7 +4,7 @@
 
 ## 2026-12-07 工作台与 Builder 模拟器联验
 
-在本机 Android SDK 上启动单独建立的 `NeLuaJ_UI` 临时 AVD（Android 14 / API 34，AOSP x86_64，1080×2340、420dpi，三键导航、1.2× 字体）。模拟器已经关闭；既有 AVD 和实体设备未安装这些包。Windows 临时 AVD 配置、测试工程、截图和产物副本在 `%LOCALAPPDATA%\Temp\opencode\neluaj-ui-avd-20261207`，不属于仓库资产。
+在本机 Android SDK 上启动单独建立的 `NeLuaJ_UI` 临时 AVD（Android 14 / API 34，AOSP x86_64，1080×2340、420dpi，三键导航、1.2× 字体）。模拟器已经关闭；既有 AVD 和实体设备未安装这些包。本机复测目录是 `D:/NeLuaJ-Test/neluaj-ui-avd-20261207`，保留 AVD、测试工程、截图及脚本。已验证从 D 盘镜像冷启动，旧临时路径通过目录联接继续指向同一份证据。后续大型测试镜像和数据盘放在 D 盘。
 
 - **实际走通的整链**：本体 `app-73-2026-12-07_20_58_26.APK` 创建并打开 `empty` 工程 `demo1`，核对生成的一行 `main.lua`，从 IDE 打开 Builder `Builder-2026-12-07_21_00_25-1.3.1.APK`。授权拒绝有反馈，授权后恢复待打开工程；无效签名组合会显示提示并禁用继续。确认冻结输入后，类选择按返回停在等待，回到选择器明确「保留全部类并继续」才导出；测试 APK 的 V2/V3 通过外部验签，从构建历史交给系统安装器并安装成功。使用的是测试密钥，此结果不覆盖正式证书升级安装。
 - **本体补验**：安装 `app-73-2026-12-07_21_33_17.APK` 后，在键盘打开时完成查找并核对工具行切换。布局助手拦截了有未应用字段时的模式切换；应用并保存后，从模拟器测试工程的 `demo1/res/layout/main.lua` 读回了新值。另检查了 Agent 面板、API 类查找和详情、资源页。文案收尾包 `app-73-2026-12-07_21_54_07.APK` 通过定向回归和构建，未用它重跑整条链。
@@ -42,6 +42,18 @@
 - 同一 AVD 用本体 `22_23_32` 作为底包，在 Builder `22_02_55` 实际预检、构建并导出 APK（保留原 DEX）。用独立小底包验证拆 DEX 后进入类选择器、返回键只收起弹窗并回到等待、再打开并明确保留全部类后导出；完整本体冷拆 DEX 的复验尚未走到选择器。
 
 源码继续使用 74／1.3.2。上述结果为 Debug 复验，重打的正式签名包见[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)。真实模型、外部 MCP 客户端与实体设备沿用当前待办。
+
+## 2026-12-09 文件栏与打包动效回归
+
+对照在同一 Android 14 `NeLuaJ_UI` 完成，录屏、分帧及脚本置于本机 `D:/NeLuaJ-Test/neluaj-ui-avd-20261207/motion-20261209/`。本体旧签名 73 的目录和文件 Tab 对照见 `old-app-directories.mp4`；74 签名修正版对照见 `released-app-directories.mp4`、`released-app-tree.mp4`，Builder 1.3.2 修正版见 `released-builder-flow.mp4`。`released-builder-review-scrolled.png` 记录了固定项目卡和滚动内容裁切边相贴的问题。Builder 1.3.1 旧签名包能到打包选项，本夹具的独立底包在旧预检报 `splitNames must not be null`；未把这段旧录屏当作成功导出对照。
+
+- 文件 Tab 普通字号约 38dp，字号较大时按文本行高增加空间；工作区恢复后将活动标签带回横向可见范围。目录切换只在读到新目录时做正反向过渡，短暂等待期间保留旧行画面并停用其点击。工程树按分支更新行，保留当前滚动位置。首次慢读才在相应位置显示骨架，目录刷新保留原有行，失败另有反馈和重试。首页项目首读沿用慢读逻辑；创建工程仍是模板、配置、确认三步，只有换步时过渡。
+- Builder 的工程卡和状态卡在同一个滚动区。确认页先显示工程、底包、签名和输出，完整证书、Lua 模式、图标／启动页来源及日志按需查看。底部按阶段放主次动作，宽度不够可换行；实际构建仍按真实阶段给反馈。
+- 候选 Debug：本体 `app/build/outputs/apk/debug/app-74-2026-12-09_15_45_29.APK`，SHA-256 `0c12afedb83bdad92f72dca9857e1e14d8b5d854507bbca1f7b8a28ef1c3cae2`；Builder `../NeLuaJ+Builder/app/build/outputs/apk/debug/Builder-2026-12-09_15_45_35-1.3.2.APK`，SHA-256 `1c14292f760ac6b390d8bf4a9079fe8159b5c5251f8723fb4da62190d965dde3`。两端 Debug 构建通过，62 套 Lua、336 项本体 JVM、100 项 Builder JVM 全通过；Builder JVM 使用上述本体 Debug 实际重建。已逐字节核对本体候选包内 16 个修改或新增的 Lua 资产。
+- 本体候选录到进退目录、工程树展开／折叠和连点、标签切换和长按。2,400 文件的分支首次展开只在该分支内出现骨架，折叠后重开先恢复已有行；见 `candidate-app-slow-tree.mp4`。系统关闭动画时，对照帧直接呈现切换后的状态；在 320dp／1.8× 深色窗口重新进入活动文件，`candidate-reduced-app-large-text.png` 可见完整标签和指示线。
+- Builder 候选在 320dp／1.3× 深色窗口打开权限面板；关闭系统动画时复验确认页上下滚动、展开详情、返回选项均正常。对比 `released-builder-review-scrolled.png` 和 `candidate-reduced-builder-review-scrolled.png`，工程卡随滚动移出，底部两个操作仍可见。分帧在同目录 `*-frames.png`。
+- 正常动画用同一最终候选走通 Builder 预检、展开详情、打包、导出和历史回执。320dp／1.3× 深色下「安装」「关闭」完整显示；历史分享已拉起 Android 系统选择器，该 AVD 没有可接收 APK 的应用。小底包打开类选择器，按返回继续等待，重新打开并保留全部类后完成导出。录屏 `candidate-builder-flow.mp4`，类选择截图 `workbench-fix-class-picker.png`（复测目录根）。本轮未覆盖实体设备读屏或真实分享目标；完整本体冷拆 DEX 仍单列。
+- 本次验收纳入本体 `75` 与 Builder `1.3.3`（14）；[正式签名包和 SHA-256](./AGENT_REFACTORING_MASTER.md#本地-apk)单独记录。Android 14 AVD 由上一批签名修正版分别覆盖安装 `74 → 75`、`1.3.2 → 1.3.3`；保留首次安装时间和文件访问授权，两端都能打开主界面。上面列出的交互录屏对应 Debug 候选。
 
 ## 当前实现边界
 

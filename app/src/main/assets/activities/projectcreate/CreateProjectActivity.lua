@@ -1,5 +1,7 @@
 ---@diagnostic disable: undefined-global
 require "mods.bootstrap"
+local ValueAnimator = luajava.bindClass "android.animation.ValueAnimator"
+local DecelerateInterpolator = luajava.bindClass "android.view.animation.DecelerateInterpolator"
 local File = luajava.bindClass "java.io.File"
 local ColorDrawable = luajava.bindClass "android.graphics.drawable.ColorDrawable"
 local TextWatcher = luajava.bindClass "android.text.TextWatcher"
@@ -30,6 +32,7 @@ local shownPage, wasBusy, formPosition, armedReviewToken
 local updating, autoPackage, internetChoice = false, true, nil
 local createTapGuardMs = 300
 local steps = { templates = 1, configuration = 2, review = 3 }
+local stepInterpolator = DecelerateInterpolator()
 
 -- Two controls select the same eight theme values used by generated projects.
 local themeFamilies = { "m3", "dyn", "mc", "compat" }
@@ -152,9 +155,28 @@ local function restoreForm(state, errorField, details)
   end)
 end
 
+local function settleStep(view)
+  view.animate().cancel()
+  view.setAlpha(1)
+  view.setTranslationX(0)
+end
+
+local function enterStep(previous, nextPage)
+  if not previous then return end
+  settleStep(binding[previous])
+  if not ValueAnimator.areAnimatorsEnabled() then return end
+  local view = binding[nextPage]
+  local direction = steps[nextPage] > steps[previous] and 1 or -1
+  if view.getLayoutDirection() == 1 then direction = -direction end
+  view.setTranslationX(host.dpToPx(12) * direction)
+  view.setAlpha(0.78)
+  view.animate().translationX(0).alpha(1).setDuration(180).setInterpolator(stepInterpolator).start()
+end
+
 local function render(state)
   local configuring, reviewing = state.page == "configuration", state.page == "review"
-  local changedPage, settled = shownPage ~= state.page, wasBusy and not state.busy
+  local previous = shownPage
+  local changedPage, settled = previous ~= state.page, wasBusy and not state.busy
   shownPage, wasBusy = state.page, state.busy
   local compatible = configuring and Validator.themeFamily(state.template, selectedTheme()) ~= nil
   binding.templates.setVisibility(state.page == "templates" and 0 or 8)
@@ -201,6 +223,7 @@ local function render(state)
     for _, item in ipairs(templates) do binding["project_template_" .. item.id].setEnabled(not state.busy) end
     if changedPage and state.template then binding["project_template_" .. state.template.id].requestFocus() end
   end
+  if changedPage then enterStep(previous, state.page) end
 end
 
 local function selectTemplate(template)
@@ -363,7 +386,10 @@ function onConfigurationChanged(config)
   orientation = config.orientation
   flow.suppressOpenAfterWrite()
 end
-function onDestroy() flow.dispose() end
+function onDestroy()
+  if shownPage then settleStep(binding[shownPage]) end
+  flow.dispose()
+end
 
 local root = tostring(Bean.Path.app_root_pro_dir)
 flow.initialize(function()

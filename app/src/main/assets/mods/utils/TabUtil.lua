@@ -1,4 +1,5 @@
 local PopupMenu = luajava.bindClass "androidx.appcompat.widget.PopupMenu"
+local MaterialTextView = luajava.bindClass "com.google.android.material.textview.MaterialTextView"
 local File = luajava.bindClass "java.io.File"
 local ProjectContext = require "mods.project.ProjectContext"
 
@@ -67,6 +68,26 @@ end
 function _M.label(path)
     local entry = tabTable[path]
     return entry and entry.label or getPathName(path)
+end
+
+function _M.revealRestored(path)
+    local entry, tabs = tabTable[path], mTab
+    if not entry or not entry.obj then return end
+    -- HorizontalScrollView restores its offset during layout. Position the
+    -- active file after that pass, without reselecting it or replaying motion.
+    local listener
+    listener = luajava.createProxy("android.view.ViewTreeObserver$OnPreDrawListener", { onPreDraw = function()
+        local observer = tabs.getViewTreeObserver()
+        if observer.isAlive() then observer.removeOnPreDrawListener(listener) end
+        if tabs == mTab and tabTable[path] == entry then
+            local position = entry.obj.getPosition()
+            if position >= 0 and tabs.getSelectedTabPosition() == position then
+                tabs.setScrollPosition(position, 0, true)
+            end
+        end
+        return true
+    end })
+    tabs.getViewTreeObserver().addOnPreDrawListener(listener)
 end
 
 local function notifySaveFailed()
@@ -160,6 +181,18 @@ function _M.add(path, opts)
     local projects = ProjectContext.snapshot().projectsRoot
     tab.setText(pathName)
     tab.setContentDescription(path)
+
+    -- Give the label a single line while TabLayout owns selection, scrolling,
+    -- the indicator, and the full tab's click and long-press targets.
+    local label = loadlayout {
+        MaterialTextView, styleAttr = "?attr/textAppearanceTitleSmall",
+        layout_width = "wrap", layout_height = "wrap", gravity = "center",
+        singleLine = true, ellipsize = "middle", importantForAccessibility = 2,
+    }
+    label.setId(android.R.id.text1)
+    local textColors = mTab.getTabTextColors()
+    if textColors then label.setTextColor(textColors) end
+    tab.setCustomView(label)
 
     local view = tab.view
     local popupMenu = PopupMenu(activity, view)

@@ -1,6 +1,8 @@
 --- Native project home: IO-only scans, retained results, recycled searchable rows.
 local M = {}
 local File = luajava.bindClass("java.io.File")
+local View = luajava.bindClass("android.view.View")
+local GradientDrawable = luajava.bindClass("android.graphics.drawable.GradientDrawable")
 local LinearLayout = luajava.bindClass("android.widget.LinearLayout")
 local MaterialTextView = luajava.bindClass("com.google.android.material.textview.MaterialTextView")
 local EditText = luajava.bindClass("androidx.appcompat.widget.AppCompatEditText")
@@ -17,7 +19,7 @@ local Recent = require "mods.project.RecentProjects"
 local Style = require "activities.home.HomeStyle"
 local Rows = require "activities.home.HomeRows"
 local S, colors = res.string, this.themeUtil
-local built, adapter, job, directoryJob, directoryDialog
+local built, adapter, job, directoryJob, directoryDialog, loadingReveal
 local views, projects, adapterData = {}, {}, {}
 local generation, directoryGeneration = 0, 0
 local state, query, disposed = "loading", "", false
@@ -58,13 +60,13 @@ local function isSearching() return query:find("%S") ~= nil end
 local function renderStatus()
   local search = isSearching()
   local permitted = state ~= "permission"
+  local coldRead = state == "loading" and not hasLoaded
   local text
   if not permitted then text = S.need_manage_permission
   elseif state == "error" then text = hasLoaded and S.home_scan_failed or S.home_projects_unreadable
   elseif state == "root_not_directory" then text = S.home_root_not_directory
   elseif state == "rename_pending" then text = S.home_rename_pending
-  elseif state == "loading" and not hasLoaded then text = S.home_loading
-  elseif #adapterData == 0 then text = search and S.home_no_search_results or S.home_no_projects end
+  elseif not coldRead and #adapterData == 0 then text = search and S.home_no_search_results or S.home_no_projects end
 
   local historyMessage
   if permitted and not search and recentFailed then
@@ -81,13 +83,33 @@ local function renderStatus()
   views.retry.setEnabled(state ~= "loading")
   views.clear.setVisibility(query == "" and 8 or 0)
   views.recentBlock.setVisibility(permitted and not search and #recent > 0 and 0 or 8)
-  views.allProjects.setVisibility(permitted and not search and #adapterData > 0 and 0 or 8)
+  local showLoading = views.loadingRows.getVisibility() == 0
+  views.allProjects.setVisibility(permitted and (showLoading or not search and #adapterData > 0) and 0 or 8)
+  views.allProjects.setContentDescription(showLoading and S.home_loading or nil)
   local count = search and hasLoaded and permitted
   views.resultCount.setVisibility(count and 0 or 8)
   views.resultCount.setText(count and S.home_project_results:format(#adapterData) or "")
   if state ~= "loading" and _G.__homeUi and _G.__homeUi.pageContentReady then
     _G.__homeUi.pageContentReady("projects")
   end
+end
+
+local function clearLoading()
+  if loadingReveal then
+    views.loadingRows.removeCallbacks(loadingReveal)
+    loadingReveal = nil
+  end
+  if views.loadingRows then views.loadingRows.setVisibility(8) end
+end
+
+local function showLoadingIfSlow(token)
+  local reveal = luajava.createProxy("java.lang.Runnable", { run = function()
+    if not alive(token) or state ~= "loading" or hasLoaded then return end
+    loadingReveal = nil
+    views.loadingRows.setVisibility(0)
+    renderStatus()
+  end })
+  if views.loadingRows.postDelayed(reveal, 180) then loadingReveal = reveal end
 end
 
 local function showProjectMenu(project)
@@ -200,16 +222,19 @@ function M.refresh()
   if not built or disposed then return end
   generation = generation + 1
   local token = generation
+  clearLoading()
   if job then pcall(function() job.cancel() end) job = nil end
   if not permission() then state = "permission" renderList() return end
   local restoringAccess = state == "permission"
   state = "loading"
   if restoringAccess then renderList() else renderStatus() end
+  if not hasLoaded then showLoadingIfSlow(token) end
   local root = tostring(Bean.Path.app_root_pro_dir)
   local ok, launched = pcall(function()
     return xTask(function() return Data.scan(root) end, function(result)
       if not alive(token) or root ~= tostring(Bean.Path.app_root_pro_dir) then return end
       job = nil
+      clearLoading()
       if not permission() then state = "permission" renderList() return end
       result = type(result) == "table" and result or { status = "error" }
       state = result.status
@@ -225,7 +250,7 @@ function M.refresh()
       else renderStatus() end
     end, "io")
   end)
-  if ok then job = launched else state = "error" renderStatus() end
+  if ok then job = launched else clearLoading() state = "error" renderStatus() end
 end
 local function openDirectoryDialog()
   if not permission() then requestPermission() return end
@@ -286,6 +311,7 @@ local function retryPendingRename()
 end
 function M.pause()
   generation, directoryGeneration = generation + 1, directoryGeneration + 1
+  clearLoading()
   if job then pcall(function() job.cancel() end) job = nil end
   if directoryJob then pcall(function() directoryJob.cancel() end) directoryJob = nil end
   if directoryDialog then pcall(function() directoryDialog.dismiss() end) directoryDialog = nil end
@@ -297,6 +323,32 @@ function M.dispose()
   rowUpdates, renderedRecent, renderedHistory = nil, nil, nil
 end
 M.onDispose = M.dispose
+
+local function loadingRows()
+  local tint = colors.getColorSurfaceVariant()
+  local function block(width, height, radius, top)
+    local shape = GradientDrawable()
+    shape.setColor(tint)
+    shape.setCornerRadius(this.dpToPx(radius))
+    return { View, layout_width = width, layout_height = height, layout_marginTop = top, background = shape }
+  end
+  local panel = { LinearLayout, id = "loadingRows", orientation = "vertical",
+    layout_width = "match", layout_height = "wrap", visibility = 8, importantForAccessibility = 4 }
+  for _ = 1, 2 do
+    panel[#panel + 1] = Style.card { layout_marginBottom = "12dp",
+      { LinearLayout, orientation = "horizontal", gravity = "center_vertical", minHeight = "80dp",
+        layout_width = "match", layout_height = "wrap", paddingStart = "16dp",
+        block("44dp", "44dp", 12),
+        { LinearLayout, orientation = "vertical", layout_width = "0dp", layout_weight = 1,
+          layout_height = "wrap", layout_marginStart = "16dp",
+          block("112dp", "12dp", 6), block("84dp", "8dp", 4, "6dp"),
+        },
+      },
+    }
+  end
+  return panel
+end
+
 function M.build()
   if built then return built end
   disposed = false
@@ -308,6 +360,7 @@ function M.build()
   }
   local allProjects = Style.section(S.home_all_projects)
   allProjects.id = "allProjects"
+  allProjects.accessibilityLiveRegion = 1
   built = loadlayout(Style.listPage({ LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
     backgroundColor = colors.getColorSurface(), paddingLeft = "20dp", paddingRight = "20dp",
     Style.header(S.home_tab_projects, create),
@@ -352,6 +405,7 @@ function M.build()
       Style.action("retry", S.home_retry, "tonal"),
     },
     allProjects,
+    loadingRows(),
   }, { RecyclerView, id = "projectList", layout_width = "match",
       clipToPadding = false, paddingBottom = "24dp" }), views)
   views.pageHeader.setId(0x00d0f002)

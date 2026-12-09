@@ -1,5 +1,6 @@
 import "com.androlua.EnhancedLuaEditor";
 import "com.androlua.LuaCodeMinimapView";
+import "android.util.TypedValue";
 import "android.widget.LinearLayout";
 import "android.widget.FrameLayout";
 import "android.widget.HorizontalScrollView";
@@ -30,6 +31,12 @@ local ColorOnSurfaceVar = ColorUtil.getColorOnSurfaceVariant()
 local ColorOnSurface = ColorUtil.getColorOnSurface()
 local ColorPrimaryContainer = ColorUtil.getColorPrimaryContainer()
 local ColorOnPrimaryContainer = ColorUtil.getColorOnPrimaryContainer()
+
+-- Keep normal tabs close to the old 36dp strip. At larger font sizes the
+-- Material label line gets its full height plus padding for the indicator.
+local metrics = this.getResources().getDisplayMetrics()
+local tabLineHeight = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 20, metrics)
+local fileTabHeight = math.ceil(math.max(this.dpToPx(38), tabLineHeight + this.dpToPx(16)))
 
 local function iconButton(id, drawableName, tint, desc)
   return {
@@ -89,7 +96,8 @@ return {
       id = "appBar",
       {
         MaterialToolbar;
-        layout_height = "64dp";
+        layout_height = "wrap";
+        minHeight = "64dp";
         layout_width = "match";
         BackgroundColor = ColorBackground,
         id = "mToolBar";
@@ -238,7 +246,7 @@ return {
         TabLayout,
         id = "mTab",
         layout_width = "match",
-        layout_height = "48dp",
+        layout_height = fileTabHeight,
         TabMode = 0,
         BackgroundColor = ColorBackground,
         Elevation = "0dp",

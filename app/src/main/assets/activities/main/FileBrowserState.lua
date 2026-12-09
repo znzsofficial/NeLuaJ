@@ -88,17 +88,19 @@ local function acceptEntries(listing, entries, mode)
 end
 
 local function status(listing)
-    if listing.loading then return "loading" end
-    if listing.failed then return "failed" end
+    if listing.failed and not listing.loading then return "failed" end
     if listing.empty then return "empty" end
 end
 
 local function snapshot(view, revealPath, revealMissing)
     local root = view.listing
+    local active = view.active
+    local slowListing = active and active.slow and active.listing
     local rows, folders, expansion = {}, {}, {}
     local result = {
         mode = view.mode, directory = view.directory, root = view.root,
-        rows = rows, status = status(root), revealMissing = revealMissing,
+        rows = rows, status = status(root), loading = root.loading == true,
+        skeleton = slowListing == root, revealMissing = revealMissing,
     }
     local nextRead = root.loading and root or nil
     if view.mode == "directory" then
@@ -137,8 +139,11 @@ local function snapshot(view, revealPath, revealMissing)
                 if branch.revision ~= view.revision then branch.loading = true end
                 if branch.loading and not nextRead then nextRead = branch end
                 local branchStatus = status(branch)
-                if branchStatus then
-                    rows[#rows + 1] = { kind = "status", status = branchStatus, path = item.path, depth = #stack }
+                if branchStatus or slowListing == branch then
+                    rows[#rows + 1] = {
+                        kind = branchStatus and "status" or "skeleton", status = branchStatus,
+                        path = item.path, depth = #stack,
+                    }
                 end
                 if branch.entries then stack[#stack + 1] = { entries = branch.entries, index = 1 } end
             end
@@ -178,11 +183,13 @@ local function cancelRead(view)
     local request = view and view.active
     if not request then return end
     view.active, request.cancelled = nil, true
+    if request.cancelDelay then pcall(request.cancelDelay) end
     if request.cancel then pcall(request.cancel) end
 end
 
 local function new(options)
     local browser, read, changed = {}, options.read, options.changed
+    local delaySkeleton = options.delaySkeleton
     local current, disposed, updating, dirty
 
     local function update()
@@ -205,6 +212,7 @@ local function new(options)
                     local function done(entries)
                         if current ~= view or view.active ~= request then return end
                         view.active, listing.loading = nil, nil
+                        if request.cancelDelay then pcall(request.cancelDelay) end
                         listing.revision = view.revision
                         acceptEntries(listing, entries, view.mode)
                         update()
@@ -219,6 +227,15 @@ local function new(options)
                         elseif view.active == request then
                             request.cancel = cancel
                         end
+                    end
+                    -- Only a read without a previous successful listing gets a placeholder.
+                    -- Start its delay once it begins, not while it is queued behind another branch.
+                    if delaySkeleton and current == view and view.active == request and not listing.entries then
+                        request.cancelDelay = delaySkeleton(function()
+                            if current ~= view or view.active ~= request or request.slow then return end
+                            request.cancelDelay, request.slow = nil, true
+                            update()
+                        end)
                     end
                 end
             end
