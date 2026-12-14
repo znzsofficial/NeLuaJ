@@ -78,15 +78,15 @@ internal class LuaJavaReceiver(
         at(it) == "(" && scopes.functionEnd(it) == close
     }
 
-    private fun direct(index: Int): Target? {
+    private fun direct(index: Int, hops: Int = 4): Target? {
         if (scopes.field(index)) return null
         if (at(index) == ")") {
             val open = opening(index) ?: return null
             val start = if (at(open - 2) == ".") open - 3 else open - 1
-            return call(start, index, true)
+            return call(start, index, true, hops)
         }
         if (kind(index) != "name" || at(index - 1) == "function") return null
-        if (scopes.declaration(index) >= 0) return bound(index, true)
+        if (scopes.declaration(index) >= 0) return bound(index, true, hops)
         if ((at(index) == "activity" || at(index) == "this") && global(index)) {
             return Target("com.androlua.LuaActivity", false)
         }
@@ -106,9 +106,16 @@ internal class LuaJavaReceiver(
     private fun boundary(next: Int) = next == tokens.size || at(next) == ";" ||
         kind(next) == "name" && at(next) != "and" && at(next) != "or"
 
-    private fun bound(index: Int, allowConstructor: Boolean): Target? {
+    private fun bound(index: Int, allowConstructor: Boolean, hops: Int): Target? {
         val id = scopes.binding(index) ?: return null
-        if (localValue(id)) return call(id + 2, null, allowConstructor)
+        if (localValue(id)) {
+            val rhs = id + 2
+            if (kind(rhs) == "name" && boundary(rhs + 1)) {
+                if (hops == 0) return null
+                return if (allowConstructor) direct(rhs, hops - 1) else bound(rhs, false, hops - 1)
+            }
+            return call(rhs, null, allowConstructor, hops)
+        }
         val source = when {
             kind(id) == "string" -> id
             at(id - 1) == "import" -> id + 1
@@ -141,9 +148,9 @@ internal class LuaJavaReceiver(
         return false
     }
 
-    // At most one constructor hop: an instance can come from a class binding,
-    // but resolving that binding may only inspect an import or bindClass call.
-    private fun call(start: Int, expectedClose: Int?, allowConstructor: Boolean): Target? {
+    // Aliases and local factories share a budget. A constructor must still
+    // resolve to an explicit class binding, never another instance.
+    private fun call(start: Int, expectedClose: Int?, allowConstructor: Boolean, hops: Int): Target? {
         if (kind(start) != "name" || scopes.field(start) || at(start - 1) == "function") return null
         val bridge = at(start) == "luajava" && at(start + 1) == "."
         val method = if (bridge) start + 2 else start
@@ -168,7 +175,31 @@ internal class LuaJavaReceiver(
             return Target(literal(first) ?: return null, static)
         }
         if (!allowConstructor) return null
-        return bound(start, false)?.takeIf { it.static }?.copy(static = false)
+        return bound(start, false, hops)?.takeIf { it.static }?.copy(static = false)
+            ?: factory(start, hops)
+    }
+
+    private fun factory(start: Int, hops: Int): Target? {
+        if (hops == 0) return null
+        val id = scopes.binding(start) ?: return null
+        val function = when {
+            at(id - 2) == "local" && at(id - 1) == "function" -> id - 1
+            localValue(id) && at(id + 2) == "function" -> id + 2
+            at(id - 1) == "local" && at(id + 1) == "(" -> id - 1
+            else -> return null
+        }
+        val end = scopes.functionEnd(function) ?: return null
+        if (end >= start || at(end) != "end" || function > id && !boundary(end + 1)) return null
+        val open = maxOf(id, function) + 1
+        if (at(open) != "(") return null
+        val body = (scopes.functionEnd(open) ?: return null) + 1
+        if (at(body) != "return") return null
+        val first = body + 1
+        val last = if (at(end - 1) == ";") end - 2 else end - 1
+        if (first > last || kind(first) != "name") return null
+        val result = if (first == last) direct(first, hops - 1)
+            else call(first, last, true, hops - 1)
+        return result?.takeUnless { it.static }
     }
 
     private fun bindClass(i: Int): Boolean {

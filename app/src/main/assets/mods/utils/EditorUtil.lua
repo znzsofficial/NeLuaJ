@@ -958,14 +958,37 @@ function _M.applyEditorPrefs(editor)
         end
         editor.applyLuaColors(ink("KeyWord", "#923271", "#F2ACDD"),
             ink("String", "#226444", "#9CD6AC"), ink("Comment", "#62717C", "#A6B6BF"),
-            ink("UserWord", "#90500B", "#FFBC77"), ink("BaseWord", "#205BA4", "#A2C6FF"),
-            theme.getColorOnSurfaceVariant())
+            parseSharedColor(data, "SoraNumber", ink("UserWord", "#90500B", "#FFBC77")),
+            parseSharedColor(data, "SoraFunction", ink("BaseWord", "#205BA4", "#A2C6FF")),
+            parseSharedColor(data, "SoraOperator", theme.getColorOnSurfaceVariant()))
+        editor.applySoraPreferences(
+            isSharedTruthy(this.getSharedData("sora_line_numbers", true)),
+            isSharedTruthy(this.getSharedData("sora_current_line", true)),
+            isSharedTruthy(this.getSharedData("sora_cursor_animation", false)),
+            parseSharedColor(data, "SoraReference", primary))
         editor.applyNameColors(ink("Global", "#86520D", "#F3C17C"),
             ink("Local", "#145F71", "#8FD4E4"), ink("Upval", "#68409B", "#CFB2FA"))
         editor.setWordwrap(isSharedTruthy(this.getSharedData("editor_word_wrap", false)))
         editor.setShowWhitespace(isSharedTruthy(this.getSharedData("editor_show_whitespace", false)))
         local spaces = tonumber(this.getSharedData("editor_tab_spaces", 4)) or 4
-        editor.setTabWidth(math.max(1, math.min(16, math.floor(spaces + 0.5))))
+        local function option(key, fallback, allowed)
+            local value = tonumber(this.getSharedData(key, tostring(fallback)))
+            for _, choice in ipairs(allowed) do
+                if value == choice then return choice end
+            end
+            return fallback
+        end
+        editor.applySoraMotion(
+            isSharedTruthy(this.getSharedData("sora_scroll_fling", true)),
+            isSharedTruthy(this.getSharedData("sora_over_scroll", false)),
+            isSharedTruthy(this.getSharedData("sora_scalable", true)),
+            option("sora_line_spacing", 100, {100, 110, 120, 130, 150}),
+            option("sora_cursor_width", 2, {1, 2, 3, 4}),
+            option("sora_blink_period", 500, {0, 300, 500, 750, 1000}))
+        editor.applySoraIndent(math.max(1, math.min(16, math.floor(spaces + 0.5))),
+            isSharedTruthy(this.getSharedData("sora_use_tabs", false)),
+            isSharedTruthy(this.getSharedData("sora_indent_guides", true)),
+            isSharedTruthy(this.getSharedData("sora_brackets", true)))
         Selection.applySoraComment(editor, _M.toggleBlockComment)
         Minimap.refresh(false)
         return true

@@ -239,7 +239,14 @@ local function navigateDefinition(action)
             labels[i] = hit.line .. ':' .. hit.column .. '  ' .. hit.relative .. ' · ' .. hit.symbol .. '()'
           end
         else
-          for i, hit in ipairs(list) do labels[i] = hit.label end
+          local roles = {D = res.string.ref_declare, R = res.string.ref_read,
+            W = res.string.ref_write, ["R/W"] = res.string.ref_read_write}
+          for i, hit in ipairs(list) do
+            local detail = roles[hit.role] or ""
+            if hit.type then detail = detail .. " · " .. hit.type end
+            if hit.source then detail = detail .. " ← " .. hit.source end
+            labels[i] = hit.role and (detail .. "  " .. hit.label) or hit.label
+          end
           title = (list.partial and res.string.references_partial or res.string.find_references) .. ' · ' .. list.symbol
         end
         MaterialAlertDialogBuilder(activity)

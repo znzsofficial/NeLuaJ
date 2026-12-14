@@ -16,7 +16,9 @@
 
 **NeLuaJ+** is a mobile IDE for building Android apps in Lua — with an AI coding agent built into the workflow. Declarative UIs from Lua tables, on-device execution, and a project-scoped agent that can read, patch, search, run, and even package your code alongside you.
 
-## NeLuaJ+ 76
+## NeLuaJ+ 77
+
+Version 77 adds local reference highlighting, read/write navigation, Lua table completions and Sora controls for scrolling, the cursor and indentation.
 
 [Changelog](./CHANGELOG.md) · [Release notes](./docs/RELEASE_NOTES.md) · [Builder 1.3.4](https://github.com/znzsofficial/NeLuaJ-Builder)
 
@@ -26,7 +28,7 @@
 | Builder | Turn a project into a signed APK. Builder uses the installed IDE as its default base. |
 | Standard Runtime (optional) | Install it on the build device and select it in **Builder → Build options → Base runtime** to exclude Sora, Agent and MCP implementations from the base. |
 
-Both bases require API 26 or higher. Apps built from them run independently. An IDE-based export retains the IDE's DEX code even if you switch editors. See the [runtime comparison](./docs/RUNTIME_INVENTORY.md#签名版-76-的底包边界).
+Both bases require API 26 or higher. Apps built from them run independently. An IDE-based export retains the IDE's DEX code even if you switch editors. See the [runtime comparison](./docs/RUNTIME_INVENTORY.md#签名版-77-的底包边界).
 
 ## ✨ Highlights
 

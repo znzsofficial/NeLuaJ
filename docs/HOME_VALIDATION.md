@@ -2,6 +2,42 @@
 
 本页覆盖首页、编辑器、布局助手和 Builder。已取得的证据单独列在运行记录；其余条目是待执行的验收配方。维护命令与各层证明范围见 [MAINTENANCE.md](./MAINTENANCE.md)。
 
+## 2026-12-14 本体与 Standard 77 签名构建
+
+使用 `tools/with-test-temp.ps1` 和 `tools/unsigned.gradle` 离线构建 Release 与 Standard，随后本机签名。版本名 `77_20261214_1823`，两个包的版本码均为 77，均不可调试。通过 v2/v3 验签、上版证书 SHA-256 对照、`zipalign -c -P 16 4` 和 13 项隔离标记检查。Sora 许可、说明在本体的 `res/m3.txt`、`res/At.txt`，原文与仓库一致。
+
+| 安装包 | SHA-256 |
+|---|---|
+| `app-77-2026-12-14_18_23_21.APK` | `aa22f783cdd4548ed98073dd4b0eb2b07d755ad6f18ff029e64b500253cdbbce` |
+| `NeLuaJ-Standard-77-2026-12-14_18_23_21.APK` | `d96d6ae4b4ae12ea3d0afd0647a80df5e2c532623b09f1ca5265926ce272760e` |
+
+证据目录 `D:/NeLuaJ-Test/release-77-1214/`。`release.json` 直接以两个签名包为输入，`--ide-sora` 的 `--ide` 使用正式包，未另传第三个 `--release` 样本。修复保留字与滚动位置后，Lua 全量重跑 70 组通过。241 项编辑器与 Sora JVM 测试和 Android 14 交互取样见下方开发记录。未实测签名安装升级、签名工程导出及独立启动。本次未重建 Builder。
+
+## 2026-12-14 Sora 手感与缩进设置
+
+开发包沿用版本码 76，未替换正式包。证据在 `D:/NeLuaJ-Test/editor-77-feel/`。两次设备取样均使用 Android 14 只读 NeLuaJ_UI 与独立 NavCheck 副本，已比对设备安装哈希。
+
+- 编辑器与 Sora 的 JVM 测试共 241 项通过。覆盖 UTF-16、CRLF、括号错配恢复、跳过注释和字符串、选区格式化与制表符。Lua 全量 70 组首次有 1 组失败，发现设置页和测试将 LuaJ++ 保留字 default 用作参数名。修复后设置页语法检查、TestSettingsAccessibility 与 TestEditorSelection 通过。
+- `app-76-2026-12-14_18_16_15.APK`，SHA-256 `e8a7433fb7fe98abee9ceeaba473855c9d7980f16481a406def77826505707c7`。pair.png 显示匹配括号、缩进线，format.png 显示 120% 行高。打开制表符模式并执行格式化，保存后读取设备文件确认嵌套行各写入一、二个真实 Tab。另取样惯性滚动开关，发现弹出数值选择框会令列表回顶。
+- 最终 `app-76-2026-12-14_18_19_35.APK`，SHA-256 `b19ac9b67f3ea4d43da794f949bc280ec60581656b7ac30621fba7fb7f0d5900`。仅再修正设置页滚动位置并补测试，上述 Lua 定向测试和语法检查再次通过。`final/beforeBlink.xml`、`final/restored.png` 记录选中常亮后仍停在原设置区。未测真机触感、所有手势组合或签名升级。自动换行开启时 Sora 采用侧边块线。
+
+## 2026-12-14 局部变量与 Sora 设置
+
+77 待发布功能，仍使用版本码 76。Debug `app-76-2026-12-14_18_05_55.APK`，SHA-256 `cd8779d36721424aaabdf09fd263233638b3d4fc07a4a4a99ac526ace506be09`。证据在 `D:/NeLuaJ-Test/editor-77-final/`。未变更正式包和 Builder。
+
+- `com.nekolaska.editor.*` 和 `com.nekolaska.ideprobe.*` 共 237 项通过。覆盖变量读写、遮蔽与闭包、复合赋值、别名、简单返回、表字段及 Java 补全。重复声明、动态键、别名写入、复杂分支等不应推断。Lua 70 组通过后，给引用列表增加来源及本地化标签。
+- Android 14 只读 NeLuaJ_UI，核对安装哈希。在 NavCheck 副本中 `local data=user` 后将光标放到 `print(data.na)` 的 na 末尾，浮窗显示 `name  string`。查找 data 得到 `Declaration · table ← user  main.lua:2:7` 和 `Read  main.lua:3:7`。证据见 field.png、refs.xml。
+- 设置页可见三个开关及四项配色（prefs.png、pal.png）。关闭行号再打开工程后行号消失，两个 data 保持引用高亮（lineoff2.png）。未逐色修改或覆盖全部主题、设备和输入法。事件日志未见崩溃、ANR 或 Lua 异常。未做签名安装升级验证。
+
+## 2026-12-14 变量引用高亮、格式化与导入修复
+
+签名版 76 之后的工作区改动。证据目录 `D:/NeLuaJ-Test/editor-77/`。沿用版本码 76 的开发包 `app-76-2026-12-14_17_47_45.APK`，SHA-256 `2567587d5297acc394768c0e018125a58da627fd60a759d3f7b4cce9e0fb31a9`。仅在 Android 14 只读模拟器 NeLuaJ_UI 的独立 NavCheck 副本上验证，已核对设备安装哈希。未替换下方签名包。
+
+- **导入分析**　TestImportLexer 在修复前复现构造器收到正文和 nil，修复后多行字符串、emoji、空文件、读取失败通过。设备在复现正文末尾加一行 `local x = TextView(activity)`，导入分析显示 `android.widget.TextView`，见 `import-output.png`。
+- **高亮**　点按外层 count 标记声明、函数内捕获读写及末尾引用。点按内层同名 count 仅标记该块两处，注释未着色为引用。见 `refs.png` 与 `shadow.png`。
+- **格式化**　全文补齐缩进和行内空格，撤销一次恢复。选中第 3 行后格式化只调整该行，保留选区，撤销后切文件，两个样本磁盘哈希未变。见 `format.png`、`undo.png`、`range-format.png`。
+- 离线 `:app:testDebugUnitTest` 筛选 `com.nekolaska.editor.*` 和 `com.nekolaska.ideprobe.*`，共 228 项通过，未跳过。开发构建使用 `--no-daemon` 避免复用已清理的临时目录。未复测真机输入法、保存冲突和 Release。
+
 ## 2026-12-14 本体 76 与 Builder 1.3.4 签名构建
 
 本机授权打包，未上传。`D:/NeLuaJ-Test/release-76-1214/` 中的 `unsigned.gradle` 仅在本次构建关闭默认签名与调试标志。使用 `tools/with-test-temp.ps1` 离线串行构建本体 Release、Standard、Builder Release。签名后复制到各仓 `app/build/outputs/apk/release-signed/`，保留原有文件。

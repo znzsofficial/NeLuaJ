@@ -41,6 +41,8 @@ object LuaJavaCompletion {
             LayoutSource.sourceTokens(sample.replaceRange(end, end, "()")) else tokens
         val scopes = LuaScopes(parsed)
         if (!scopes.field(i)) return LuaValue.NIL
+        LuaLocalValues(parsed, scopes).complete(i - 2, prefix, start, text[start - 1] == ':', call)
+            ?.let { return it }
         val target = LuaJavaReceiver(parsed, scopes, catalog).resolve(i - 2) ?: return LuaValue.NIL
         val candidates = catalog.members(target.name, target.static)
         val list = result(start)
@@ -111,7 +113,7 @@ object LuaJavaCompletion {
         return if (list.length() > 0) list else LuaValue.NIL
     }
 
-    private fun result(start: Int) = LuaTable().apply {
+    internal fun result(start: Int) = LuaTable().apply {
         set("java", LuaValue.TRUE)
         set("start", start)
     }

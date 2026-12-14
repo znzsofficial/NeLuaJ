@@ -1,5 +1,6 @@
 package com.nekolaska.editor
 
+import com.androlua.layout.LayoutSource
 import org.junit.Assert.*
 import org.junit.Test
 import org.luaj.LuaValue
@@ -10,6 +11,33 @@ class LuaJavaCompletionTest {
     private fun query(code: String) = LuaJavaCompletion.complete(code.replace("|", ""), code.indexOf('|'))
     private fun rows(list: LuaValue) = (1..list.length()).map { list.get(it) }
     private fun LuaValue.s(key: String) = get(key).checkjstring()
+
+    @Test fun aliasesAndSingleReturnFunctionsPreserveJavaTypes() {
+        val code = file + "local F=File; local copy=f; local function make(path) return F(path) end; "
+        assertEquals("pathSeparator", rows(query(code + "F.pathSep|")).first().s("insert"))
+        for (suffix in listOf("copy.getNa|", "make('a').getNa|", "local a=make('a'); local b=a; b.getNa|",
+                "local get=function() return copy; end; get().getNa|")) {
+            assertEquals(suffix, "getName()", rows(query(code + suffix)).single().s("insert"))
+        }
+        val tokens = LayoutSource.sourceTokens("import 'android.widget.TextView'; " +
+            "local function createView() return TextView(activity) end; local view=createView(); view")
+        assertEquals(LuaJavaReceiver.Target("android.widget.TextView", false),
+            LuaJavaReceiver(tokens, LuaScopes(tokens)).resolve(tokens.lastIndex))
+    }
+
+    @Test fun ambiguousOrUnboundedFlowsDoNotInferJavaTypes() {
+        for (suffix in listOf("local a=f; f=nil; a.getNa|", "local a=f; a=nil; a.getNa|",
+                "local a=f or {}; a.getNa|", "local a=f; local b=a; local c=b; local d=c; local e=d; e.getNa|",
+                "local function g(File) return File('a') end; g(other).getNa|",
+                "local function g() return Missing('a') end; g().getNa|",
+                "local function g() return f, nil end; g().getNa|",
+                "local function g() if ok then return f end end; g().getNa|",
+                "local function g() return File('a') or other end; g().getNa|",
+                "local function g() return f end; g=other; g().getNa|",
+                "local function g() return g() end; g().getNa|")) {
+            assertTrue(suffix, query(file + suffix).isnil())
+        }
+    }
 
     @Test fun staticFieldAndInstanceMethodHaveDifferentEdits() {
         val code = file + "local x=File.pathSep|"

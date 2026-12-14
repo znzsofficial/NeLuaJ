@@ -13,9 +13,11 @@ bindClass = function(name)
   return {}
 end
 local enabled = true
+local prefs = {}
 this = {
   getSharedData = function(key, fallback)
     if key == "editor_actionmode_comment" then return enabled end
+    if prefs[key] ~= nil then return prefs[key] end
     return fallback
   end,
   themeUtil = setmetatable({}, {__index = function() return function() return 0 end end}),
@@ -40,9 +42,13 @@ package.loaded["mods.PreSelection.SelectMain"] = {
   end,
 }
 
-local palette
+local palette, syntax, sora, motion, indent
 local pane = {
-  applyWorkbenchColors = noop, applyLuaColors = noop, applyNameColors = function(...) palette = table.concat({...}, ",") end, setWordwrap = noop,
+  applyWorkbenchColors = noop, applyLuaColors = function(...) syntax = {...} end,
+  applySoraMotion = function(...) motion = {...} end,
+  applySoraIndent = function(...) indent = {...} end,
+  applySoraPreferences = function(...) sora = {...} end,
+  applyNameColors = function(...) palette = table.concat({...}, ",") end, setWordwrap = noop,
   setShowWhitespace = noop, setTabWidth = noop, setTypefaceText = noop,
   setSourcePath = noop, wordList = noop, disposePane = noop,
 }
@@ -84,6 +90,31 @@ util.initControl()
 local adapter = util.adapter()
 assert(selected and comment)
 local day = palette
+assert(sora[1] and sora[2] and not sora[3] and sora[4] == 0)
+assert(motion[1] and not motion[2] and motion[3] and motion[4] == 100 and motion[5] == 2 and motion[6] == 500)
+assert(indent[1] == 4 and not indent[2] and indent[3] and indent[4])
+prefs = {sora_scroll_fling=false, sora_over_scroll=true, sora_scalable=false,
+  sora_line_spacing="120", sora_cursor_width=3, sora_blink_period="0",
+  editor_tab_spaces="8", sora_use_tabs=true, sora_indent_guides=false, sora_brackets=false,
+  sora_cursor_animation=true}
+util.applyEditorPrefs()
+assert(sora[3] and not motion[1] and motion[2] and not motion[3])
+assert(motion[4] == 120 and motion[5] == 3 and motion[6] == 0)
+assert(indent[1] == 8 and indent[2] and not indent[3] and not indent[4])
+prefs = {sora_line_spacing="bad", sora_cursor_width=-3, sora_blink_period="8"}
+util.applyEditorPrefs()
+assert(motion[4] == 100 and motion[5] == 2 and motion[6] == 500)
+prefs = {}
+this.sharedData = {UserWord = "#123456", BaseWord = "#654321"}
+util.applyEditorPrefs()
+assert(syntax[4] == "#123456" and syntax[5] == "#654321")
+this.sharedData.SoraNumber, this.sharedData.SoraFunction = "#abcdef", "#112233"
+this.sharedData.SoraOperator, this.sharedData.SoraReference = "#334455", "#556677"
+prefs = {sora_line_numbers = false, sora_current_line = "false", sora_cursor_animation = false}
+util.applyEditorPrefs()
+assert(syntax[4] == "#abcdef" and syntax[5] == "#112233" and syntax[6] == "#334455")
+assert(not sora[1] and not sora[2] and not sora[3] and sora[4] == "#556677")
+this.sharedData, prefs = nil, {}
 this.isNightMode = function() return true end
 util.applyEditorPrefs()
 assert(day and day ~= palette)

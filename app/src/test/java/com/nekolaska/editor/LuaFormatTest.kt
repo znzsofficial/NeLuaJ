@@ -5,9 +5,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LuaFormatTest {
+    @Test fun tabIndentPreservesLiteralsAndSelection() {
+        val source = "if ok then\n  print('  x')\n  print(2)\nend"
+        val expected = "if ok then\n\tprint('  x')\n\tprint(2)\nend"
+        assertEquals(expected, LuaFormat.format(source, 4, 0, 0, true))
+        assertEquals(source, LuaFormat.format(expected, 2))
+        val start = source.indexOf("print")
+        assertEquals(expected.replace("\tprint(2)", "  print(2)"),
+            LuaFormat.format(source, 8, start, start + 1, true))
+        assertEquals(expected.indexOf("x"), LuaFormat.mapOffset(source, expected, source.indexOf("x")))
+    }
+
     @Test fun indentsNestedBlocksAndTablesWithoutExecutingTheChunk() {
         val source = "  function run(x)\nif x then\nreturn {\nvalue=x,\n }\n else\nerror('never')\n end\n end\nrun(false)"
-        val expected = "function run(x)\n  if x then\n    return {\n      value=x,\n    }\n  else\n    error('never')\n  end\nend\nrun(false)"
+        val expected = "function run(x)\n  if x then\n    return {\n      value = x,\n    }\n  else\n    error('never')\n  end\nend\nrun(false)"
         assertEquals(expected, LuaFormat.format(source, 2))
         assertEquals(expected, LuaFormat.format(expected, 2))
     }
@@ -25,6 +36,28 @@ class LuaFormatTest {
         val source = "local show(items)\nfor item : items\nprint(item)\nend\nwhile ready do\nnextItem()\nend\nend\n"
         val expected = "local show(items)\n  for item : items\n    print(item)\n  end\n  while ready do\n    nextItem()\n  end\nend\n"
         assertEquals(expected, LuaFormat.format(source, 2))
+    }
+
+    @Test fun spacesCodeWithoutChangingStringsUnaryOperatorsAndLongComments() {
+        val source = "local x,y=-1,2\nif x~=y then\nprint('a=b,c',x*-y,x<=y) -- x=y\nend"
+        val expected = "local x, y = -1, 2\nif x ~= y then\n  print('a=b,c', x * -y, x <= y) -- x=y\nend"
+        assertEquals(expected, LuaFormat.format(source, 2))
+        assertEquals(expected, LuaFormat.format(expected, 2))
+        assertEquals("local x = 1e-3\nx += 2", LuaFormat.format("local x=1e-3\nx+=2", 2))
+        assertEquals("local a = -1 --[[ a,b ]]\nreturn a - -1",
+            LuaFormat.format("local a=-1 --[[ a,b ]]\nreturn a- -1", 2))
+    }
+
+    @Test fun selectedLinesUseSurroundingDepthAndSkipTheExclusiveEndLine() {
+        val source = "local a=0\r\ndo\r\nx='😀'\r\nprint(x,a)\r\nend"
+        val left = source.indexOf("x=")
+        val right = source.indexOf("print")
+        val expected = source.replace("x=", "  x = ")
+        assertEquals(expected, LuaFormat.format(source, 2, left + 1, right))
+        assertEquals(expected.indexOf("😀"), LuaFormat.mapOffset(source, expected, source.indexOf("😀")))
+        assertEquals(expected.indexOf("print"), LuaFormat.mapOffset(source, expected, right))
+        assertEquals(LuaFormat.format(source, 2), LuaFormat.format(source, 2, right, right))
+        assertNull(LuaFormat.format(source, 2, -1, right))
     }
 
     @Test fun refusesBrokenAmbiguousAndOversizedInputOrOutput() {

@@ -15,7 +15,8 @@ object LuaHighlight {
     private const val SCOPE_TOKENS = 12_000
 
     enum class Kind { KEYWORD, STRING, COMMENT, NUMBER, OPERATOR, FUNCTION, NAME, LOCAL, UPVALUE, GLOBAL }
-    data class Token(val start: Int, val end: Int, val kind: Kind)
+    // A binding is local to this snapshot. Include function calls without changing their color.
+    data class Token @JvmOverloads constructor(val start: Int, val end: Int, val kind: Kind, val binding: Int = -1)
 
     @JvmStatic fun scan(source: String, cancelled: BooleanSupplier): List<Token> {
         if (source.isEmpty() || source.length > MAX_UNITS || cancelled.asBoolean) return emptyList()
@@ -26,14 +27,16 @@ object LuaHighlight {
     @JvmStatic fun scanWithScopes(source: String, cancelled: BooleanSupplier): List<Token> {
         val lexical = scan(source, cancelled)
         if (lexical.isEmpty() || cancelled.asBoolean) return emptyList()
-        if (source.length > SCOPE_UNITS || lexical.size > SCOPE_TOKENS || lexical.none { it.kind == Kind.NAME })
+        if (source.length > SCOPE_UNITS || lexical.size > SCOPE_TOKENS || lexical.none { it.kind == Kind.NAME || it.kind == Kind.FUNCTION })
             return lexical
         return try {
             val code = LayoutSource.sourceTokens(source)
             if (cancelled.asBoolean) return emptyList()
             if (code.size > SCOPE_TOKENS) return lexical
             val roles = arrayOfNulls<Kind>(code.size)
+            val bindings = IntArray(code.size) { -1 }
             LuaScopes(code) { index, declaration, captured ->
+                if (declaration >= 0) bindings[index] = code[declaration].start
                 roles[index] = when {
                     declaration < 0 -> Kind.GLOBAL
                     captured -> Kind.UPVALUE
@@ -43,10 +46,11 @@ object LuaHighlight {
             if (cancelled.asBoolean) return emptyList()
             var i = 0
             lexical.map { token ->
-                if (token.kind != Kind.NAME) return@map token
+                if (token.kind != Kind.NAME && token.kind != Kind.FUNCTION) return@map token
                 while (i < code.size && code[i].start < token.start) i++
                 if (i >= code.size || code[i].start != token.start || code[i].end != token.end) return@map token
-                roles[i]?.let { token.copy(kind = it) } ?: token
+                val kind = if (token.kind == Kind.FUNCTION) Kind.FUNCTION else roles[i] ?: return@map token
+                token.copy(kind = kind, binding = bindings[i])
             }.takeUnless { cancelled.asBoolean }.orEmpty()
         } catch (_: RuntimeException) {
             // An incomplete or unsupported construct must not erase comments and literals.

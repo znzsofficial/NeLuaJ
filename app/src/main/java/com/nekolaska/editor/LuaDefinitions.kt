@@ -62,13 +62,21 @@ object LuaDefinitions {
             val read = chunk.memberReads(token.text).firstOrNull { it.token == token } ?: return null
             return moduleTarget(root, file, read.module, token.text)
         }
-        val binding = chunk.binding(start) ?: return null
+        // A dynamic call has no proven implementation. Plain reads and writes
+        // can still navigate to lexical storage, even after reassignment.
+        fun localTarget(): Target? {
+            if (tokens.at(index + 1) in listOf("(", "{") || tokens.getOrNull(index + 1)?.kind == "string") return null
+            val id = LuaLocalSymbols(tokens).declaration(index) ?: return null
+            if (id == index || tokens.at(id + 1) == "=" && tokens.at(id + 2) in listOf("require", "if", "?")) return null
+            return Target(file.path, tokens[id].start)
+        }
+        val binding = chunk.binding(start) ?: return localTarget()
         if (chunk.localFunction(binding)) {
             return Target(file.path, tokens[binding].start)
         }
-        if (tokens.at(binding + 1) != "=") return null
+        if (tokens.at(binding + 1) != "=") return localTarget()
         if (tokens.at(binding + 2) == "function") return Target(file.path, tokens[binding].start)
-        val module = moduleAt(tokens, binding + 2, chunk) ?: return null
+        val module = moduleAt(tokens, binding + 2, chunk) ?: return localTarget()
         return moduleTarget(root, file, module, null)
     }
 

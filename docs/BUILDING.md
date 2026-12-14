@@ -40,7 +40,7 @@ chmod +x gradlew
 
 ## 生成本体和 Standard 的未签名发行包
 
-使用版本 76 的[构建覆盖脚本](../tools/unsigned.gradle)，仅对这次调用关闭两种构建类型的调试标志和默认签名。常规 Release 仍配置了 Debug 证书，常规 Standard 继承 Debug。不要将普通构建或 CI 产物当作签名发行包。
+使用仓库中的[构建覆盖脚本](../tools/unsigned.gradle)，仅对这次调用关闭两种构建类型的调试标志和默认签名。常规 Release 仍配置了 Debug 证书，常规 Standard 继承 Debug。不要将普通构建或 CI 产物当作签名发行包。
 
 ```powershell
 .\gradlew.bat -I tools/unsigned.gradle :app:assembleRelease :app:assembleStandard --no-configuration-cache

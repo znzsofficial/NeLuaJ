@@ -16,7 +16,9 @@
 
 **NeLuaJ+** 是一个在手机上用 Lua 构建 Android 应用的 IDE，并把 AI 编码代理内建进了开发流程。用 Lua 表声明式写界面、在设备上直接运行，还有一个面向当前工程的智能体，能随你一起读写、打补丁、搜索、运行乃至打包代码。
 
-## NeLuaJ+ 76
+## NeLuaJ+ 77
+
+77 版新增局部变量引用高亮、读写定位和 Lua 表补全，可在设置页调整 Sora 的滚动、光标与缩进。
 
 [更新日志](./CHANGELOG.md) · [发版说明](./docs/RELEASE_NOTES.md) · [Builder 1.3.4](https://github.com/znzsofficial/NeLuaJ-Builder)
 
@@ -26,7 +28,7 @@
 | Builder | 将工程打包为签名 APK，默认使用已安装的本体作为底包。 |
 | Standard Runtime（可选） | 在打包设备上安装，在「Builder → 打包选项 → 底包」中选择。此底包排除了 Sora、Agent 和 MCP 实现。 |
 
-两种底包均要求 API 26 或更高版本。导出的应用可以独立运行。切换编辑器不会移除默认底包中的 IDE 类，详见[底包对照](./docs/RUNTIME_INVENTORY.md#签名版-76-的底包边界)。
+两种底包均要求 API 26 或更高版本。导出的应用可以独立运行。切换编辑器不会移除默认底包中的 IDE 类，详见[底包对照](./docs/RUNTIME_INVENTORY.md#签名版-77-的底包边界)。
 
 ## ✨ 核心亮点
 

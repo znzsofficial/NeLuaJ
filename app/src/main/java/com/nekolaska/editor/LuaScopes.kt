@@ -36,6 +36,8 @@ internal class LuaScopes @JvmOverloads constructor(
     fun lambdaEnd(i: Int) = if (i in lambdas) end[i] else null
     fun declaration(i: Int) = owner[i]
     fun possibleReceiver(i: Int) = receivers[owner[i]]
+    fun stable(id: Int) = !uncertain[id] && !conditionalImport(id)
+    fun valueEnd(start: Int) = afterExpression(start, false)
     fun binding(i: Int) = owner[i].takeIf { it >= 0 && !uncertain[it] }
     fun globalRequire(i: Int) = owner[i] < 0 && !environment[i] && !globalChanged && !declarations[i]
     fun possibleAssignmentComma(i: Int) = at(i) == "," && i !in readCommas

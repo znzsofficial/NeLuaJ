@@ -11,15 +11,15 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
-/** Direct reads of one statically exported member. No project code or persistent index. */
+/** Lexical references in the live buffer or direct reads of a statically exported member. */
 object LuaReferences {
     private const val MAX_ENTRIES = 2048
     private const val MAX_FILES = 256
     private const val MAX_BYTES = 4 * 1024 * 1024
-    private const val MAX_HITS = 128
+    internal const val MAX_HITS = 128
 
     internal data class Hit(val file: File, val version: String?, val spec: String,
-                            val offset: Int, val line: Int, val column: Int)
+                            val offset: Int, val line: Int, val column: Int, val role: String? = null, val source: String? = null)
     internal class Result(val module: File, val version: String?, val origin: String?, val symbol: String) {
         val hits = mutableListOf<Hit>()
         var partial = false
@@ -35,7 +35,11 @@ object LuaReferences {
                     set("path", hit.file.path)
                     set("spec", hit.spec)
                     set("offset", hit.offset)
-                    set("label", "${hit.file.relativeTo(root).invariantSeparatorsPath}:${hit.line}:${hit.column}")
+                    val location = "${hit.file.relativeTo(root).invariantSeparatorsPath}:${hit.line}:${hit.column}"
+                    set("label", location)
+                    hit.role?.let { set("role", it.substringBefore(' ')) }
+                    hit.role?.substringAfter(" · ", "")?.takeIf { it.isNotEmpty() }?.let { set("type", it) }
+                    hit.source?.let { set("source", it) }
                     hit.version?.let { set("version", it) }
                 })
             }
@@ -51,7 +55,10 @@ object LuaReferences {
         val base = File(root)
         val module = File(list.get("module").checkjstring())
         val file = File(hit.get("path").checkjstring())
-        inProject(root, path) && inProject(root, module.path) && inProject(root, file.path) &&
+        if (hit.get("spec").checkjstring().isEmpty()) {
+            // Only lexical hits use an empty spec. They never open another file.
+            file == File(path) && module == file && inProject(root, path)
+        } else inProject(root, path) && inProject(root, module.path) && inProject(root, file.path) &&
             moduleFile(base, file, hit.get("spec").checkjstring()) == module &&
             (module == File(path) ||
                 moduleFile(base, File(path), list.get("origin").checkjstring()) == module &&
@@ -66,11 +73,14 @@ object LuaReferences {
         if (text.length > LIMIT || caret !in 0..text.length || !inProject(root.path, file.path)) return null
         FileMutationEngine.path(file.path)
         val tokens = LayoutSource.sourceTokens(text)
-        val token = tokens.firstOrNull { it.kind == "name" && caret in it.start..it.end } ?: return null
+        val index = tokens.indexOfFirst { it.kind == "name" && caret in it.start..it.end }
+        val token = tokens.getOrNull(index) ?: return null
         val chunk = LuaChunk(tokens)
         val symbol = token.text
         val result = if (chunk.export(symbol)?.key == token.start) {
             Result(file, null, null, symbol)
+        } else if (!chunk.member(index)) {
+            return LuaLocalSymbols(tokens).references(file, index)
         } else {
             val reads = chunk.memberReads(symbol)
             val spec = reads.firstOrNull { it.token == token }?.module ?: return null

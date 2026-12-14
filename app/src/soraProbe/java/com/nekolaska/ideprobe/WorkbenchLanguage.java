@@ -10,6 +10,7 @@ import com.nekolaska.editor.LuaSyntax;
 
 import org.luaj.LuaTable;
 
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -33,6 +34,7 @@ final class WorkbenchLanguage extends EmptyLanguage {
         analysis = new Analysis(pane, lineFormat);
     }
 
+    @Override public boolean useTab() { return analysis.pane.indentWithTabs(); }
     @Override public Analysis getAnalyzeManager() { return analysis; }
     @Override public SymbolPairMatch getSymbolPairs() { return pairs; }
 
@@ -62,6 +64,10 @@ final class WorkbenchLanguage extends EmptyLanguage {
         private boolean lua, formatting;
         private WorkbenchCheck result;
         private Runnable onCheck;
+        // Cache only the current scoped snapshot. Moving the caret never re-lexes the file.
+        private Runnable refreshReferences;
+        private boolean renderingReferences;
+        private int highlighted = -1;
 
         Analysis(SoraPane pane, String lineFormat) {
             this.pane = pane;
@@ -83,6 +89,9 @@ final class WorkbenchLanguage extends EmptyLanguage {
 
         private void cancel() {
             generation++;
+            refreshReferences = null;
+            renderingReferences = false;
+            highlighted = -1;
             ui.removeCallbacksAndMessages(null);
             worker.getQueue().clear();
             formatting = false;
@@ -96,6 +105,7 @@ final class WorkbenchLanguage extends EmptyLanguage {
             if (getReceiver() == null || getContentRef() == null) return;
             pane.getComponent(EditorDiagnosticTooltipWindow.class).dismiss();
             getReceiver().setDiagnostics(this, null);
+            getReceiver().updateBracketProvider(this, WorkbenchStructure.EMPTY);
             Content doc = getContentRef().getReference();
             if (extension.isEmpty() || doc.length() > LuaHighlight.MAX_UNITS
                     || doc.getLineCount() > MAX_LINES) {
@@ -116,18 +126,37 @@ final class WorkbenchLanguage extends EmptyLanguage {
             long id = generation, version = doc.getDocumentVersion();
             String ext = extension;
             String source = doc.toString();
+            int left = pane.getSelectionStart(), right = pane.getSelectionEnd();
+            int tabWidth = pane.getTabWidth();
             worker.execute(() -> {
-                Styles styles;
                 try {
-                    styles = LuaStyles.build(ext, source, () -> generation != id);
+                    var tokens = FileHighlight.scan(ext, source, () -> generation != id);
+                    boolean scoped = ext.equals("lua") && tokens.stream().anyMatch(t -> t.getBinding() >= 0);
+                    int active = scoped ? LuaStyles.bindingAt(tokens, left, right) : -1;
+                    Styles ready = LuaStyles.render(source, tokens, active, () -> generation != id);
+                    WorkbenchStructure structure = WorkbenchStructure.scan(source, tokens, tabWidth, () -> generation != id);
+                    structure.applyTo(ready);
+                    if (generation == id) ui.post(() -> {
+                        if (!current(id, doc, version)) return;
+                        getReceiver().updateBracketProvider(this, structure);
+                        if (scoped) {
+                            refreshReferences = () -> refresh(id, doc, version, source, tokens, structure);
+                            if (selectedBinding(tokens) != active) {
+                                // Force a fresh render even when the new caret is on whitespace.
+                                highlighted = -2;
+                                refreshReferences.run();
+                                return;
+                            }
+                            highlighted = active;
+                        }
+                        getReceiver().setStyles(this, ready);
+                    });
                 } catch (RuntimeException failure) {
                     Log.w("Sora-Highlight", "Highlight unavailable: " + failure.getClass().getSimpleName());
-                    styles = null;
+                    if (generation == id) ui.post(() -> {
+                        if (current(id, doc, version)) getReceiver().setStyles(this, null);
+                    });
                 }
-                Styles ready = styles;
-                if (generation == id) ui.post(() -> {
-                    if (current(id, doc, version)) getReceiver().setStyles(this, ready);
-                });
             });
             if (!WorkbenchCheck.supports(ext) || source.length() > LuaSyntax.MAX_BYTES) return;
             ui.postDelayed(() -> worker.execute(() -> {
@@ -145,6 +174,38 @@ final class WorkbenchLanguage extends EmptyLanguage {
                     if (reply != null) reply.run();
                 });
             }), 300);
+        }
+
+        private int selectedBinding(List<LuaHighlight.Token> tokens) {
+            return LuaStyles.bindingAt(tokens, pane.getSelectionStart(), pane.getSelectionEnd());
+        }
+
+        void selectionChanged() {
+            if (refreshReferences == null || renderingReferences) return;
+            ui.removeCallbacks(refreshReferences);
+            ui.postDelayed(refreshReferences, 55);
+        }
+
+        private void refresh(long id, Content doc, long version, String source, List<LuaHighlight.Token> tokens,
+                             WorkbenchStructure structure) {
+            if (renderingReferences || !current(id, doc, version)) return;
+            int active = selectedBinding(tokens);
+            if (active == highlighted) return;
+            renderingReferences = true;
+            worker.execute(() -> {
+                Styles ready = LuaStyles.render(source, tokens, active, () -> generation != id);
+                structure.applyTo(ready);
+                if (generation == id) ui.post(() -> {
+                    if (!current(id, doc, version)) return;
+                    renderingReferences = false;
+                    if (selectedBinding(tokens) != active) {
+                        selectionChanged();
+                        return;
+                    }
+                    highlighted = active;
+                    getReceiver().setStyles(this, ready);
+                });
+            });
         }
 
         // Explicit menu results arrive on the UI thread after project/version validation.
@@ -197,24 +258,34 @@ final class WorkbenchLanguage extends EmptyLanguage {
             long id = generation, version = doc.getDocumentVersion();
             int left = pane.getSelectionStart(), right = pane.getSelectionEnd(), caret = pane.caretOffset();
             int spaces = pane.getTabWidth();
+            boolean tabs = pane.indentWithTabs();
             String source = doc.toString();
             formatting = true;
             worker.execute(() -> {
-                String formatted = LuaFormat.format(source, spaces);
+                String formatted = LuaFormat.format(source, spaces, left, right, tabs);
                 if (id != generation) return;
                 int start = formatted == null ? 0 : LuaFormat.mapOffset(source, formatted, left);
                 int end = formatted == null ? 0 : LuaFormat.mapOffset(source, formatted, right);
+                int prefix = 0, tail = 0;
+                if (formatted != null) {
+                    int common = Math.min(source.length(), formatted.length());
+                    while (prefix < common && source.charAt(prefix) == formatted.charAt(prefix)) prefix++;
+                    while (tail < common - prefix && source.charAt(source.length() - tail - 1)
+                            == formatted.charAt(formatted.length() - tail - 1)) tail++;
+                }
+                int from = prefix, suffix = tail;
                 ui.post(() -> {
                     if (!current(id, doc, version)) return;
                     formatting = false;
                     if (left != pane.getSelectionStart() || right != pane.getSelectionEnd()
-                            || caret != pane.caretOffset() || spaces != pane.getTabWidth()
+                            || caret != pane.caretOffset() || spaces != pane.getTabWidth() || tabs != pane.indentWithTabs()
                             || pane.hasComposingText() || formatted == null) {
                         rejected.run();
                         return;
                     }
                     if (source.equals(formatted)) return;
-                    if (!pane.replaceOffsets(0, doc.length(), formatted)) {
+                    if (!pane.replaceOffsets(from, doc.length() - suffix,
+                            formatted.substring(from, formatted.length() - suffix))) {
                         rejected.run();
                         return;
                     }

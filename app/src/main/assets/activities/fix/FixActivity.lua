@@ -32,7 +32,9 @@ local function fixImport()
   local file = assert(io.open(path))
   local source, readError = file:read("a")
   file:close()
-  local lexer = LuaLexer(assert(source, readError))
+  -- assert returns all its arguments, including a nil read error.
+  assert(source, readError)
+  local lexer = LuaLexer(source)
   local names, previous = {}, nil
   while true do
     local token = lexer.advance()

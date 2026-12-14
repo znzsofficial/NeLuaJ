@@ -29,7 +29,7 @@ import io.github.rosemoe.sora.widget.component.EditorTextActionWindow;
 import io.github.rosemoe.sora.widget.component.EditorDiagnosticTooltipWindow;
 import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
 
-/** Only packaged in the opt-in Sora experiment. Offsets are UTF-16, ends exclusive. */
+/** Shared by the IDE and standalone workbench. Offsets are UTF-16, ends exclusive. */
 public final class SoraPane extends CodeEditor {
     private final SubscriptionReceipt<ContentChangeEvent> changes;
     private final SubscriptionReceipt<SelectionChangeEvent> selections;
@@ -61,6 +61,35 @@ public final class SoraPane extends CodeEditor {
     private Runnable commentAction;
     private boolean disposed;
     private WorkbenchLanguage.Analysis analysis;
+    private boolean indentWithTabs;
+
+    boolean indentWithTabs() { return indentWithTabs; }
+
+    public void applySoraMotion(boolean fling, boolean overScroll, boolean scalable,
+                                int linePercent, int widthDp, int blinkMs) {
+        getProps().scrollFling = fling;
+        getProps().overScrollEnabled = overScroll;
+        setScalable(scalable);
+        setCursorWidth(widthDp * getResources().getDisplayMetrics().density);
+        setCursorBlinkPeriod(blinkMs);
+        float multiplier = linePercent / 100f;
+        if (getLineSpacingMultiplier() != multiplier) {
+            setLineSpacingMultiplier(multiplier);
+            createLayout();
+            requestLayout();
+            invalidate();
+        }
+    }
+
+    public void applySoraIndent(int width, boolean tabs, boolean guides, boolean brackets) {
+        indentWithTabs = tabs;
+        setBlockLineEnabled(guides);
+        setHighlightBracketPair(brackets);
+        if (getTabWidth() != width) {
+            setTabWidth(width);
+            if (analysis != null) analysis.rerun();
+        }
+    }
 
     public SoraPane(Context context) {
         super(context);
@@ -88,6 +117,7 @@ public final class SoraPane extends CodeEditor {
         selections = subscribeEvent(SelectionChangeEvent.class, (event, receipt) -> {
             if (completions != null && completions.isShowing()) hideCompletionRows();
             tappedDiagnostic = event.getCause() == SelectionChangeEvent.CAUSE_TAP;
+            if (analysis != null) analysis.selectionChanged();
             queueCompletion();
             // Moving away and back must not reopen a suggestion for an old insertion.
             if (isSelectText() || caretOffset() != wordEnd) wordEnd = -1;
@@ -318,8 +348,19 @@ public final class SoraPane extends CodeEditor {
         scheme.setColor(EditorColorScheme.LINE_DIVIDER, muted & 0x00ffffff | 0x40000000);
         scheme.setColor(EditorColorScheme.CURRENT_LINE, primary & 0x00ffffff | 0x12000000);
         scheme.setColor(EditorColorScheme.SELECTED_TEXT_BACKGROUND, primary & 0x00ffffff | 0x40000000);
+        scheme.setColor(EditorColorScheme.BLOCK_LINE, muted & 0x00ffffff | 0x42000000);
+        scheme.setColor(EditorColorScheme.BLOCK_LINE_CURRENT, primary & 0x00ffffff | 0x92000000);
+        scheme.setColor(EditorColorScheme.HIGHLIGHTED_DELIMITERS_BACKGROUND, primary & 0x00ffffff | 0x30000000);
+        scheme.setColor(EditorColorScheme.HIGHLIGHTED_DELIMITERS_BORDER, primary);
         scheme.setColor(EditorColorScheme.SELECTION_INSERT, caret);
         scheme.setColor(EditorColorScheme.SELECTION_HANDLE, caret);
+    }
+
+    public void applySoraPreferences(boolean numbers, boolean currentLine, boolean animate, int reference) {
+        setLineNumberEnabled(numbers);
+        setHighlightCurrentLine(currentLine);
+        setCursorAnimationEnabled(animate);
+        getColorScheme().setColor(LuaStyles.REFERENCE, reference & 0x00ffffff | 0x38000000);
     }
 
     public void setShowWhitespace(boolean show) {

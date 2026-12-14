@@ -243,6 +243,7 @@ end
 
 -- 必须用 Color.argb：0xff...... 在 LuaJ 里是超大 number，传给 Java Color.* 会错
 -- 语法高亮一套；仅光标分浅/深 Caret_Light / Caret_Dark
+local dark = this.isNightMode and this.isNightMode()
 local defaultMap = {
     BaseWord = Color.argb(255, 0x44, 0x77, 0xe0),
     KeyWord = Color.argb(255, 0xb4, 0x00, 0x2d),
@@ -252,6 +253,10 @@ local defaultMap = {
     Global = Color.argb(255, 0x68, 0x9f, 0x38),
     Local = Color.argb(255, 0xb4, 0xb4, 0x84),
     Upval = Color.argb(255, 0x80, 0x80, 0xc0),
+    SoraNumber = dark and Color.argb(255, 0xff, 0xbc, 0x77) or Color.argb(255, 0x90, 0x50, 0x0b),
+    SoraFunction = dark and Color.argb(255, 0xa2, 0xc6, 0xff) or Color.argb(255, 0x20, 0x5b, 0xa4),
+    SoraOperator = onSurfaceVarColor,
+    SoraReference = primaryColor,
     Caret_Light = Color.argb(255, 0x15, 0x65, 0xc0),
     Caret_Dark = Color.argb(255, 0x9e, 0xca, 0xff),
     MinimapMask = Color.argb(0x28, 0x21, 0x96, 0xf3),
@@ -261,6 +266,7 @@ local defaultMap = {
 local COLOR_TAGS = {
     "BaseWord", "KeyWord", "String", "UserWord", "Comment",
     "Global", "Local", "Upval", "Caret_Light", "Caret_Dark",
+    "SoraNumber", "SoraFunction", "SoraOperator", "SoraReference",
     "MinimapMask", "MinimapBg",
 }
 
@@ -350,6 +356,8 @@ end
 --- SharedData 颜色；未设置用 defaultMap
 local function getColorOrDefault(tag)
     local color = resolveColorValue(readSharedRaw(tag))
+    if not color and tag == "SoraNumber" then color = resolveColorValue(readSharedRaw("UserWord")) end
+    if not color and tag == "SoraFunction" then color = resolveColorValue(readSharedRaw("BaseWord")) end
     if color ~= nil then return color end
     return defaultMap[tag] or Color.argb(255, 0, 0, 0)
 end
@@ -622,6 +630,8 @@ end
 
 local resetColor = function(tag)
     setCircleColor(_G[tag .. "Circle"], getColorOrDefault(tag))
+    if tag == "UserWord" then setCircleColor(SoraNumberCircle, getColorOrDefault("SoraNumber")) end
+    if tag == "BaseWord" then setCircleColor(SoraFunctionCircle, getColorOrDefault("SoraFunction")) end
 end
 
 local function notifyEditorPrefs()
@@ -635,7 +645,7 @@ local click = View.OnClickListener {
         local tag = view.tag
         -- 未自定义时 initial = defaultMap，取色器滑块/预览/hex 均为默认色
         local initial = getColorOrDefault(tag)
-        showColorPickerDialog(tag, initial, function(color, hex)
+        showColorPickerDialog(_G[tag .. "ColorTitle"].text, initial, function(color, hex)
             this.setSharedData(tag, hex)
             resetColor(tag)
             notifyEditorPrefs()
@@ -643,7 +653,7 @@ local click = View.OnClickListener {
             this.setSharedData(tag, nil)
             resetColor(tag)
             notifyEditorPrefs()
-        end)
+        end, {hideAlpha = tag == "SoraReference"})
     end
 }
 for _, tag in ipairs(COLOR_TAGS) do
@@ -1107,6 +1117,77 @@ EditorWhitespaceItem.onClick = function()
     notifyEditorPrefs()
 end
 
+local SettingsAccessibility = luajava.bindClass "com.nekolaska.widget.SettingsAccessibility"
+local function bindSoraSwitch(id, key, fallback)
+    local toggle = _G[id .. "Switch"]
+    toggle.checked = isSharedTruthy(this.getSharedData(key, fallback))
+    _G[id].onClick = function()
+        local enabled = not toggle.isChecked()
+        toggle.checked = enabled
+        this.setSharedData(key, enabled)
+        notifyEditorPrefs()
+    end
+    SettingsAccessibility.bindSwitch(_G[id], toggle)
+end
+bindSoraSwitch("SoraLineNumbersItem", "sora_line_numbers", true)
+bindSoraSwitch("SoraCurrentLineItem", "sora_current_line", true)
+bindSoraSwitch("SoraCursorAnimationItem", "sora_cursor_animation", false)
+bindSoraSwitch("SoraScrollFlingItem", "sora_scroll_fling", true)
+bindSoraSwitch("SoraOverScrollItem", "sora_over_scroll", false)
+bindSoraSwitch("SoraScalableItem", "sora_scalable", true)
+bindSoraSwitch("SoraIndentGuidesItem", "sora_indent_guides", true)
+bindSoraSwitch("SoraBracketsItem", "sora_brackets", true)
+bindSoraSwitch("SoraUseTabsItem", "sora_use_tabs", false)
+
+-- A single-choice dialog can move focus to the first settings row.
+-- Restore the same view, even if the settings fragment is recreated.
+local function keepEditorPosition()
+    local view = SettingsScroll
+    local y = view.getScrollY()
+    return function()
+        view.post(function()
+            if view == SettingsScroll and view.getScrollY() ~= y then view.scrollTo(0, y) end
+        end)
+    end
+end
+
+local function bindSoraChoice(id, key, choices, fallback, unit)
+    local labels, indices = {}, {}
+    for i, value in ipairs(choices) do
+        labels[i] = value == 0 and res.string.sora_always_on or value .. unit
+        indices[value] = i
+    end
+    local function refresh()
+        local value = tonumber(this.getSharedData(key, tostring(fallback)))
+        local index = indices[value] or indices[fallback]
+        _G[id .. "Desc"].text = labels[index]
+        return index - 1
+    end
+    local function save(value)
+        this.setSharedData(key, value and tostring(value) or nil)
+        refresh()
+        notifyEditorPrefs()
+    end
+    refresh()
+    _G[id].onClick = function()
+        local restore = keepEditorPosition()
+        MaterialAlertDialogBuilder(this)
+            .setOnDismissListener(function() restore() end)
+            .setTitle(res.string[key])
+            .setSingleChoiceItems(labels, refresh(), function(dialog, which)
+                save(choices[which + 1])
+                dialog.dismiss()
+            end)
+            .setNegativeButton(android.R.string.cancel, nil)
+            .setNeutralButton(res.string._default, function() save(nil) end)
+            .show()
+        restore()
+    end
+end
+bindSoraChoice("SoraLineSpacingItem", "sora_line_spacing", {100, 110, 120, 130, 150}, 100, "%")
+bindSoraChoice("SoraCursorWidthItem", "sora_cursor_width", {1, 2, 3, 4}, 2, " dp")
+bindSoraChoice("SoraBlinkPeriodItem", "sora_blink_period", {0, 300, 500, 750, 1000}, 500, " ms")
+
 -- ── 选中文本操作栏中的多行注释按钮 ──
 EditorActionModeCommentItemSwitch.checked = isSharedTruthy(this.getSharedData("editor_actionmode_comment", true))
 EditorActionModeCommentItem.onClick = function()
@@ -1141,10 +1222,12 @@ EditorTabSpacesItem.onClick = function()
         labels[i] = string.format(res.string.editor_tab_spaces_value, n)
         if n == current then checked = i - 1 end
     end
+    local restore = keepEditorPosition()
     MaterialAlertDialogBuilder(this)
+        .setOnDismissListener(function() restore() end)
         .setTitle(res.string.editor_tab_spaces)
         .setSingleChoiceItems(labels, checked, function(dialog, which)
-            this.setSharedData("editor_tab_spaces", TAB_SPACE_OPTIONS[which + 1])
+            this.setSharedData("editor_tab_spaces", tostring(TAB_SPACE_OPTIONS[which + 1]))
             refreshTabSpacesDesc()
             notifyEditorPrefs()
             dialog.dismiss()
@@ -1156,6 +1239,7 @@ EditorTabSpacesItem.onClick = function()
             notifyEditorPrefs()
         end)
         .show()
+    restore()
 end
 
 refreshTabSpacesDesc()
@@ -1351,7 +1435,6 @@ end
 
 -- A native delegate exposes row name, switch role, checked state and click action.
 -- Hiding the visual switch only with focusable=false does not remove its TalkBack node.
-local SettingsAccessibility = luajava.bindClass "com.nekolaska.widget.SettingsAccessibility"
 for _, id in ipairs({
     "TabletModeItem", "SymbolBarTwoRowsItem", "EditorMagnifierItem",
     "EditorWordWrapItem", "EditorWhitespaceItem", "EditorActionModeCommentItem",

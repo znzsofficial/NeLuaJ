@@ -99,6 +99,7 @@ local colorItem = function(tag, title, subtitle, iconName)
         {
             MaterialTextView,
             textSize = "16sp",
+            id = tag .. "ColorTitle",
             text = title or tag,
             textColor = onSurfaceColor,
         },
@@ -216,10 +217,10 @@ local switchItem = function(id, title, subtitle, iconName)
     return row
 end
 
-local divider = function()
+local divider = function(inset)
     return {
         MaterialDivider,
-        layout_marginLeft = "56dp",
+        layout_marginLeft = inset or "56dp",
         layout_marginRight = "16dp",
         layout_marginTop = "4dp",
         layout_marginBottom = "4dp",
@@ -300,6 +301,7 @@ end
 
 return {
     ScrollView,
+    id = "SettingsScroll",
     layout_width = "match",
     layout_height = "match",
     fillViewport = true,
@@ -360,6 +362,33 @@ return {
             settingItem("MinimapCodeAlphaItem", res.string.minimap_code_alpha, res.string.minimap_code_alpha_desc, "article")
         ),
 
+        sectionTitle(res.string.sora_editor, "code"),
+        card(
+            switchItem("SoraLineNumbersItem", res.string.sora_line_numbers, res.string.sora_line_numbers_desc),
+            divider("16dp"),
+            switchItem("SoraCurrentLineItem", res.string.sora_current_line, res.string.sora_current_line_desc),
+            divider("16dp"),
+            switchItem("SoraIndentGuidesItem", res.string.sora_indent_guides),
+            divider("16dp"),
+            switchItem("SoraBracketsItem", res.string.sora_brackets),
+            divider("16dp"),
+            switchItem("SoraUseTabsItem", res.string.sora_use_tabs, res.string.sora_use_tabs_desc),
+            divider("16dp"),
+            settingItem("SoraLineSpacingItem", res.string.sora_line_spacing, ""),
+            divider("16dp"),
+            settingItem("SoraCursorWidthItem", res.string.sora_cursor_width, ""),
+            divider("16dp"),
+            settingItem("SoraBlinkPeriodItem", res.string.sora_blink_period, ""),
+            divider("16dp"),
+            switchItem("SoraCursorAnimationItem", res.string.sora_cursor_animation, res.string.sora_cursor_animation_desc),
+            divider("16dp"),
+            switchItem("SoraScalableItem", res.string.sora_scalable),
+            divider("16dp"),
+            switchItem("SoraScrollFlingItem", res.string.sora_scroll_fling),
+            divider("16dp"),
+            switchItem("SoraOverScrollItem", res.string.sora_over_scroll)
+        ),
+
         -- ── 调试 ──
         sectionTitle(res.string.debug, "bug_report"),
         card(
@@ -387,6 +416,14 @@ return {
             colorItem("Local", res.string.hl_local, nil, "code"),
             divider(),
             colorItem("Upval", res.string.hl_upval, nil, "code"),
+            divider(),
+            colorItem("SoraNumber", res.string.hl_sora_number, nil, "code"),
+            divider(),
+            colorItem("SoraFunction", res.string.hl_sora_function, nil, "code"),
+            divider(),
+            colorItem("SoraOperator", res.string.hl_sora_operator, nil, "code"),
+            divider(),
+            colorItem("SoraReference", res.string.hl_sora_reference, nil, "code"),
             divider(),
             switchItem("EditorCustomCaretItem", res.string.editor_custom_caret, res.string.editor_custom_caret_desc, "format"),
             {

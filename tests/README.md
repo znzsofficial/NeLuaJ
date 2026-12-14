@@ -144,6 +144,7 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestFileBrowserState | `activities/main/FileBrowserState.lua` | 树展开、目录失败重试、工作区恢复、定位、慢读占位、并发取消与过期回包 |
 | TestExternalFileFacade | `mods/files/ExternalFileFacade.lua` | 固定授权工程、客户端版本前置条件、持久请求去重、无 UI 恢复和提交后取消通知 |
 | TestDefinitionNavigation | `mods/editor/DefinitionNavigation.lua` | 定义、引用与模块调用检查共用返回历史和保存保护，覆盖空列表、部分结果、模块去重校验、浮窗过期和暂停失效、点选前变更、切换标签与页面销毁 |
+| TestImportLexer | `activities/fix/FixActivity.lua` | 读入多行字符串及 emoji、空文件和读取错误，确保 LuaLexer 构造器仅接收正文 |
 | TestJavaCompletionBar | `activities/main/SymbolBar.lua` | Sora 浮窗的候选类型、参数位置、只读提示与点击回调，LuaEditor 原候选栏 |
 | TestModuleCompletion | `mods/editor/EditorCompletion.lua` | 候选去重、词表与模块优先级、组合输入、过期缓冲和模块版本丢弃、切换标签与控件销毁 |
 | TestProbeFile | `app/src/soraProbe/assets/ProbeFile.lua` | 隔离样本的版本保存、草稿恢复与重载冲突 |

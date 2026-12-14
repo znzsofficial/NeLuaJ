@@ -18,6 +18,7 @@ local function widget()
     if key == "requestFocus" then return function() v.focused=true end end
     if key == "performAccessibilityAction" then return function(action) v.accessibilityAction=action end end
     if key == "getResourceId" then return function() return 1 end end
+    if key == "setOnDismissListener" then return function(fn) v.onDismiss=fn; return v end end
     if key == "setSingleChoiceItems" then return function(labels, selected, choose)
       picker = { labels=labels, selected=selected, choose=choose, dialog=v }; return v
     end end
@@ -108,7 +109,13 @@ assert(group.radius == "16dp" and group.layout_marginLeft == "20dp", "home setti
 assert(loadfile(assets.."mods/settings/SettingsWiring.lua"))().apply()
 assert(FunctionBarItemDesc.text == "save_file · redo · backup", "retired actions must preserve the remaining custom actions and order")
 assert(FunctionTabTextSizeItemDesc.text == "14sp" and SymbolBarTextSizeItemDesc.text == "20sp")
-assert(#bindings==8, "every settings switch must install the supported native delegate")
+assert(#bindings==17, "every settings switch must install the supported native delegate")
+assert(SoraLineNumbersItemSwitch.checked and SoraCurrentLineItemSwitch.checked and not SoraCursorAnimationItemSwitch.checked)
+assert(SoraScrollFlingItemSwitch.checked and SoraScalableItemSwitch.checked and not SoraOverScrollItemSwitch.checked)
+assert(SoraIndentGuidesItemSwitch.checked and SoraBracketsItemSwitch.checked and not SoraUseTabsItemSwitch.checked)
+for _,tag in ipairs({"SoraNumber", "SoraFunction", "SoraOperator", "SoraReference"}) do
+  assert(_G[tag .. "Item"].onClick.onClick and _G[tag .. "Circle"])
+end
 for _, pair in ipairs(bindings) do
   local row,toggle=pair[1],pair[2]
   assert(type(row.contentDescription)=="string" and #row.contentDescription>0)
@@ -117,6 +124,36 @@ for _, pair in ipairs(bindings) do
   row.onClick(); assert(toggle.checked~=old, "row click did not toggle the controlled switch")
 end
 assert(saved.tablet_mode==true and saved.editor_magnifier==false)
+assert(saved.sora_line_numbers==false and saved.sora_current_line==false and saved.sora_cursor_animation==true)
+assert(saved.sora_scroll_fling==false and saved.sora_scalable==false and saved.sora_over_scroll==true)
+assert(saved.sora_indent_guides==false and saved.sora_brackets==false and saved.sora_use_tabs==true)
+
+local scroll = 650
+SettingsScroll.getScrollY = function() return scroll end
+SettingsScroll.scrollTo = function(_, y) scroll = y end
+local function checkSoraChoice(id, key, fallback, index, stored, label)
+  local row, summary = _G[id], _G[id .. "Desc"]
+  assert(summary.text == fallback)
+  row.onClick()
+  assert(picker.labels[picker.selected + 1] == fallback and picker.labels[index + 1] == label)
+  scroll = 0
+  picker.choose(picker.dialog, index)
+  picker.dialog.onDismiss()
+  assert(scroll == 650)
+  assert(saved[key] == stored and summary.text == label)
+  row.onClick()
+  assert(picker.selected == index)
+  picker.dialog.reset()
+  assert(saved[key] == nil and summary.text == fallback)
+end
+checkSoraChoice("SoraLineSpacingItem", "sora_line_spacing", "100%", 4, "150", "150%")
+checkSoraChoice("SoraCursorWidthItem", "sora_cursor_width", "2 dp", 2, "3", "3 dp")
+checkSoraChoice("SoraBlinkPeriodItem", "sora_blink_period", "500 ms", 0, "0", "sora_always_on")
+EditorTabSpacesItem.onClick()
+picker.choose(picker.dialog, 2)
+assert(saved.editor_tab_spaces == "8")
+picker.dialog.reset()
+assert(saved.editor_tab_spaces == nil)
 
 -- Settings and both real bar entry points agree on old, custom and reset sizes.
 local functionBar = require("activities.main.FunctionBar")
