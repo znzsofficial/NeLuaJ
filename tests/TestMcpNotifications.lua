@@ -11,13 +11,15 @@ json = {
   decode = function(token) return assert(values[token], "unknown JSON token") end,
 }
 local protocolVersion = "2025-11-25"
-local responseBody = [[{"result":{"protocolVersion":"2025-11-25"}}]]
+local function responseBody(id)
+  return ([[{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-11-25"}}]]):format(tonumber(id))
+end
 local connection = {
   getError = function() return nil end,
   isUsable = function() return true end,
   awaitEndpoint = function() return "https://test.invalid/messages" end,
   prepareResponse = function(id) prepared[#prepared + 1] = id end,
-  awaitResponse = function(id) awaited[#awaited + 1] = id; return responseBody end,
+  awaitResponse = function(id) awaited[#awaited + 1] = id; return responseBody(id) end,
 }
 local http = {
   validateServerUrl = function() return "" end,
@@ -31,7 +33,7 @@ local http = {
       header = function() return nil end,
       body = function()
         assert(payload.method == "initialize", "notification response body must not be read")
-        return responseBody
+        return responseBody(expectedId)
       end,
     }
   end,
@@ -57,6 +59,17 @@ assert(protocol.newRequest("request", {}, "explicit", allocateId).id == "explici
 assert(allocated == 0)
 assert(protocol.newRequest("request", {}, nil, allocateId).id == 1)
 print("PASS shared envelopes preserve explicit IDs and omit notification IDs")
+local batch = [=[[
+  {"jsonrpc":"2.0","result":{}},
+  {"jsonrpc":"2.0","id":null,"error":{"code":-32020}},
+  {"jsonrpc":"2.0","id":"7","result":{}},
+  {"jsonrpc":"2.0","id":7,"method":"ping","result":{}},
+  {"jsonrpc":"2.0","id":7,"result":{"matched":true}}
+]]=]
+assert(protocol.decodeResponse(batch, 7).result.matched)
+assert(not protocol.decodeResponse(batch, 8))
+assert(not protocol.decodeResponse([[{"id":7,"result":{}}]], 7))
+print("PASS only a matching response can settle a request in a mixed batch")
 local function checkTransport(sse)
   sent, prepared, awaited = {}, {}, {}
   local client = assert(loadfile(assets .. "mods/agent/MCPClient.lua"))()
@@ -104,5 +117,14 @@ assert(result and result.error and not err and not sentSession)
 responseContent = [[{"jsonrpc":"2.0","id":1,"result":{"content":[]}}]]
 result, err = request404(legacy)
 assert(not result and err == "MCP_HTTP_ERROR", "A contradictory success must not cause replay")
+for _, raw in ipairs({
+  [[{"jsonrpc":"2.0","id":null,"result":{}}]],
+  [[{"jsonrpc":"2.0","id":"1","result":{}}]],
+  [=[[{"jsonrpc":"2.0","id":1,"error":{"code":-32001}},{"jsonrpc":"2.0","id":2,"result":{}}]]=],
+}) do
+  responseContent = raw
+  result, err = request404(legacy)
+  assert(not result and err == "MCP_HTTP_ERROR", "ambiguous 404 must not trigger a second POST")
+end
 print("PASS session-bearing HTTP 404 with JSON-RPC error requires reinitialization")
 print("ALL-PASS")

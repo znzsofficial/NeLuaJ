@@ -151,14 +151,18 @@ Compare-Inventory 'Maintainer docs vs main index' $maintainerDocs $indexedDocs
 
 $buildScript = Read-RepositoryText 'app/build.gradle.kts'
 $sdkPatterns = @{
-  compileSdk = '(?s)compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)'
+  compileSdk = '(?s)compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)(?:\s*\{\s*minorApiLevel\s*=\s*(\d+)\s*\})?\s*\}'
   targetSdk = '\btargetSdk\s*=\s*(\d+)'
   minSdk = '\bminSdk\s*=\s*(\d+)'
 }
 foreach ($name in $sdkPatterns.Keys) {
   $sdk = [regex]::Match($buildScript, $sdkPatterns[$name])
   if (-not $sdk.Success) { throw "Unrecognized $name declaration; update the SDK inventory extractor" }
-  if ($texts['docs/BUILDING.md'] -notmatch ([regex]::Escape($name) + '\s*=\s*' + $sdk.Groups[1].Value + '\b')) {
+  $version = $sdk.Groups[1].Value
+  if ($name -eq 'compileSdk' -and $sdk.Groups[2].Success) {
+    $version += '.' + $sdk.Groups[2].Value
+  }
+  if ($texts['docs/BUILDING.md'] -notmatch ([regex]::Escape($name) + '\s*=\s*' + [regex]::Escape($version) + '\b(?!\.\d)')) {
     $issues.Add("BUILDING.md: synchronize $name with app/build.gradle.kts")
   }
 }

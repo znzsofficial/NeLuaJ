@@ -2,11 +2,13 @@
 
 本页针对 **NeLuaJ+ IDE 自身**。在手机中把用户 Lua 工程打成 APK，需独立的 [NeLuaJ-Builder](https://github.com/znzsofficial/NeLuaJ-Builder)，交接协议见 [BuilderHandoff.md](./BuilderHandoff.md)。
 
+本体 Debug 和 Release 已默认使用 Sora，无需试验开关。需要与本体并存的测试包时，按[独立工作台命令](../tools/runtime-audit/README.md#sora-工作台试验)构建。两包可能读写同一外部工程目录，测试请用副本。
+
 ## 环境与配置来源
 
 - 使用 **JDK 17**。仓库通过 Gradle wrapper 固定 Gradle，不要求另装全局 Gradle。
 - 使用 Android Studio 时，选择兼容仓库锁定 AGP/Kotlin 版本的 IDE；不要沿用旧 README 的 Ladybug 最低版本承诺。插件版本在 `gradle/libs.versions.toml`，wrapper 在 `gradle/wrapper/gradle-wrapper.properties`。
-- 当前 `app/build.gradle.kts`：`compileSdk = 37`、`targetSdk = 33`、`minSdk = 26`。构建机需要对应编译 SDK；最低设备 API 不代表只安装该版本 SDK 就能编译。
+- 当前 `app/build.gradle.kts`：编译平台 `compileSdk = 37.2`（Kotlin DSL 写作 `release(37) { minorApiLevel = 2 }`）、`targetSdk = 33`、`minSdk = 26`。两仓都需要安装 `sdkmanager "platforms;android-37.2"`；37.0 不满足 Coil 3.7.0 的 AAR 要求。
 - 使用 SDK Manager 安装项目要求的平台/工具；SDK 位置通过本机 Android 环境配置或 `local.properties` 的 `sdk.dir` 提供。不要提交本机 SDK 路径或凭据。
 - 桌面 Lua 测试另需 **PowerShell 7 (`pwsh`)** 和 PATH 上可用的 `java` / `javac`。相关 JAR 随仓库提供，来源边界见 [二进制清单](../app/libs/README.md)。
 
@@ -36,7 +38,36 @@ chmod +x gradlew
 
 输出在 `app/build/outputs/apk/debug/`。APK 名称带版本与构建时间，不要在安装脚本中写死某个时间戳。
 
+## 生成本体和 Standard 的未签名发行包
+
+使用版本 76 的[构建覆盖脚本](../tools/unsigned.gradle)，仅对这次调用关闭两种构建类型的调试标志和默认签名。常规 Release 仍配置了 Debug 证书，常规 Standard 继承 Debug。不要将普通构建或 CI 产物当作签名发行包。
+
+```powershell
+.\gradlew.bat -I tools/unsigned.gradle :app:assembleRelease :app:assembleStandard --no-configuration-cache
+```
+
+取 `app/build/outputs/apk/release/` 与 `app/build/outputs/apk/standard/` 下的 APK。用本机发布证书签名后，核对包名、版本码、是否可调试、上版证书指纹、对齐和[两种底包的依赖边界](../tools/runtime-audit/README.md#正式-ide-启用-sora-后)。Builder 在独立仓库构建。签名材料和 APK 不纳入源码提交。
+
+## Standard 试验底包
+
+普通构建保持现有入口。若要验证 IDE 专用库的归属，按[依赖隔离配方](../tools/runtime-audit/README.md#ide-依赖隔离)显式传入 `-PideIsolationProbe=true` 并构建 `:app:assembleIdeProbe`。独立的 `.ideprobe` 只用于对照，Standard 仍是可选底包。
+
+```powershell
+.\gradlew.bat :app:assembleDebug :app:assembleStandard
+python -B tools/runtime-audit/check_standard.py
+```
+
+`standard` 在同一 `:app` 内复用 Debug 构建设置和签名，输出 `app/build/outputs/apk/standard/NeLuaJ-Standard-*.APK`。独立安装后打开可选中并复制包名 `github.znzsofficial.neluaj.standard`。在新版 Builder 打包选项点「底包」，选择「Standard（试验）」，核对复核页的包名、版本及最低 SDK。旧版仍可手填上述包名。此设置跨工程保存。选择本体或清空自定义输入并确认即可恢复默认。旧工程未声明 `min_sdk` 时沿用 21，低于当前两个底包的 26，新版预检会提示换底包或调整工程配置，不自动改写。仅供试验，不能替代正式分发包。复测和门禁参数见[盘点工具](../tools/runtime-audit/README.md)。
+
+- 公共清单、主题、布局、宿主源码和运行时 JAR 接管链仍在 `main`。IDE Debug/Release 共用 `src/ide/` 的权限请求、Builder 可见性、保活服务和通知资源；`src/main/assets` 仍供现有桌面测试和 IDE 两种构建使用。
+- Standard 使用 `src/standard/` 的两个启动脚本、标签与清单覆盖，剔除依赖合入的 INTERNET 请求；成品权限由 Builder 按工程配置写入。保留 `github.znzsofficial.neluaj.R`，不按安装包名改 Java 命名空间。仅对 Standard 的 Java/Kotlin 编译排除五个 IDE 包，不按类名裁剪反射 API。
+- IDE 的 JVM 套件引用 AI、MCP 等实现，继续在 Debug 上运行。Standard 不重复注册该套件，CI 同时构建两种 APK 并在成品上核对隔离边界。更改构建类型名、源码目录或升级插件时复查编译任务过滤和 APK 门禁。
+
 ## 提交前的验证
+
+两仓的 Gradle JVM 测试在 `NELUAJ_TEST_TEMP` 下为当次运行分配独立目录，未指定时使用模块构建目录下的 `test-scratch`。任务结束后由 `cleanTestScratch` 清除本次子目录，包括测试断言失败的情况。强制结束进程时可能来不及清理。
+
+本机使用 PowerShell 7 时，可用 [临时目录脚本](../tools/with-test-temp.ps1) 启动前台测试命令，例如 `pwsh -File tools/with-test-temp.ps1 .\gradlew.bat :app:testDebugUnitTest`。若存在 `D:/NeLuaJ-Test` 则默认使用其 `scratch`，其他机器回退到项目 `build/test-scratch`，也可显式设置 `NELUAJ_TEST_TEMP`。脚本仅在子进程运行期间设置 `TEMP`、`TMP` 和 `TMPDIR`。Windows 上若 Gradle 刚退出时仍占用 JNA 文件，清理本次临时目录最多重试 10 次，每次间隔 500 毫秒，耗尽后报告原命令退出码与清理错误。模拟器验收须把启动、操作和关闭模拟器放在同一个前台脚本内，等待模拟器退出后再清除临时磁盘。不要包裹启动后立刻返回的后台命令。
 
 下面 PowerShell 命令在 Windows / Linux / macOS 的 PowerShell 7 中运行：
 

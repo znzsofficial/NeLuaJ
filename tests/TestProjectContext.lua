@@ -148,7 +148,7 @@ luajava = { bindClass = function(name)
 end }
 local Session = assert(loadfile(assets .. "mods/editor/EditorSession.lua"))()
 package.loaded["mods.editor.EditorSession"] = Session
-local tabTable, added, loaded, stored = {}, {}, {}, {}
+local tabTable, added, loaded, stored, restoredOrder = {}, {}, {}, {}, {}
 local saveResult, selected, revealed = true, nil, nil
 package.loaded["mods.utils.LuaKV"] = {
     set = function(ns, key, value)
@@ -163,12 +163,18 @@ package.loaded["mods.utils.TabUtil"] = {
     add = function(path, options)
         assert(options.select == false)
         added[#added + 1] = path
+        restoredOrder[#restoredOrder + 1] = path
     end,
     revealRestored = function(path) revealed = path end,
 }
 package.loaded["mods.utils.EditorUtil"] = {
     currentFile = function() return Session.current() end,
-    load = function(path) loaded[#loaded + 1] = path; return true end,
+    load = function(path)
+        loaded[#loaded + 1] = path
+        restoredOrder[#restoredOrder + 1] = path
+        Session.setCurrent(path)
+        return true
+    end,
     setSelection = function(position) selected = position end,
 }
 local Workspace = assert(loadfile(assets .. "activities/main/Workspace.lua"))()
@@ -179,7 +185,11 @@ mLuaEditor = { getSelectionEnd = function(...)
     assert(select("#", ...) == 0, "Java editor members must be called with dot")
     return 17
 end }
-for path in pairs(files) do tabTable[path] = {}; Session.remember(path); Session.setCursor(path, 4) end
+local function tabAt(position)
+    return { obj = { getPosition = function() return position end } }
+end
+for path in pairs(files) do tabTable[path] = tabAt(0); Session.remember(path); Session.setCursor(path, 4) end
+tabTable["/Projects/Alpha/src/other.lua"] = tabAt(2)
 tabTable["/Projects/Alpha/missing.lua"] = {}
 Session.setCurrent("/Projects/Alpha/main.lua")
 assert(Workspace.saveFor())
@@ -205,5 +215,21 @@ stored["/Projects/Alpha"] = {
 local oldBetaCursor = Session.cursor("/Projects/Beta/open.lua")
 assert(not Workspace.restoreCurrent())
 assert(#added == 1 and #loaded == 1 and Session.cursor("/Projects/Beta/open.lua") == oldBetaCursor)
+local first, middle, last = "/Projects/Alpha/init.lua", "/Projects/Alpha/main.lua", "/Projects/Alpha/src/other.lua"
+files[first], tabTable[first], tabTable[middle] = true, tabAt(0), tabAt(1)
+Session.remember(last)
+Session.remember(middle)
+assert(Workspace.saveFor())
+local record = stored["/Projects/Alpha"]
+local expected = table.concat({ first, middle, last }, ",")
+assert(table.concat(record.tabs, ",") == expected, "save the visual order rather than recent usage")
+record.tabs[4] = "/Projects/Alpha/./main.lua"
+restoredOrder, revealed = {}, nil
+Session.setCurrent(nil)
+assert(Workspace.restoreCurrent() and table.concat(restoredOrder, ",") == expected)
+assert(revealed == middle and Session.current() == middle and #loaded == 2, "load the active file exactly once")
+record.tabs, restoredOrder = false, {}
+assert(Workspace.restoreCurrent() and #restoredOrder == 1 and restoredOrder[1] == middle)
+print("PASS workspace preserves tab order, active position, and active-only recovery")
 print("PASS actual Workspace saves by project root and rejects foreign restored state")
 print("ALL-PASS")

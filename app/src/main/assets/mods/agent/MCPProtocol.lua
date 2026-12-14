@@ -172,20 +172,29 @@ function M.responseHeader(response, name)
   return ok and type(value) == "string" and value or nil
 end
 
-function M.decodeResponse(raw, expectedId, requireEnvelope)
+function M.decodeResponse(raw, expectedId)
   local decoded = Json.decode(raw, 2 * 1024 * 1024)
   local function match(value)
-    if not Json.isObject(value) or (requireEnvelope and value.jsonrpc ~= "2.0") then return false end
+    if not Json.isObject(value) or value.jsonrpc ~= "2.0" or value.method ~= nil then return false end
     if (value.result == nil) == (value.error == nil) then return false end
     if value.error ~= nil and not Json.isObject(value.error) then return false end
-    return value.id == expectedId or value.id == nil or value.id == Json.null
+    return value.id == expectedId and expectedId ~= nil
   end
-  if match(decoded) then return decoded end
+  -- Even an uncorrelated result makes a session-bearing 404 ambiguous. Keep
+  -- it out of the request's result, but tell the transport not to replay it.
+  local function hasResult(value)
+    return Json.isObject(value) and value.result ~= nil
+  end
+  if match(decoded) then return decoded, hasResult(decoded) end
   if Json.isArray(decoded) then
+    local matched, resultSeen
     for _, candidate in ipairs(decoded) do
-      if match(candidate) then return candidate end
+      if not matched and match(candidate) then matched = candidate end
+      resultSeen = resultSeen or hasResult(candidate)
     end
+    return matched, resultSeen
   end
+  return nil, hasResult(decoded)
 end
 
 return M

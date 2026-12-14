@@ -2,6 +2,7 @@
 local SelectMain = require "mods.PreSelection.SelectMain"
 local MagnifierManager = require "mods.utils.MagnifierManager"
 local Minimap = require "mods.editor.EditorMinimap"
+local Session = require "mods.editor.EditorSession"
 local ActionMode = bindClass "androidx.appcompat.view.ActionMode"
 local MotionEvent = bindClass "android.view.MotionEvent"
 local _M = {}
@@ -12,47 +13,68 @@ function _M.init()
     return SelectMain.init()
 end
 
+function _M.clearHints()
+    analyseToken = analyseToken + 1
+    local bar = select_hint_bar or ps_bar
+    if not bar then return end
+    SelectMain.allMoveView(bar)
+    local parent = bar.getParent()
+    if parent then parent.setVisibility(8) end
+end
+
 function _M.javaClassAnalyse(view, status)
-    local hintBar = select_hint_bar or ps_bar
-    if not hintBar then return end
-    local hintBarParent = hintBar.getParent()
-    if view.getSelectedText() and status then
+    if view ~= mLuaEditor then return end
+    _M.clearHints()
+    local bar = select_hint_bar or ps_bar
+    if not bar or not status or not Session.current() then return end
+    local first, last = view.getSelectionStart(), view.getSelectionEnd()
+    local sora = view.caretOffset
+    -- Do not copy a large selection or queue one class lookup per drag event.
+    if sora and (first == last or last - first > 128 or view.hasComposingText()) then return end
+    local token, binding = analyseToken, Session.identity()
+    local function current()
+        return token == analyseToken and view == mLuaEditor and Session.isBinding(binding)
+            and Session.identity().bufferRevision == binding.bufferRevision
+            and view.getSelectionStart() == first and view.getSelectionEnd() == last
+            and not (sora and view.hasComposingText())
+    end
+    local function lookup()
+        if not current() then return end
         local text = view.getSelectedText()
-        analyseToken = analyseToken + 1
-        local token = analyseToken
-        SelectMain.allMoveView(hintBar) -- 避免连续选择时重复堆叠旧结果
+        if not text or text == "" or (sora and not text:match("^[%a_$][%w_$]*$")) then return end
+        local function valid()
+            return current() and view.getSelectedText() == text
+        end
         SelectMain.new(text, function(content)
-            if token ~= analyseToken then
-                return -- 过期请求，丢弃旧结果
+            if not valid() then return end
+            if type(content) ~= "table" then
+                print("error:" .. tostring(content))
+                return
             end
-            if view.getSelectedText() ~= text then
-                return -- 选区已变化，避免回写旧数据
-            end
-            if type(content) == "table" then
-                -- 不为表则是错误信息
-                local classList = content[text] or {}
-                if next(classList) and hintBarParent then
-                    hintBarParent.setVisibility(0) -- 有结果时显示
-                end
-                for _, v in pairs(classList) do
-                    SelectMain.addView(v, nil, nil, hintBar)
-                end
-            else
-                print("error:" .. content) --出现错误
+            local classList = content[text] or {}
+            local parent = bar.getParent()
+            if next(classList) and parent then parent.setVisibility(0) end
+            for _, name in ipairs(classList) do
+                SelectMain.addView(name, view, nil, bar, valid)
             end
         end)
-    else
-        analyseToken = analyseToken + 1 -- 使在途请求失效
-        SelectMain.allMoveView(hintBar) -- 移除所有新增的控件
-        if hintBarParent then
-            hintBarParent.setVisibility(8) -- 无选中时隐藏
-        end
     end
+    if sora then view.postDelayed(lookup, 100) else lookup() end
 end
 
 local function commentEnabled()
     local value = this.getSharedData("editor_actionmode_comment", true)
     return value == true or value == "true" or value == 1
+end
+
+function _M.applySoraComment(editor, toggleBlockComment)
+    local function action()
+        if editor == mLuaEditor and Session.current() and commentEnabled()
+            and editor.isSelectText() and not editor.hasComposingText() then
+            toggleBlockComment(editor)
+        end
+    end
+    editor.setCommentAction(res.string.block_comment, commentEnabled() and action or nil)
 end
 
 local function magnifierEnabled()
@@ -86,7 +108,7 @@ local function actionMode(view, toggleBlockComment)
             if commentEnabled() then
                 local commentItem = menu.add(0, 4, 0, res.string.block_comment)
                 commentItem.setShowAsAction(2)
-                commentItem.setIcon(res.drawable("ic_comment"))
+                commentItem.setIcon(res.drawable("ic_block_comment"))
             end
             array.recycle()
             return true
@@ -121,8 +143,17 @@ local function actionMode(view, toggleBlockComment)
 end
 
 function _M.install(editor, toggleBlockComment)
+    if editor.caretOffset then
+        editor.setSelectionListener(function()
+            if editor ~= mLuaEditor then return end
+            _M.javaClassAnalyse(editor, editor.isSelectText())
+            Minimap.syncSelection()
+        end)
+        return
+    end
     MagnifierManager.initMagnifier(editor)
     editor.OnSelectionChangedListener = function(status)
+        if editor ~= mLuaEditor then return end
         _M.javaClassAnalyse(editor, status)
         if not clipboardActionMode and status then
             activity.startSupportActionMode(actionMode(editor, toggleBlockComment))

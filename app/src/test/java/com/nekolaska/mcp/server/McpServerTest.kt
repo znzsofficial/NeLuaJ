@@ -73,6 +73,13 @@ class McpServerTest {
         val adapter = McpProtocolAdapter(cancellable)
         val params = JSONObject().put("name", "echo")
         val call = request("tools/call", params)
+        for (field in listOf("result", "error")) {
+            val mixedCall = JSONObject(call).put(field, JSONObject()).toString()
+            assertEquals(400, adapter.handle(mixedCall, version, "first").status)
+            val mixedCancel = cancellation(7).put(field, JSONObject()).toString()
+            assertEquals(400, adapter.handle(mixedCancel, version, "first").status)
+        }
+        assertTrue(callIds.isEmpty() && cancelled.isEmpty())
         repeat(2) { adapter.handle(call, version) }
         adapter.handle(call, version, "first")
         adapter.handle(request("tools/call", params, id = "7"), version, "first")

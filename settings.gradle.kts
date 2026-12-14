@@ -37,3 +37,12 @@ dependencyResolutionManagement {
 
 rootProject.name = "NeLuaJ+"
 include(":app")
+
+// The two local libraries are fixtures, never part of a normal IDE or runtime build.
+if (providers.gradleProperty("ideIsolationProbe").orNull == "true") {
+    for (name in listOf("direct", "leaf")) {
+        val path = ":probe-$name"
+        include(path)
+        project(path).projectDir = file("tools/runtime-audit/probe/$name")
+    }
+}

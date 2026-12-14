@@ -57,7 +57,7 @@ local function notifyProgress(state)
     tool = state.currentTool,
     done = state.done,
   }
-  postToMain(function()
+  pcall(postToMain, function()
     if state.serial ~= subSerial then return end
     if current and current ~= state then return end
     if state.done and not snapshot.done then return end
@@ -101,15 +101,16 @@ end
 --- 子代理可用工具：完整内置工具，但排除委派与任务计划（防递归、计划归主代理）
 local function subTools()
   local source = c().getBuiltinTools and c().getBuiltinTools() or {}
-  local tools = {}
+  local tools, names = {}, {}
   for _, tool in ipairs(source) do
     local fn = tool["function"]
     local name = fn and fn.name or tool.name
-    if name ~= "run_subtask" and name ~= "update_todos" then
+    if name and name ~= "run_subtask" and name ~= "update_todos" then
       tools[#tools + 1] = tool
+      names[name] = true
     end
   end
-  return tools
+  return tools, names
 end
 
 local function buildPrompt()
@@ -146,13 +147,7 @@ function _M.run(task, lightweight, taskContext)
   state.serial = subSerial
   state.parentTaskId = taskContext.taskId
   state.task = task
-  current = state
-  notifyProgress(state)
-
-  local messages = {
-    { role = "system", content = buildPrompt() },
-    { role = "user", content = task },
-  }
+  local messages
 
   -- 跟踪当前子代理派发的活跃网络请求句柄与工具 Job，取消或超时时联动中止底层任务
   local activeStreamCall = nil
@@ -165,7 +160,7 @@ function _M.run(task, lightweight, taskContext)
   end
   local function cancelToolJob(job)
     if not job then return end
-    postToMain(function()
+    pcall(postToMain, function()
       if c().cancelToolJob then pcall(c().cancelToolJob, job)
       else cancelHandle(job) end
     end)
@@ -179,11 +174,11 @@ function _M.run(task, lightweight, taskContext)
     state.currentTool = nil
     -- 中止可能仍在后台狂奔的网络请求或工具任务
     local stream = activeStreamCall
-    postToMain(function() cancelHandle(stream) end)
+    if stream then pcall(postToMain, function() cancelHandle(stream) end) end
     cancelToolJob(activeToolJob)
     activeStreamCall, activeToolJob = nil, nil
     if not state.ok and c().cancelToolConfirm then
-      postToMain(function()
+      pcall(postToMain, function()
         if state.serial == subSerial and (not current or current == state) then pcall(c().cancelToolConfirm) end
       end)
     end
@@ -192,6 +187,14 @@ function _M.run(task, lightweight, taskContext)
     syncEvent.notify()
   end
   state.finish = finish
+
+  -- These callbacks cross owner-thread boundaries. A thrown launch or UI
+  -- callback must wake the worker even when the caller swallows the error.
+  local function guarded(fn)
+    return function(...)
+      if not pcall(fn, ...) then finish("子任务执行异常，已停止", false) end
+    end
+  end
 
   local function setStatus(text)
     local report = c().setStatus
@@ -208,9 +211,16 @@ function _M.run(task, lightweight, taskContext)
 
   local runToolCalls
 
-  local function step()
+  local step
+  step = guarded(function()
     stopIfCancelled()
     if state.done then return end
+    if not messages then
+      messages = {
+        { role = "system", content = buildPrompt() },
+        { role = "user", content = task },
+      }
+    end
     state.rounds = state.rounds + 1
     -- 可选回合上限（默认 0 = 不限制）：超出即结束子任务
     local maxRounds = c().getMaxRounds and c().getMaxRounds() or 0
@@ -228,8 +238,10 @@ function _M.run(task, lightweight, taskContext)
     local function liveRequest()
       return not state.done and not state.cancelled and current == state and serial == requestSerial
     end
+    local tools, allowed = subTools()
     local call = c().sendStream(messages, {
-      builtinTools = subTools(),
+      builtinTools = tools,
+      validateRequest = liveRequest,
       modelOverride = override,
       onPrepared = function(usage)
         if not liveRequest() then return end
@@ -240,7 +252,7 @@ function _M.run(task, lightweight, taskContext)
         local report = c().reportMeasuredUsage
         if liveRequest() and report then pcall(report, usage) end
       end,
-      onToolCalls = function(toolCalls, text, reasoningContent, responseOutput, responseOrigin)
+      onToolCalls = guarded(function(toolCalls, text, reasoningContent, responseOutput, responseOrigin, advertised)
         stopIfCancelled()
         if not liveRequest() or completed then return end
         completed = true
@@ -256,7 +268,20 @@ function _M.run(task, lightweight, taskContext)
           assistantMsg.response_origin = responseOrigin
         end
         assistantMsg.tool_calls = {}
+        local prepared = {}
         for _, tc in ipairs(toolCalls) do
+          local raw = tc.arguments
+          local decoded, args = pcall(json.decode, raw)
+          if not decoded or type(args) ~= "table" or type(raw) ~= "string" or not raw:match("^%s*{") then
+            finish("子任务工具参数无效，未执行本批工具", false)
+            return
+          end
+          local name = c().normalizeToolName(tc.name, args)
+          if not allowed[name] or (advertised and not advertised[name]) then
+            finish("子任务请求了本轮不可用的工具，未执行本批工具", false)
+            return
+          end
+          prepared[#prepared + 1] = { id = tc.id, name = name, args = args }
           assistantMsg.tool_calls[#assistantMsg.tool_calls + 1] = {
             id = tc.id,
             item_id = tc.item_id,
@@ -266,9 +291,14 @@ function _M.run(task, lightweight, taskContext)
           if tc.legacy_function_call then assistantMsg.legacy_function_call = true end
         end
         messages[#messages + 1] = assistantMsg
-        runToolCalls(toolCalls, 1, function()
+        runToolCalls(prepared, 1, function()
           postToMain(step)
         end)
+      end),
+      onEmptyAfterTools = function()
+        if not liveRequest() or completed then return end
+        completed, activeStreamCall = true, nil
+        finish("子代理已完成工具操作，但未返回总结文本。可直接检查相关文件或让其补充说明。", true)
       end,
       onDone = function(text, incomplete)
         if not liveRequest() or completed then return end
@@ -297,17 +327,14 @@ function _M.run(task, lightweight, taskContext)
     if state.done or state.cancelled then
       if not state.ok then cancelHandle(call) end
     elseif not completed and serial == requestSerial then activeStreamCall = call end
-  end
+  end)
 
   runToolCalls = function(toolCalls, index, onAll)
     stopIfCancelled()
     if state.done then return end
     if index > #toolCalls then onAll() return end
     local tc = toolCalls[index]
-    local args = {}
-    pcall(function() args = json.decode(tc.arguments) end)
-    if type(args) ~= "table" then args = {} end
-    tc.name = c().normalizeToolName(tc.name, args)
+    local args = tc.args
     local accepted, started = false, false
     local function waitTimedOut(info)
       return info and info.fileMutation and "子任务等待超时，已请求取消；文件事务结果待确认"
@@ -349,7 +376,7 @@ function _M.run(task, lightweight, taskContext)
       started = true
       state.currentTool = tc.name
       notifyProgress(state)
-      local job = c().executeToolAsync(tc.name, args, proceedWithResult, {
+      local job = c().executeToolAsync(tc.name, args, guarded(proceedWithResult), {
         scope = taskContext.scope,
         parentId = taskContext.taskId or taskContext.parentId,
         toolCallId = tc.id,
@@ -368,15 +395,17 @@ function _M.run(task, lightweight, taskContext)
     if c().shouldAutoApprove(tc.name, args) then
       execute()
     elseif c().requiresConfirmation(tc.name, args) or c().isDestructiveTool(tc.name) then
-      c().showToolConfirm(tc.name, args, execute, function()
+      c().showToolConfirm(tc.name, args, guarded(execute), guarded(function()
         if not started then proceedWithResult("用户拒绝执行此操作", false) end
-      end)
+      end))
     else
       execute()
     end
   end
 
-  postToMain(step)
+  current = state
+  notifyProgress(state)
+  if not pcall(postToMain, step) then finish("子任务启动失败", false) end
 
   -- 若单测等环境已同步完成，直接返回；否则通过 CountDownLatch 挂起出让 CPU，直到主线程 finish() 精准唤醒
   if not state.done then

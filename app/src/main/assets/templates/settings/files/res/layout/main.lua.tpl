@@ -6,9 +6,8 @@ local RadioButton = bindClass "com.google.android.material.radiobutton.MaterialR
 local Switch = bindClass "com.google.android.material.materialswitch.MaterialSwitch"
 local TextView = bindClass "com.google.android.material.textview.MaterialTextView"
 local Button = bindClass "com.google.android.material.button.MaterialButton"
-local Screen = require "app.screen"
 
-return Screen.wrap({
+return {
   ScrollView, layout_width = "match", layout_height = "match", fillViewport = true,
   { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "20dp",
     { TextView, text = res.string.settings_title, textSize = "24sp", textColor = "?attr/colorOnSurface" },
@@ -42,4 +41,4 @@ return Screen.wrap({
       textColor = "?attr/colorOnSurfaceVariant",
       layout_width = "match", layout_marginTop = "12dp" },
   },
-})
+}

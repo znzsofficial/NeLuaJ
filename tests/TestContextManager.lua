@@ -180,6 +180,26 @@ boundedOptions.overflowUsed = bounded.estimate({ regular[1], regular[#regular] }
 assert(prepare({ history[#history] }, boundedOptions).err == "context_overflow_unreducible")
 print("PASS bounded preview work, contiguous user suffix and strict overflow reduction")
 
+do
+  local long, meter = withEncoder("chat", 900)
+  local history = {}
+  for i = 1, 5000 do
+    history[#history + 1] = message("user", "earlier " .. i)
+    history[#history + 1] = message("assistant", "answer " .. i)
+  end
+  history[#history + 1] = message("user", "current goal")
+  history[#history + 1] = { role = "assistant", tool_calls = {
+    { id = "latest", type = "function", ["function"] = { name = "read_file", arguments = "{}" } },
+  } }
+  local body = string.rep("original output ", 70)
+  history[#history + 1] = { role = "tool", tool_call_id = "latest", content = body }
+  local tail = assert(Context.buildApiMessages(history, long))
+  assert(tail[#tail - 2].content == "current goal" and tail[#tail - 1].tool_calls[1].id == "latest")
+  assert(tail[#tail].content == body and tail[#tail].tool_call_id == "latest")
+  assert(meter.probes <= 20 and meter.estimate(tail).used <= meter.budget)
+end
+print("PASS a 5000-turn workspace keeps the last goal and unabridged tool batch within budget")
+
 local manualOptions, manualWire = withEncoder("chat", 900)
 local shortHistory = { message("user", "Hi"), message("assistant", "Hello"), message("user", "Latest goal") }
 local original = assert(Context.buildApiMessages(shortHistory, manualOptions))
@@ -407,7 +427,13 @@ configure(function(_, callbacks)
   pending = callbacks
   return { cancel = function() cancelled = cancelled + 1; callbacks.onError("cancelled") end }
 end)
+local scopeCurrent = true
+summaryOptions.isScopeCurrent = function() return scopeCurrent end
 local handle = Context.buildCompressedApiMessages(extended, function() delivered = delivered + 1 end, true, summaryOptions)
+assert(pending.validateRequest())
+scopeCurrent = false
+assert(not pending.validateRequest(), "a queued summary retry must recheck its original scope")
+summaryOptions.isScopeCurrent = nil
 assert(handle and pending)
 handle.cancel()
 handle.cancel()

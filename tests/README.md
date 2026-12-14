@@ -49,6 +49,20 @@ UI 套件模拟视图/宿主接口，只验证其调用与装配，不验证 And
 
 CI/脚本判定标准：每个套件必须退出码为零且输出行首 `ALL-PASS` 才算通过；失败时应使用非零退出或抛出断言，且不得打印通过标记。单独出现 `FAILURES: n` 并不是 runner 的失败解析协议。`check_build_maintenance.ps1` 覆盖标记、退出码、语法错误和编译失败的传播。
 
+### Sora 语言功能
+
+本体 Debug 已包含 Sora 和控件映射单测，可直接运行以下命令。工作台套件还覆盖作用域配色、回车缩进、常见文件的词法扫描、取消与上限、混合换行、JSON 首错位置及菜单与浮窗共用结果。SoraSelectionTest 检查选区变化和取消，LuaDiagnosticsTest 检查内置诊断详情、UTF-16 行范围、空行锚点和不可用结果。普通 APK 的运行时依赖见[隔离记录](../docs/RUNTIME_INVENTORY.md#2026-12-14-sora-工作台隔离)。
+
+```powershell
+& ./tools/with-test-temp.ps1 ./gradlew.bat :app:testDebugUnitTest --tests 'com.nekolaska.editor.*' --tests 'org.json.catalogtest.JavaCatalogTest' --tests 'com.nekolaska.ideprobe.*'
+```
+
+词表与工程成员的 JVM 回归不依赖 Sora。候选显示和失效的 Lua 回归见 `TestModuleCompletion` 和 `TestEditorAdapter`。
+
+```powershell
+& ./tools/with-test-temp.ps1 ./gradlew.bat :app:testDebugUnitTest --tests 'com.nekolaska.editor.LuaVocabularyTest' --tests 'com.nekolaska.editor.LuaMembersTest' --tests 'com.nekolaska.editor.LuaAnonymousExportsTest'
+```
+
 ## 运行原理
 
 ### Run.java（行为测试驱动）
@@ -126,9 +140,16 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestSessionState | `mods/agent/SessionState.lua` | 会话工作集、快照与撤销/恢复 |
 | TestChangeSet | `mods/agent/ChangeSet.lua` | 旧格式文本、二进制和目录快照的只读检查，以及损坏、跨工程与超限历史 |
 | TestFileMutationService | `mods/files/FileMutationService.lua` | 统一入口、固定作用域、版本候选、取消收尾、恢复重播与主线程通知；进程级队列路由及无 UI 回调时释放令牌 |
-| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 剪切重试、标签结果、显式粘贴目标；目录进退、工程树局部通知与实时点击、图标刷新和窄栏入口 |
+| TestBrowserFileOps | `mods/files/BrowserFileOps.lua`、`activities/main/MainFileList.lua`、`activities/main/MainPublic.lua` | 剪切重试、标签结果、显式粘贴目标；目录进退、工程树局部通知与实时点击、图标刷新、IDE 与工作台源码后缀和窄栏入口 |
 | TestFileBrowserState | `activities/main/FileBrowserState.lua` | 树展开、目录失败重试、工作区恢复、定位、慢读占位、并发取消与过期回包 |
 | TestExternalFileFacade | `mods/files/ExternalFileFacade.lua` | 固定授权工程、客户端版本前置条件、持久请求去重、无 UI 恢复和提交后取消通知 |
+| TestDefinitionNavigation | `mods/editor/DefinitionNavigation.lua` | 定义、引用与模块调用检查共用返回历史和保存保护，覆盖空列表、部分结果、模块去重校验、浮窗过期和暂停失效、点选前变更、切换标签与页面销毁 |
+| TestJavaCompletionBar | `activities/main/SymbolBar.lua` | Sora 浮窗的候选类型、参数位置、只读提示与点击回调，LuaEditor 原候选栏 |
+| TestModuleCompletion | `mods/editor/EditorCompletion.lua` | 候选去重、词表与模块优先级、组合输入、过期缓冲和模块版本丢弃、切换标签与控件销毁 |
+| TestProbeFile | `app/src/soraProbe/assets/ProbeFile.lua` | 隔离样本的版本保存、草稿恢复与重载冲突 |
+| TestSoraWorkbench | `app/src/soraWorkbench/assets/SoraWorkbench.lua` | 工作台控件切换、保存冲突、正文和选区保留、失败回退与旧请求作废 |
+| TestEditorAdapter | `mods/editor/EditorAdapter.lua` | UTF-16 光标与跨行选区、未保存正文快照、输入通知合并、无消费者时不复制全文、监听释放、修订、撤销重做与重复打开文件 |
+| TestEditorSelection | `mods/editor/EditorSelection.lua`、`mods/utils/EditorUtil.lua` | Sora 明暗与自定义变量配色、拖选合并、同文异位、过期类名提示、注释开关、组合输入、反向选区与 CRLF |
 | TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空；布局应用检查原标签和版本，验证刷新失败后旧文本不能回写 |
 | TestLayoutTools | `mods/agent/ToolSchemas.lua`、`mods/agent/ToolExecutor.lua`、`mods/agent/AgentChat.lua` | 布局工具 schema、策略和分发；不执行 Android 布局分析器 |
 | TestToolRegistry | `mods/agent/ToolRegistry.lua`、`mods/agent/ToolSchemas.lua` | 注册元数据、兼容 schema、执行器策略和双语标签 |

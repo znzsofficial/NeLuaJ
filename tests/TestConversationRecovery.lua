@@ -106,6 +106,40 @@ assert(#unreadable == 0 and readError == "index_read_failed")
 KV.read = realRead
 print("PASS index I/O failure is not reported as an empty success")
 
+do
+  local store = fresh("corrupt_shape")
+  local row = assert(store.create("original", "/Projects/A"))
+  local path = root .. "/conversations/_index.json"
+  local body = root .. "/conversations/" .. row.id .. ".json"
+  local indexBytes, recordBytes = assert(realRead(path)), assert(realRead(body))
+  for _, id in ipairs({false, {}, " ", " _index", row.id .. " "}) do
+    local damaged = ser({{id = id}})
+    assert(realWrite(path, damaged))
+    local _, reason = store.loadIndex(true)
+    assert(reason == "index_corrupt" and not store.create("blocked", row.projectPath))
+    assert(realRead(path) == damaged and realRead(body) == recordBytes)
+  end
+  assert(realWrite(path, indexBytes))
+  local hole = { [1] = {role = "user", content = "start"}, [3] = {role = "assistant", content = "tail"} }
+  assert(not store.save(row.id, hole, row.projectPath) and realRead(body) == recordBytes)
+  for _, messages in ipairs({"invalid", hole, {hole[1], false, hole[3]}}) do
+    row.messages = messages
+    assert(realSet("conversations", row.id, row))
+    local damaged = assert(realRead(body))
+    local _, reason = restart().load(true)
+    assert(reason == "record_corrupt:" .. row.id and not store.rename(row.id, "blocked", row.projectPath))
+    assert(realRead(path) == indexBytes and realRead(body) == damaged)
+  end
+  assert(realWrite(body, recordBytes))
+  options.encode = function() return nil end
+  local deleted, reason = store.delete(row.id, row.projectPath)
+  assert(not deleted and reason == "index_encode_failed")
+  assert(realRead(path) == indexBytes and realRead(body) == recordBytes)
+  options.encode = ser
+  assert(restart().get(row.id, row.projectPath).name == "original")
+  print("PASS malformed IDs and damaged histories block writes; failed index encoding preserves deleted data")
+end
+
 cs = fresh("journal_failure", legacy())
 KV.set = function(ns, key, value)
   if ns == "conversations" and key == "_legacy_migration" then return false end
@@ -124,6 +158,17 @@ local invalid, invalidError = cs.load(true)
 assert(#invalid == 0 and invalidError == "legacy_corrupt" and shared.ai_conversations == "not valid data")
 assert(cs.create("must not replace source", "/Projects/A") == nil)
 print("PASS invalid legacy data remains intact and returns an explicit error")
+
+do
+  local rows = legacy()
+  rows[2].messages = { [2] = {role = "user", content = "recoverable"} }
+  local store = fresh("invalid_legacy_messages", rows)
+  local original = shared.ai_conversations
+  local _, reason = store.load(true)
+  assert(reason == "legacy_corrupt" and shared.ai_conversations == original)
+  assert(not KV.exists("conversations", "second"))
+  print("PASS a sparse legacy history is not migrated as an empty conversation")
+end
 
 cs = fresh("cleanup_failure", legacy())
 local normalSetter = options.setData

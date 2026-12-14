@@ -82,6 +82,7 @@ package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] 
 package.loaded["androidx.core.view.GravityCompat"] = GravityCompat
 package.loaded["androidx.appcompat.widget.PopupMenu"] = {}
 local editor = {
+  bufferText = function() return buffer end,
   currentFile = function() return "/p/main.lua" end,
   refreshCleanInit = function() end,
   save = function()
@@ -92,6 +93,11 @@ local editor = {
   end,
 }
 local actions = { hideSearchBar = function() searchVisible = false end }
+local codeCommands = {
+  go_to_definition = "goToDefinition", find_references = "findReferences",
+  go_back_to_source = "goBackToSource", check_module_calls = "checkModuleCalls",
+}
+for _, action in pairs(codeCommands) do actions[action] = function() return action end end
 local init = { Actions = actions, VISIBLE = 0, bindToolbarRun = function(item, icon) item.icon = icon end,
   isTabletMode = function() return false end }
 package.loaded.environment = true
@@ -150,6 +156,9 @@ local function menu()
   end }
 end
 assert(onCreateOptionsMenu(menu()))
+for title, action in pairs(codeCommands) do
+  assert(menuActions[title].onMenuItemClick() == action, "incorrect menu binding: " .. title)
+end
 for title, icon in pairs({ run_code = "play", undo = "undo", redo = "redo" }) do
   assert(menuActions[title].flags == 2 and menuActions[title].icon == icon, title .. " must stay in the top toolbar")
 end
@@ -162,11 +171,13 @@ assert(finished == 1 and saves == 2)
 print("PASS actual MainActivity menu/Back share guard; saved Back returns once; onPause is non-modal")
 
 local disposal = {}
+actions.clearDefinitionHistory = function() disposal[#disposal + 1] = "clear navigation" end
 package.loaded["mods.mcp.EditorBridge"].unregister = function() disposal[#disposal + 1] = "detach editor" end
 package.loaded["mods.agent.ChatUI"].saveCurrentConversation = function() disposal[#disposal + 1] = "save conversation" end
 package.loaded["mods.agent.MCPClient"] = { shutdown = function() disposal[#disposal + 1] = "retire outbound" end }
-init.stopCheck = noop
+editor.releaseAdapter = function() disposal[#disposal + 1] = "release adapter" end
+init.stopCheck = function() disposal[#disposal + 1] = "stop checks" end
 onDestroy()
-assert(table.concat(disposal, ",") == "detach editor,save conversation,retire outbound")
+assert(table.concat(disposal, ",") == "clear navigation,detach editor,save conversation,retire outbound,stop checks,release adapter")
 print("PASS Activity teardown detaches the inbound editor bridge and retires only the outbound client")
 print("ALL-PASS")

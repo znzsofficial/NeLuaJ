@@ -62,7 +62,7 @@ $cp = $Luajpp, $out -join [System.IO.Path]::PathSeparator
 
 # ── 语法检查模式 ──
 if ($Check) {
-  & java -noverify -cp $cp SyntaxCheck @Check
+  & java '-Dfile.encoding=UTF-8' -noverify -cp $cp SyntaxCheck @Check
   if ($LASTEXITCODE -ne 0) {
     throw "Lua syntax check failed (exit $LASTEXITCODE)."
   }
@@ -85,7 +85,8 @@ foreach ($s in $suites) {
   try {
     $ErrorActionPreference = "Continue"
     $env:NELUAJ_TEST_SUITE = Join-Path $testsDir "$s.lua"
-    $lines = @(& java -noverify -cp $cp Run (Join-Path $testsDir "build_maintenance_bootstrap.lua") 2>&1)
+    # Lua loadfile reads the suite using the JVM charset, including on Windows JDK 17.
+    $lines = @(& java '-Dfile.encoding=UTF-8' -noverify -cp $cp Run (Join-Path $testsDir "build_maintenance_bootstrap.lua") 2>&1)
     $testExitCode = $LASTEXITCODE
   } finally {
     $ErrorActionPreference = $prevEAP

@@ -11,6 +11,16 @@ import org.junit.Test
 
 class OpenAIStreamTest {
     @Test
+    fun brokenFrameCannotBeHiddenByAValidToolAndTerminal() {
+        val prefix = "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"
+        val call = """{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"write_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"""
+        for (separator in listOf("\n", "\n\n", "\nevent: message\n")) {
+            val source = Buffer().writeUtf8(prefix + "data: {\"choices\":[" + separator + "data: $call\n\n")
+            assertIncomplete(source, OpenAIStreamProtocol.CHAT, "partial")
+        }
+    }
+
+    @Test
     fun chatAssemblesToolFragmentsAndStopsAtFinishReasonWithoutWaitingForDone() {
         val chunks = mutableListOf<String>()
         val source = events(

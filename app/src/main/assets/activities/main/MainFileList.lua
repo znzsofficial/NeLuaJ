@@ -317,7 +317,7 @@ function M.cutPaths(paths, sourceRoot) setClipboard("cut", paths, sourceRoot) en
 local function prepareCut(source, savedEditor, token)
     local current = EditorUtil.currentFile()
     if not ProjectContext.contains(current, source) then return true end
-    local text = tostring(mLuaEditor.getText().toString())
+    local text = EditorUtil.bufferText()
     -- When a partial removal took the file, retry only with the same saved buffer.
     if savedEditor and savedEditor.path == current and savedEditor.text == text and not File(current).exists() then
         return true, savedEditor

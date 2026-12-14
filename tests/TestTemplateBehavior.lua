@@ -111,9 +111,8 @@ local prefs = {
       putBoolean = function(key, value) pending[key] = value end,
       commit = function()
         commits = commits + 1
-        if fail then return false end
         store = pending
-        return true
+        return not fail
       end,
     }
   end,
@@ -130,8 +129,28 @@ assert(not preferences.save({ friendly = true }))
 assert(commits == 1, "invalid settings must not reach storage")
 fail = true
 assert(not preferences.save({ friendly = true, large = false }))
+assert(not preferences.load().friendly and preferences.load().large, "failed commit leaked settings into a reopened page")
 store.large = "broken"
 assert(preferences.load() == nil, "corrupt preferences must not silently reset")
+do
+  local controls = viewsFor("status friendly standard large sizes preview save")
+  run(settingsFiles["main.lua"], uiEnv(controls, { ["app.preferences"] = preferences }))
+  local before = commits
+  controls.save.click()
+  assert(controls.save.text == "retry_load" and not controls.large.enabled and controls.status.text == "load_failed")
+  store.large = true
+  controls.save.click()
+  assert(controls.large.checked and controls.large.enabled and controls.preview.size == 24 and commits == before)
+  assert(controls.save.text == "save_settings" and controls.status.text == "")
+  controls.friendly.setChecked(true)
+  controls.save.click()
+  assert(controls.status.text == "save_failed" and controls.friendly.checked)
+  fail = false
+  controls.save.click()
+  assert(controls.status.text == "saved" and store.friendly)
+  controls.friendly.setChecked(false)
+  assert(controls.status.text == "", "edited settings must not show a stale saved message")
+end
 
 -- List UI: failed commits preserve input and revert a toggled checkbox; successful
 -- mutations survive a fresh script run using the same persistence boundary.
@@ -163,7 +182,15 @@ local function openList()
   run(listFiles["main.lua"], env)
   return views
 end
+stored = nil
 local list = openList()
+list.add.click()
+assert(list.add.text == "retry_load" and not list.task.enabled and list.empty.visibility == 8)
+stored = { { title = "Restored", done = true } }
+list.add.click()
+assert(list.task.enabled and list.status.text == "" and list.add.text == "add_action" and rows[1].check.checked)
+assert(#stored == 1 and #rows == 1)
+rows[1].delete.click()
 assert(list.empty.visibility == 0)
 list.task.text = "  A task | 100%  "
 reject = true
@@ -202,6 +229,34 @@ local tooMany = {}
 for i = 1, 101 do tooMany[i] = { title = "task", done = false } end
 assert(not taskStore.save(tooMany))
 assert(edits == 0, "invalid tasks must not reach storage")
+
+do
+  local raw, publication, writes = "old", "attempt", 0
+  local prefs = {
+    getString = function() return raw end,
+    edit = function()
+      local pending
+      return {
+        putString = function(_, value) pending = value end,
+        commit = function()
+          writes = writes + 1
+          raw = pending == "attempt" and publication or pending
+          return false
+        end,
+      }
+    end,
+  }
+  local storage = run(listFiles["app/tasks.lua"], {
+    activity = { getSharedPreferences = function() return prefs end },
+    luajava = { bindClass = function() return function() return {
+      toString = function() return "attempt" end, put = function() end,
+    } end end },
+  })
+  assert(not storage.save({}) and raw == "old" and writes == 2)
+  publication = "newer"
+  assert(not storage.save({}) and raw == "newer" and writes == 3)
+end
+print("PASS failed preference commits restore the prior view without overwriting a newer checklist")
 
 -- Form validation and clear action execute the emitted entry point.
 local clearLabel = "Clear 100%"

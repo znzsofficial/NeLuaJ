@@ -1,5 +1,6 @@
 package com.nekolaska.mcp.server
 
+import com.nekolaska.io.createReplacementDirectory
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -121,7 +122,7 @@ class McpProjectBackendTest {
         old.revoke()
         assertTrue(renewed.isActive())
 
-        val replacement = Files.createDirectory(base.resolve("replacement"))
+        val replacement = createReplacementDirectory(root)
         Files.writeString(replacement.resolve("main.lua"), "new content")
         Files.move(root, base.resolve("old"))
         Files.move(replacement, root)

@@ -72,6 +72,40 @@ class McpClientCancellationTest {
         }
     }
 
+    private val expected = """{"jsonrpc":"2.0","id":7,"result":{"ok":true}}"""
+    private val mixedFrames = listOf(
+        """{"jsonrpc":"2.0","id":7.5,"result":{}}""",
+        """{"jsonrpc":"2.0","id":"7","result":{}}""",
+        """{"jsonrpc":"2.0","id":7,"method":"roots/list"}""",
+        """{"jsonrpc":"2.0","id":7,"result":{},"error":{}}""",
+        expected,
+    ).joinToString("") { "data: $it\n\n" }
+
+    @Test fun legacyStreamIgnoresUnrelatedFramesBeforeMatchingResult() {
+        Peer(sse = true, delayEndpoint = true, beforeEndpoint = mixedFrames).use { peer ->
+            val client = McpHttpClient()
+            try {
+                val connection = client.openSse(peer.url, emptyMap())
+                connection.prepareResponse("7")
+                peer.endpointRelease.countDown()
+                assertEquals(expected, connection.awaitResponse("7", 3000))
+            } finally { client.cancelAll() }
+        }
+    }
+
+    @Test fun streamingPostIgnoresUnrelatedFramesBeforeMatchingResult() {
+        val response = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n" +
+            "Content-Length: ${mixedFrames.toByteArray().size}\r\n\r\n$mixedFrames"
+        Peer(postResponse = response).use { peer ->
+            val client = McpHttpClient()
+            try {
+                peer.release.countDown()
+                val result = client.postJson(peer.url, "{}", emptyMap(), 7)
+                assertTrue(org.json.JSONObject(result.body()).getJSONObject("result").getBoolean("ok"))
+            } finally { client.cancelAll() }
+        }
+    }
+
     @Test fun legacySseCountsOnlyToolListChangedNotifications() {
         val frames = listOf(
             """{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}""",

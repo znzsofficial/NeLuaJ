@@ -1,7 +1,9 @@
 local bindClass = luajava.bindClass
 local JSONArray = bindClass "org.json.JSONArray"
 local JSONObject = bindClass "org.json.JSONObject"
-local preferences = activity.getSharedPreferences({{packageNameLua}} .. ".checklist", 0)
+local function preferences()
+  return activity.getSharedPreferences({{packageNameLua}} .. ".checklist", 0)
+end
 local M = {}
 
 local function validTitle(title)
@@ -12,7 +14,7 @@ end
 
 function M.load()
   local ok, result = pcall(function()
-    local raw = preferences.getString("tasks", "[]")
+    local raw = preferences().getString("tasks", "[]")
     local array = JSONArray(raw)
     local count = array.length()
     assert(count <= 100, "Too many stored tasks")
@@ -27,6 +29,12 @@ function M.load()
   end)
   if not ok then return nil, result end
   return result
+end
+
+local function write(store, raw)
+  local editor = store.edit()
+  editor.putString("tasks", raw)
+  return editor.commit()
 end
 
 function M.save(tasks)
@@ -49,9 +57,14 @@ function M.save(tasks)
       item.put("done", task.done)
       array.put(item)
     end
-    local editor = preferences.edit()
-    editor.putString("tasks", tostring(array.toString()))
-    return editor.commit()
+    local store = preferences()
+    local previous = store.getString("tasks", "[]")
+    local raw = tostring(array.toString())
+    local committed, saved = pcall(write, store, raw)
+    if committed and saved == true then return true end
+    -- Only compensate our own failed publication, never a newer list.
+    if previous ~= raw and store.getString("tasks", "[]") == raw then write(store, previous) end
+    return false
   end)
   return ok and result == true
 end

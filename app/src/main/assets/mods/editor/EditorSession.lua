@@ -19,7 +19,7 @@ function _M.setCurrent(path)
   local normalized = path ~= "" and path or nil
   if normalized ~= state.current then
     state.bindingEpoch = state.bindingEpoch + 1
-    state.bufferRevision, state.text = 0, nil
+    state.bufferRevision, state.text, state.pendingText = 0, nil, false
   end
   if path == nil or path == "" then
     state.current = nil
@@ -28,8 +28,24 @@ function _M.setCurrent(path)
   end
 end
 
+-- Switching controls keeps the path and cursors but invalidates old callbacks.
+function _M.rebind(text)
+  state.bindingEpoch = state.bindingEpoch + 1
+  state.bufferRevision, state.text, state.pendingText = 0, text, false
+end
+
+-- A native edit may be followed by another edit before the next UI tick.
+-- Invalidate synchronously without copying the document from inside the IME.
+function _M.invalidateBuffer()
+  if not state.current then return end
+  state.bufferRevision = state.bufferRevision + 1
+  state.text, state.pendingText = nil, true
+end
+
 function _M.observeText(text)
-  if state.text ~= text then
+  if state.pendingText then
+    state.text, state.pendingText = text, false
+  elseif state.text ~= text then
     state.bufferRevision = state.bufferRevision + 1
     state.text = text
   end

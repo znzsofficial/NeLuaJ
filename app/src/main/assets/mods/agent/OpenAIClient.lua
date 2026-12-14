@@ -170,10 +170,7 @@ function _M.sendStream(messages, callbacks)
     local function live()
       return not settled and serial == attempt and not requestState.cancelled and not requestState.finished
     end
-    local function onComplete(arg1, arg2, explicitError, incomplete, rawResponseOutput, rawReasoningContent, wireMetadata)
-      if not live() then return end
-      settled = true
-      requestState.transport = nil
+    local function processResponse(arg1, arg2, explicitError, incomplete, rawResponseOutput, rawReasoningContent, wireMetadata)
       local text = tostring(arg1 or "")
       local streamedReasoning = rawReasoningContent and tostring(rawReasoningContent) or nil
       if streamedReasoning == "" then streamedReasoning = nil end
@@ -234,6 +231,17 @@ function _M.sendStream(messages, callbacks)
         return
       end
       finishRequest(callbacks.onDone, text, false, output, target.origin, streamedReasoning)
+    end
+    local function onComplete(...)
+      if not live() then return end
+      settled = true
+      requestState.transport = nil
+      local ok, err = pcall(processResponse, ...)
+      if not ok then
+        -- A consumer exception after delivery is not a second model result.
+        if requestState.finished or requestState.cancelRetry or serial ~= attempt then error(err, 0) end
+        finishRequest(callbacks.onError, "模型响应解析失败，未执行工具")
+      end
     end
     local opened, handle = pcall(function()
       return httpClient.openModelStream(target.url, bodyStr, target.headers, target.protocol, function(text)

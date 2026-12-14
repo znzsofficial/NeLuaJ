@@ -2,6 +2,113 @@
 
 本页描述当前调用链和限制，不是视觉验收记录。使用方法见[首页指南](../app/src/main/assets/res/doc/home_zh.html)，设备验收见 [HOME_VALIDATION.md](./HOME_VALIDATION.md)，兼容底线见 [MAINTENANCE.md](./MAINTENANCE.md)。下文 Lua 路径相对 `app/src/main/assets/`。
 
+本体首次使用 Sora 0.24.7，保留 [EnhancedLuaEditor](../app/src/main/java/com/androlua/EnhancedLuaEditor.java) 回退。两种控件均使用 [EditorAdapter](../app/src/main/assets/mods/editor/EditorAdapter.lua)。见[本轮验证](./HOME_VALIDATION.md#2026-12-14-正式-ide-接入)和[分发说明](./RELEASE_NOTES.md)。
+
+### Sora 工作台试验
+
+本体及独立试验包均在 [MainActivity](../app/src/main/assets/activities/main/MainActivity.lua) 装配视图时启用 [SoraWorkbench](../app/src/soraWorkbench/assets/SoraWorkbench.lua)。[构建方式](../tools/runtime-audit/README.md#sora-工作台试验)可使用 `-PideStandaloneWorkbench=true`。旧三开关模式保留测试夹具。它与普通 IDE 可以并存，但如果两端指向同一工程目录，文件仍共享。请使用测试工程副本。
+
+- 首次默认 Sora，后续记住本包内的选择。打开「代码 → 切换 · LuaEditor」即可回退，反向切换入口位于同处。确认后调用 `EditorUtil.save`，失败或版本冲突时保留原控件和缓冲区。新控件载入并核对正文，沿用 UTF-16 选区、标签和文件版本，重置撤销栈。旧控件释放，`EditorSession.rebind` 使旧的异步请求失效。
+- [EditorAdapter](../app/src/main/assets/mods/editor/EditorAdapter.lua) 区分 TextWarrior 的长度参数和 Sora 的右开区间。[SoraPane](../app/src/soraProbe/java/com/nekolaska/ideprobe/SoraPane.java) 在定位时避开代理对及 CRLF 中间，范围替换发现无效边界就拒绝。工作台仍调用原来的搜索、成员候选、导航和文件保存路径。缩略图按 [SoraViewport](../app/src/soraProbe/java/com/nekolaska/ideprobe/SoraViewport.java) 的实际滚动偏移和布局行定位。
+- Sora 使用工作台底色、文本色、光标色、代码字体、折行、空白和 Tab 宽度设置。已接入[词表补全](#sora-词表补全)和[选区操作与类名提示](#sora-选区与块注释)。见[工作台验证](./HOME_VALIDATION.md#2026-12-14-sora-工作台试验)。
+
+#### Sora 语言功能
+
+[WorkbenchLanguage](../app/src/soraProbe/java/com/nekolaska/ideprobe/WorkbenchLanguage.java) 跟随打开、重绑和关闭文件切换路径。每个控件用一个后台线程处理内存快照。输入后约 100 ms 开始高亮，再等 300 ms 发起语法检查。编辑、换文件和释放控件会作废旧任务。回传时核对请求代次、正文对象和文档版本。超过 20,000 行时停用这三项分析。
+
+- **高亮**按[文件后缀](#sora-常见文件语法)选择扫描器。`.lua` 和 `.aly` 沿用原有高亮。[LuaHighlight](../app/src/main/java/com/nekolaska/editor/LuaHighlight.kt) 单独识别字符串和注释，普通代码复用 LuaLexer。支持未闭合文本及 LuaJ++ 扩展。[LuaStyles](../app/src/soraProbe/java/com/nekolaska/ideprobe/LuaStyles.java) 按 UTF-16 位置映射到各行，最多 524,288 个 UTF-16 单元、40,000 个着色词元。调用形态的着色不参与符号解析。
+- **语法检查**支持 `.lua` 和 [`.json`](#sora-常见文件语法)，含 BOM 最多 128 KiB UTF-8。[LuaSyntax](../app/src/main/java/com/nekolaska/editor/LuaSyntax.kt) 在独立 Globals 中只编译文本，不加载项目模块或执行代码。点按红色波浪线即可在 Sora 自带浮窗查看行号与错误消息。见[报错点提示](#sora-报错点提示)。「代码」菜单手动检查复用当前结果。超限、二进制或检查不可用时不报通过。[跨文件调用检查](#模块成员补全与调用检查)也通过同一浮窗展示缺失的成员。
+- **格式化**只调整 `.lua` 中可确认的代码行缩进。[LuaFormat](../app/src/main/java/com/nekolaska/editor/LuaFormat.kt) 要求语法检查通过，复用 LayoutSource 和 LuaScopes，按 Tab 宽度写入 1 至 16 个空格作为一级缩进。保留字符串、注释、空行及换行符。输入和输出各限 128 KiB。回写前再核对选区、光标和宽度，组合输入期间或分析失败时保留原文。一次替换后重映射选区，撤销一次即可还原。见[本轮验证](./HOME_VALIDATION.md#2026-12-14-sora-语言功能)。
+
+#### Sora 变量配色与回车缩进
+
+- 工作台的 Lua 文件先做词法高亮，再由 [LuaScopes](../app/src/main/java/com/nekolaska/editor/LuaScopes.kt) 提供可判断的变量角色。「设置 → 编辑器」里的 Global、Local、Upval 分别控制全局名、局部名和闭包捕获的外层名。未自定义时使用浅色或深色默认值。普通代码块不产生捕获，参数和局部变量按声明生效范围着色，赋新值不会让局部变量变成全局变量。
+- 只在两个扫描器的 UTF-16 区间完全一致时给普通名称上色。调用形态保留函数色。点号和冒号后的成员、表内具名键和标签不套用变量色。遇到局部 `_ENV` 时不猜测未绑定名称的来源。只看当前缓冲区，不读取模块。作用域着色限 131,072 个 UTF-16 单元、12,000 个词元。不配对或不支持的结构回退到基础高亮。`.aly` 保留原词法色。颜色不能证明值的类型或模块身份。
+- [WorkbenchIndent](../app/src/soraProbe/java/com/nekolaska/ideprobe/WorkbenchIndent.java) 在 Sora 自带的当前行缩进基础上，识别 Lua 与布局的常见块头、函数头和开括号，也处理 JSON、JSONC 和 C 类源码的开括号。按 Tab 宽度额外插入一级空格。切分行时右侧有非空白字符，或当前行超过 1,024 个 UTF-16 单元时不增加。只在控件已决定插入换行时计算，不改输入法正在处理的词。复用行首高亮识别跨行注释和字符串，不扫描前文。尚无高亮或高亮未更新时，跨行上下文可能遗漏。不补结束符，也不会改动前面的行。
+
+#### Sora 常见文件语法
+
+[FileHighlight](../app/src/soraProbe/java/com/nekolaska/ideprobe/FileHighlight.java) 根据文件名最后一个后缀选择高亮，忽略后缀大小写。换文件时清除旧样式和报错点。只读当前缓冲区，沿用 Lua 的行数、长度和词元上限。取消或超出预算时丢弃整份着色结果。未知格式、纯文本和日志无需创建高亮快照。
+
+| 工作台内打开的文件 | 识别范围 |
+|---|---|
+| `json jsonc` | 键名、字符串、十进制数、布尔值和 null，仅 JSONC 着色注释 |
+| `properties toml ini cfg yaml yml` | 常用键值、节名、标量和注释，按行处理，支持 properties 的值续行 |
+| `xml html htm` | 标签、属性、注释、CDATA、声明和正文实体。不展开实体或加载链接，HTML 不解析内嵌脚本和样式 |
+| `md markdown` | 井号标题、列表、引用标记、围栏和行内代码、链接目标 |
+| `java kt kts gradle groovy js ts c h cpp hpp css` | 按语言选择关键词、字符串、数字、注释和调用名。支持 Kotlin 嵌套注释和 CSS 属性、色值 |
+| `sh bat` | 常见关键字、变量、引号和注释 |
+
+除 Lua 外，只有标准 JSON 支持语法检查。[JsonSyntax](../app/src/soraProbe/java/com/nekolaska/ideprobe/JsonSyntax.java) 检查一份完整 JSON 值，允许起始 BOM，拒绝注释、尾逗号、无效转义及多余内容。最多嵌套 64 层。首错按 UTF-16 标出具体字符，缺少结尾时尽量标在最后一个可见字符。空白文件没有可点的字符，仍可用「代码」菜单查看错误。菜单与浮窗共用同一修订的[检查结果](../app/src/soraProbe/java/com/nekolaska/ideprobe/WorkbenchCheck.java)。JSONC 不套用严格 JSON 检查。
+
+这些词法提示不解析嵌入语言、模板插值、复杂脚本或完整多行配置语法。额外源码后缀只在试验工作台的[文件列表](../app/src/main/assets/activities/main/FileBrowserEntries.lua)内接入，仍由 EditorUtil 读取和保存。SVG 点按仍走图片预览。块注释按[语言类型](#sora-选区与块注释)切换。
+
+Sora 原生输入立即作废旧修订。搜索关闭时，250 ms 定时器只通知缩略图，在候选前缀匹配或需要快照时才通过 Lua 读取全文。打开搜索、显式编辑、保存和导航仍读取实际正文。这个优化不取消高亮线程所需的独立快照。见[第二批记录](./HOME_VALIDATION.md#2026-12-14-sora-常见文件与长文输入)。
+
+#### Sora 报错点提示
+
+在 Sora 工作台点按波浪线，控件会在代码旁显示诊断详情。编辑、换文件或点到别处后收起。[LuaDiagnostics](../app/src/soraProbe/java/com/nekolaska/ideprobe/LuaDiagnostics.java) 把行号、严重级别和编译器消息写入 `DiagnosticRegion.detail`，由 Sora 0.24.7 的 `EditorDiagnosticTooltipWindow` 展示。Sora 不再轮询底部错误条。原有 250 ms 定时器继续处理编辑通知、查找和候选。切回 LuaEditor 仍可用原错误条。
+
+LuaJ++ 编译器当前只返回首个错误的行号，不提供可靠列号。波浪线标记该行去掉首尾空白后的范围。若报错位置在文件末尾的空白行，借用前一个非空白字符作为点击位置，浮窗保留编译器报告的行号。没有可靠行号或可用锚点时，可用「代码 → 检查错误」读取消息。当前不提供自动修复。见[设备取样](./HOME_VALIDATION.md#2026-12-14-sora-报错点提示)。
+
+**模块调用错误**由「代码 → 检查模块调用」按需产生。保留[原结果列表与返回历史](#模块成员补全与调用检查)。例如清单模块的 `Tasks.loda()` 只在 `loda` 下画线，点击显示缺失的函数和模块相对路径。与首个语法错误合并展示。没有触发检查时不扫描模块。
+
+[DefinitionNavigation](../app/src/main/assets/mods/editor/DefinitionNavigation.lua) 发布前在后台按导入名复核涉及问题的模块路径和版本，点列表项后再次检查目标。文件修订、控件或选区变化会取消待显示的结果。编辑、切文件、退到后台或重新检查会清除旧模块标记。停留时不持续监视外部改写。最多标记 64 处，只对 20,000 行且 524,288 个 UTF-16 单元以内的缓冲添加模块波浪线。部分检查仅标出已确认的错误，未知导出不推断。
+
+#### Sora 选区与块注释
+
+长按选中 `TextView` 等类名，编辑区下方提供匹配项，避免拖选中途代码下移。Lua、布局、代码和脚本源码中的 ASCII 标识符按代码边界选中。例如长按 `Tasks.load` 的 `load` 不包含前面的模块名。点全名可以复制导入代码或查看 API。拖动选区时等待约 100 ms 再查询，仅处理不超过 128 个 UTF-16 单元的 ASCII 简单类名，支持 `_` 和 `$`。查询返回和执行菜单动作前，核对控件、文件绑定、正文修订、选区位置和内容。取消选区、换文件或移动到同名文本后旧提示失效。组合输入期间暂停。
+
+- [SoraPane](../app/src/soraProbe/java/com/nekolaska/ideprobe/SoraPane.java) 监听选区变化，保留控件自带的复制、粘贴等操作，按「选中操作栏显示多行注释」设置追加块注释按钮。[EditorSelection](../app/src/main/assets/mods/editor/EditorSelection.lua) 和 [SelectMain](../app/src/main/assets/mods/PreSelection/SelectMain.lua) 共用已有类名数据。原生按钮依赖 0.24.7 的菜单布局，无法识别时仍可走「代码 → 多行注释」。
+- Sora 通过 [EditorAdapter](../app/src/main/assets/mods/editor/EditorAdapter.lua) 一次替换并恢复选区方向。再次切换可去掉完整外层注释。若正文含长括号结束符，自动选用不冲突的等号层级。没有选区时「代码」菜单处理当前行，保留 CRLF。撤销一次还原。见[本批验证](./HOME_VALIDATION.md#2026-12-14-sora-选区与模块诊断)。
+- Sora 按后缀选择块注释。`.lua` 和 `.aly` 保留长括号。C/C++、Java、Kotlin、Gradle、Groovy、JS/TS、CSS 和 JSONC 使用 `/*…*/`，标记文件及 Markdown 用 `<!--…-->`。仅剥离一个完整包裹，内部冲突、相邻注释或可能跨边界闭合时拒绝修改。严格 JSON、Shell、配置文件和未识别类型隐藏此按钮，菜单调用也不会插入 Lua 注释。该操作只检查选中文本，不解析选区所在的嵌套语言或上下文。
+- 打开手机文件抽屉时，收起选区浮栏和诊断提示，保留正文选区。切换控件时移除旧的抽屉监听。
+
+#### Sora 词表补全
+
+在工作台试验包的 `.lua` 文件里输入 `ret`、`TextVi` 或 `math.ra`，候选在光标附近纵向排列，点击或键盘确认才替换当前前缀。词表与[工程成员](#模块成员补全与调用检查)共用[补全浮窗](#sora-光标浮窗)。工程模块优先，例如 `Tasks.lo` 可选择 `load`。没有工程候选时，内置包还要经过接收者检查，同名局部变量、动态写入、别名或环境不明时跳过。已有调用括号时不重复补括号。
+
+- [EditorCompletion](../app/src/main/assets/mods/editor/EditorCompletion.lua) 后台复用 LanguageLua 的关键字和名称、工作台回调、Android 类名、LuaActivity 方法及内置包列表。每个 Sora 控件独立构建 [LuaVocabulary](../app/src/main/java/com/nekolaska/editor/LuaVocabulary.kt)，发布后只读。不复制 TextWarrior 当前缓冲的用户词，不把工程符号放进词表。最多收录 65,536 个名称、64 个包，每包最多 2,048 项。
+- 词表由短文本插入触发。裸词前缀为 2 至 80 个字符，已知包名后的 `.` 或 `:` 可接空前缀。包名区分大小写，候选优先匹配所输入的大小写，再补充忽略大小写的结果。最多列出 12 项。只补 ASCII 名称。超出 524,288 个 UTF-16 单元或 40,000 个词元时跳过，注释、字符串、词中和无法分词的文本不出词表候选。
+- 接入硬件键盘时，工作台仍保留文本输入连接，显式点按编辑区可能调起软键盘。组合输入、非空选区、查找栏打开或失焦时暂停候选。若输入法持续为整词加下划线，应用候选要等到组合结束才出现。换文件、换控件、移动光标和修改正文会使旧请求失效。替换前复核会话、修订、正文、前缀和光标，沿用一次范围替换并通知输入法。载入正文、撤销重做、格式化和候选自身的替换不触发新词表请求。见[验证范围](./HOME_VALIDATION.md#2026-12-14-sora-词表补全)。
+
+#### Sora 光标浮窗
+
+[SymbolBar](../app/src/main/assets/activities/main/SymbolBar.lua) 把候选转为显示行，保留原始编辑数据。[CompletionPopup](../app/src/soraProbe/java/com/nekolaska/ideprobe/CompletionPopup.java) 基于 Sora 的 `EditorPopupWindow`，在光标下方或上方显示最多 12 行，可纵向滚动。按可见编辑区和软键盘边界调整，滚动和折行时重算位置。LuaEditor 仍用原有工程成员栏。
+
+- 点选或用上下键、Enter、Tab 确认。Esc 关闭。字段、方法、模块成员和词表用不同标记。窗口只回传行号，仍由 EditorCompletion 复核正文和工程版本。参数行只读，用颜色和粗体标出当前类型，不截获 Enter 或 Tab。
+- 选区菜单、点按报错点、组合输入、失焦、切文件和抽屉打开时让出编辑区。关闭后同一次查询不重复打开。长签名可换行，多个重载在同一窗口分行展示。见[设备取样](./HOME_VALIDATION.md#2026-12-14-sora-光标浮窗)。
+
+#### Sora Java 类名与导入路径
+
+[LuaVocabulary](../app/src/main/java/com/nekolaska/editor/LuaVocabulary.kt) 复用 `ClassesNames.top_classes`，在工作台的光标浮窗中用 C 标识完整类名。输入 `import "android.widget.Te"`、`luajava.bindClass("java.io.F")` 或可确认的限定名即可查询。显式导入可输入简名，同名类按完整路径区分。工程成员和已解析的 Java 成员优先。
+
+[LuaClassPath](../app/src/main/java/com/nekolaska/editor/LuaClassPath.kt) 只在分析副本补齐引号，排除普通字符串、注释、拼接及被遮蔽的接收者。正文上限 128 Ki 个 UTF-16 单元、12,000 个词元，路径前缀最多 256 个字符，显示最多 12 项。选择时只替换类名，保留引号和括号，一次撤销。接受后相同修订和光标位置不重开更长前缀的候选。[验证记录](./HOME_VALIDATION.md#2026-12-14-导入路径与联合构建)。
+
+#### Sora Java 成员与参数提示
+
+候选和参数签名通过[光标浮窗](#sora-光标浮窗)显示。[报错点浮窗](#sora-报错点提示)只显示诊断。
+
+在工作台试验包的 `.lua` 编辑页，光标移到 `File.pathSep`、`f.getNa` 末尾或 `f.compareTo(这里)` 的参数位置即可查看候选。工程模块优先，其次是 Java，最后是原有词表。Java 候选不要求属于某个工程。手动移动光标也可查看，输入法组合期间暂停。
+
+```lua
+local File = luajava.bindClass "java.io.File"
+local f = File("notes.txt")
+local separator = File.pathSeparator
+local name = f.getName()
+local order = f.compareTo(File("draft.txt"))
+```
+
+- [LuaJavaReceiver](../app/src/main/java/com/nekolaska/editor/LuaJavaReceiver.kt) 只分析当前缓冲区。支持显式 `import "java.io.File"`、`import F "java.io.File"`、单个局部变量接收字面量 `bindClass` 或 `luajava.bindClass`、直接构造或 `luajava.newInstance` 得到的实例，以及宿主 `activity` 和 `this`。未知来源、动态类名、变量重赋值、局部遮蔽、同名重复导入和环境不明时不推断原类型。不按短类名或通配导入猜测类，不分析工程 DEX。
+- 对已知接收者，最多再追踪两次公开字段或方法的声明类型，可经过单一局部变量。例如 `local dm = activity.getResources().getDisplayMetrics()` 之后输入 `dm.widthP`。方法按实参数量筛选，只有剩余签名的返回类型一致才继续。遇到动态索引、数组、基本类型、可能转换为 Lua 值的常用包装类和字符串、`Object` 或 `Class` 时停止。结果不保证对象非空，也不推断运行时子类。
+- [JavaCatalog](../app/src/main/java/com/nekolaska/editor/JavaCatalog.kt) 通过宿主类加载器读取公开签名，禁止初始化目标类，不读字段值、不调用目标方法、不执行工程。范围为 `java`、`javax`、`android`、`androidx`、`org.json`、`com.google.android.material` 下可见的类及 `com.androlua.LuaActivity`。一次最多缓存 32 个类名，单类公开字段、方法及构造器总数超过 4,096 时略过。实际可见成员依赖宿主和系统版本。
+- [LuaJavaCompletion](../app/src/main/java/com/nekolaska/editor/LuaJavaCompletion.kt) 区分类的静态成员和对象的实例成员。字段显示类型，方法显示参数类型和返回类型。点击方法补括号，有参数时光标落在括号内，已有括号则只补名称。进入方法或构造器调用后切换为只读签名，按逗号位置强调当前参数，跳过嵌套调用、闭合表和字符串内的逗号。`luajava.newInstance` 的字面量类名不计入构造器参数。类型使用擦除后的简单名，重载分列，不承诺精确选中重载或恢复形参名。
+- Sora 在正文或光标变化后合并请求，延迟 65 ms 触发，保留 250 ms 定时回退。相同绑定、修订、位置和提示前缀共用请求，回写前再检查版本。光标前 96 个 UTF-16 单元用于预筛，长调用可能没有提示。Java 分析上限为 131,072 个 UTF-16 单元、12,000 个词元，最多显示 12 项。文件末尾缺失的调用右括号最多在分析副本补 8 个。切回 LuaEditor 后关闭这条 Java 提示路径。见[验证记录](./HOME_VALIDATION.md#2026-12-14-sora-java-成员与参数提示)。
+
+### 左右方向键与选区
+
+TextWarrior 默认按 UTF-16 码元移动。主编辑区的 `EnhancedLuaEditor.onKeyDown` 在左右方向键处理前检查未选中时的起点，处理后沿移动方向将落在代理对中间的光标移到边界。Shift 选区沿用原生锚点。[Utf16Caret](../app/src/main/java/com/androlua/Utf16Caret.java) 只检查相邻两个码元，不扫描整份正文。范围限于硬件左右键及相应的按键事件，不含触摸拖选、组合输入或完整字素簇。见[设备对照](./HOME_VALIDATION.md#2026-12-14-左右方向键与代理对)。
+
 ## 页面与模块
 
 | 模块 | 职责 |
@@ -61,6 +168,180 @@
 
 Fragment 通过稳定 arguments 页面键向新 Activity 的命名 Lua 宿主重新建页，不持久化 Lua closure。关键视图有稳定 ID；列表 LayoutManager 状态与 ScrollView 偏移等待 `__homeUi.pageContentReady(key)` 后恢复，避免空 Adapter 提前恢复导致位置丢失。真实系统回收、主题重建与横竖屏恢复仍需设备验证。
 
+### 控件适配与正文快照
+
+`EditorUtil.adapter()` 按当前控件实例复用适配器。文件身份、修订和跨标签光标仍由 `EditorSession` 持有，磁盘版本、冲突保护与草稿由 `EditorUtil` 处理。加载文件和恢复草稿时由调用方确认绑定后观察正文，避免把新文件内容记入旧文件的修订。
+
+- 快照带绑定、已观察的正文修订、未保存正文、活动光标和有序选区。偏移以 UTF-16 计，从 0 开始，选区右端不包含在内。写入选区时换算为原控件的起点与长度，恢复位置限制在当前文档内。光标或选区变化本身不增加修订。
+- 定义、引用和调用检查在异步返回时还要求控件、活动光标和选区两端未变。即使活动端没动，仅拖动选区另一端也会取消旧跳转。历史仍只保存根目录、路径和偏移。成员补全先读光标前至多 96 个 UTF-16 单元，超过 512 Ki 单元不取样。
+- 查找替换和成员插入共用带绑定检查的原生批量编辑。替换、格式化、撤销和重做后同步修订、清洁状态和缩略图。
+
+### 输入变更与缩略图
+
+`EnhancedLuaEditor.setEdited(true)` 在保留原控件行为的同时通知适配器。TextWarrior 自己的补全监听不变。直接输入、删除、粘贴和输入法组合替换触发该通知时，`EditorSession.invalidateBuffer()` 立即推进修订。即使用户在下一次读取前撤回输入，旧的异步结果也会失效。修订用于判断请求是否过期，不代表按键数或撤销次数。磁盘冲突仍比较保存基线和文件版本。
+
+原生回调只标记变更，不在输入法处理期间复制正文。沿用 250 毫秒检查周期合并刷新，成员补全和查找可复用这一轮的正文。没有待处理输入时，不因控件一直处于未保存状态而重复读取全文。连续输入时缩略图推迟 320 毫秒更新。切文件清除未消费的刷新，控件重绑或页面销毁时解除监听。直接绕过控件修改文档且不调用 `setEdited(true)` 的代码仍需主动同步正文。
+
+[MinimapViewport](../app/src/main/java/com/androlua/MinimapViewport.java) 按从零起算的逻辑行描述可见范围，两端都包含在内。[TextWarriorViewport](../app/src/main/java/com/androlua/TextWarriorViewport.java) 用可见首行、末行和中间显示行各自的偏移映射到源码，处理自动折行和部分可见行。拖动缩略图时按显示行中心插值并限制纵向滚动，保留横向位置。`LuaCodeMinimapView.attachToEditor` 保留，其他控件可经 `attachViewport` 接入同一套绘制与拖动逻辑。滚动更新无需复制全文，解除绑定后丢弃旧解析结果。
+
+### 定义跳转与返回
+
+「代码 → 跳转到定义」使用当前打开文件所属的工程，和文件面板浏览到的目录无关。光标在 `require "app.tasks"` 的模块名或已绑定的 `Tasks` 上时打开模块开头，在 `Tasks.load()` 的 `load` 上时定位导出的函数。「返回上一位置」恢复原文件和 UTF-16 光标，和系统返回、撤销、持久化的工作区位置分别处理。
+
+- [MainActivity.lua](../app/src/main/assets/activities/main/MainActivity.lua) 注册菜单，`activities/main/Actions.lua` 读取编辑器正文和光标，交给 [DefinitionNavigation.lua](../app/src/main/assets/mods/editor/DefinitionNavigation.lua)。每次请求记录绑定、修订、项目根、光标和请求序号。切换标签后再切回、正文或光标变化、新请求及页面销毁都会使旧结果失效。成功跳转最多保留 32 个位置，不持久化正文；返回时保存失败保留记录，目标丢失移除失效项。
+- [LuaDefinitions.kt](../app/src/main/java/com/nekolaska/editor/LuaDefinitions.kt) 在后台复用 `LayoutSource.sourceTokens`，只读字面量和标识符，不执行工程代码。当前缓冲最多 512 Ki 个 UTF-16 单元，模块文件最多 512 KiB，词法扫描上限 40,000 个 token。查询当前文件目录和工程根下的 `.lua`，只接受唯一的工程内正常文件，拒绝符号链接和越界路径。跨文件先取 `FileMutationEngine.inspect` 的版本，再由 `EditorUtil.load` 校验目标、保存原缓冲并切换；同文件直接移动光标。
+- [LuaChunk.kt](../app/src/main/java/com/nekolaska/editor/LuaChunk.kt) 统一检查[声明作用域](#局部变量与遮蔽)、成员写入和模块返回。`local M = {}` 后的 `function M.f()`、`function M:f()`、`M.f = function()` 以成员名为落点，末尾需 `return M`。若顶层有唯一的 `local function read()`，`M.load = read` 或 `return { load = read }` 会定位到 `read` 的声明，公开名可与函数名不同。
+- 直接返回表支持[匿名函数导出](#直接返回表中的匿名函数)，只接受可确定的具名字段。遇到表别名、动态键、重复写入、条件导出或可能的遮蔽时宁可不跳。该检查不做完整的作用域和运行时数据流分析。重命名后不自动映射旧历史。入口只在 IDE 使用，Standard 应排除 `com.nekolaska.editor`。
+
+桌面测试：[LuaDefinitionsTest.kt](../app/src/test/java/com/nekolaska/editor/LuaDefinitionsTest.kt)、[TestDefinitionNavigation.lua](../tests/TestDefinitionNavigation.lua)、[TestEditorSession.lua](../tests/TestEditorSession.lua)。设备证据见[早期光标取样](./HOME_VALIDATION.md#2026-12-12-编辑器与临时目录)和[完整 Debug 包验收](./HOME_VALIDATION.md#2026-12-13-编辑器完整-debug-包)。后者直接验证包内定义、引用、成员补全、调用检查和连续返回。
+
+### 局部变量与遮蔽
+
+[光标处的变量分析](./IDE_DEPENDENCIES.md#光标处的变量分析)区分已有的声明绑定、Java 接收者追踪和后续的控制流推断。
+
+定义跳转、引用、补全和调用检查共用 [LuaScopes.kt](../app/src/main/java/com/nekolaska/editor/LuaScopes.kt)。它将每个名字关联到生效的局部声明。以下三次调用中，第一处和第三处指向导入模块，第二处使用块内的新变量。
+
+```lua
+local Tasks = require "app.tasks"
+do
+  local Tasks = Tasks.load()
+  Tasks.load()
+end
+Tasks.load()
+```
+
+- 普通局部变量从初始化表达式列表结束后生效，`local function` 支持递归。函数参数只在函数体内生效，`for` 的变量只在循环体内生效。各个 `if` 分支互不继承局部声明。`repeat` 的局部变量延续到 `until` 条件末尾。也处理 `try`、`catch(e)`、`finally` 和显式类导入别名。
+- 闭包改写外层模块、把模块表传给别的变量、相同路径的另一个导入动态写入，都可能使整份文件对该模块的读取失效。冒号方法中的隐式 `self` 可能改写接收者，仅据此不推断调用对象。局部 `require` 或 `_ENV` 生效时不认定新的模块导入。
+- 使用有界的括号和块配对，嵌套最多 128 层。未配对的正文、无法识别边界的简写等会跳过分析。编辑中的不完整语句可能暂时没有候选。未覆盖完整 LuaJ++ 方言或运行时别名。正反例见 [LuaScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaScopeTest.kt)。
+
+#### 问号条件语句
+
+`?` 在语句开头引出一条条件语句。每支只取一条语句，第二支可省略。要写多条语句或把局部声明限制在分支内，可以用 `do … end`。编辑器按仓库编译器的作用域查找引用，不预测运行时走哪一支。
+
+```lua
+local Tasks = require "app.tasks"
+?Tasks.load() do
+  local Tasks = preview
+  Tasks.show()
+end ` do
+  Tasks.load()
+end
+Tasks.load()
+```
+
+- 示例中三处 `load` 都引用导入模块。第一支里的 `Tasks.show()` 属于局部表。第一支直接声明的局部变量也只在这一支有效。第二支直接写 `local Tasks = …` 则会遮蔽所在块后面的同名变量。此时既不能跳回旧模块，也不能把条件初始化当成确定的新导入。
+- 反引号和 `else` 都能分隔两支。普通调用后紧跟的 `else` 归最近尚未配对的 `?`。如果 `else` 属于外层 `if`，可在调用后写分号。显式 `return`、条件表达式和返回值形式的 lambda 都会消耗自己的尾部分号。把整个表达式包在括号内再写分号，可让分号留在外层。
+- 直接调用、简单赋值、局部声明、成对的块和嵌套条件语句都有测试。两支中的 `return` 属于所在函数或模块。可能提前返回、改写导出或通过捕获的变量写入模块时，继续保守处理。多目标赋值、缺失语句和无法配对的输入可能使文件跳过分析。见 [LuaQuestionStatementTest.kt](../app/src/test/java/com/nekolaska/editor/LuaQuestionStatementTest.kt)。
+
+#### 条件表达式
+
+LuaJ++ 可以用 `if` 或前缀 `?` 给局部变量选值，两支用 `else` 或反引号分隔。下例初始化器中的三处 `Tasks.load()` 都引用外层模块。初始化结束后，同名局部变量生效，编辑器不会为 `Tasks.preview()` 推断模块成员。
+
+```lua
+local Tasks = require "app.tasks"
+do
+  local Tasks = if Tasks.load()
+    Tasks.load()
+  else ?fallback Tasks.load() ` preview
+  Tasks.preview()
+end
+Tasks.load()
+```
+
+- 定义、引用、补全与调用检查都会看两支。分支可返回逗号分隔的多个值。要把后面的参数留给外层调用，可以用括号包住整个条件表达式。普通 `if … then … else … end` 仍按语句块处理。
+- 只识别能确定起点、分隔符和两侧值的表达式。省略分支、中缀问号以及无法配对的表达式会保守跳过。由条件选择的模块或函数不作为唯一的静态绑定。任一分支的闭包可能改写模块时，仍会排除不可靠的引用。正反例见 [LuaConditionalScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaConditionalScopeTest.kt)。
+
+#### switch 与 when 分支
+
+定义跳转、查找引用、成员补全和调用检查按分支区分同名变量。下例第一个分支里的 `Tasks` 只在该分支内有效。下一条 `case` 从匹配值开始就能再次使用导入模块，`default` 也一样。
+
+```lua
+local Tasks = require "app.tasks"
+switch mode
+  case 1
+    local Tasks = preview
+    Tasks.load()
+  case 2, Tasks.load()
+    show(Tasks.load())
+  default
+    show(Tasks.load())
+end
+```
+
+- 可省略 `default`。支持 `switch mode do`、`case 1, 2 then` 和嵌套分支。匹配值列表中的逗号分隔读取，分支体内的多目标赋值仍按可能写入处理。`case Tasks:load()` 中的冒号引出方法调用。分支标签末尾不加冒号。
+- `local Tasks = when … end` 在整个初始化表达式结束后才绑定新变量。`when` 里的 `return` 给表达式提供值，顶层 `switch` 里的 `return` 则可能让模块提前返回。后一种情况下不推断唯一导出。也不会将分支里的条件写入当作固定导出。
+- 孤立的 `case`、重复或非末尾的 `default`、缺失的分支值或无法配对的块可能使文件跳过分析。静态分析不执行分支条件，也不预测实际走哪个分支。正反例见 [LuaBranchScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaBranchScopeTest.kt)。
+
+#### LuaJ++ 简写
+
+以下代码中，只有循环头和最后一行的 `load` 属于导入模块。函数参数和循环变量各自遮蔽了同名导入。
+
+```lua
+local Tasks = require "app.tasks"
+local preview(Tasks)
+  Tasks.load()
+end
+for Tasks : Tasks.load()
+  Tasks.load()
+end
+Tasks.load()
+```
+
+- `local preview(Tasks) … end` 的函数名在外层声明，函数体中可递归调用。`preview(items)` 是普通调用。模块通过 `M.load = preview` 或 `return { load = preview }` 导出时，跳转到简写函数的声明。
+- 数值 `for`、遍历和 `while` 可以省略 `do`。遍历可写成 `for k,v in pairs(t)`、`for k,v pairs(t)` 或 `for k,v : t`。循环头按完整表达式确定边界，跨行、括号内的回调和循环体内另起的 `do … end` 各自处理。
+- `for item : Tasks:load()` 中第一个冒号分隔变量和迭代器，第二个用于方法调用。点选补全、跳转和查引用使用相同的判断。测试见 [LuaShorthandScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaShorthandScopeTest.kt)。
+
+#### Lambda 参数与返回值
+
+编辑器识别 `lambda` 及反斜杠简写。参数可以加括号，空参数写作 `()`。下例中，`a` 的两个调用都使用参数，`b` 只有第一个调用使用参数，`c` 直接读取外层模块。
+
+```lua
+local Tasks = require "app.tasks"
+local a = lambda Tasks -> Tasks.load() or Tasks.load()
+local b = lambda Tasks => Tasks.load() or Tasks.load()
+local c = \() -> Tasks.load()
+```
+
+- `->` 和参数后的 `:` 接返回表达式列表，未加括号时逗号也可以属于函数体。`pass(lambda T -> T.one(), T.two())` 的两个调用都在函数里。将第一个实参写成 `(lambda T -> T.one())` 后，第二个调用才使用外层的 `T`。`lambda row: Tasks:load(row)` 的第二个冒号是方法调用。
+- `=>` 接单条语句。直接调用后的 `or` 属于外层表达式，赋值右侧或 `return` 后的 `or` 仍在函数内。支持直接调用、简单赋值、带值返回和配对的 `do`、`if` 块。多目标赋值、空函数体及其他未能确定范围的形式保守跳过。
+- 直接绑定的局部 lambda 可跳到声明。`M.load = lambda x -> x` 定位到公开名，`local read = lambda x -> x` 再通过 `M.load = read` 或 `return { load = read }` 导出时定位到 `read`。若绑定值还取决于外层逻辑运算，则不认定为直接函数。捕获模块后的写入仍会影响外层读取。测试见 [LuaLambdaScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaLambdaScopeTest.kt)。
+
+#### 直接返回表中的匿名函数
+
+```lua
+local function read() return 2 end
+return {
+  save = read,
+  load = function(item)
+    return function() return item end
+  end,
+}
+```
+
+跳转到 `Tasks.load()` 的定义时落在公开名 `load`，而 `Tasks.save()` 仍落在局部声明 `read`。表字段的逗号和分号都可用。扫描器直接跳到配对的函数末尾，函数里面的返回值、表字段或同名函数不参与模块导出。查引用、补全和调用检查复用同一结果。
+
+重复键只让该键失效，其他已确认的函数仍可补全。含重复键或非函数值时，模块调用检查会标为不完整，不据此推断缺失成员。计算键、条件值、立即调用和缺少配对的函数不作直接导出。证据见[第三批验证](./HOME_VALIDATION.md#2026-12-14-sora-变量配色与匿名导出)。
+
+### 跨文件引用查找
+
+把光标放在 `Tasks.load()` 的 `load` 上，或放在导出端 `function M.load()`、`M.load = read`、`return { load = read }` 和 `return { load = function() end }` 的公开名 `load` 上，选择「代码 → 查找引用」。列表显示工程相对路径、行和列（从 1 开始）。包含当前调用，排除导出声明。选择一项定位到成员名开头，使用「返回上一位置」回到发起查找的位置。打开或取消列表不会保存文件或新增历史。
+
+- [LuaReferences.kt](../app/src/main/java/com/nekolaska/editor/LuaReferences.kt) 在后台按唯一模块路径和公开名查找。当前文件用编辑器正文替代磁盘版本，包括尚未保存的导出。其余文件通过 `FileMutationEngine.inspect` 读取。只认局部变量直接绑定的字面量 `require` 和 `.`、`:` 成员读取，允许块内导入和不同文件用不同变量名。不会把别处的同名函数、注释或字符串当成引用。
+- `LuaChunk.memberReads` 按声明区分同名变量。重绑定、动态索引、表逃逸或对所查成员的写入都可能排除该文件中较早的读取。运行时修改、间接导入、模块内部自引用和一般局部变量引用未覆盖。结果为空表示在支持的形式中没有命中。
+- 沿用单文件和分词上限。除当前缓冲和导出模块外，最多遍历 2,048 个目录项、检查 256 个 Lua 文件、读取 4 MiB，最多列出 128 处。达到限制而漏扫、读取或分词失败时提示查找不完整。扫描不执行工程、不跟随项目内符号链接、不写入索引。
+- 点选前后由 `DefinitionNavigation` 核对请求、工程、绑定、修订和光标。后台重查两端的模块路径及磁盘导出版本，跨文件再由 `EditorUtil.load` 保存源缓冲并校验结果文件版本。失败不增加历史。设备条件见[引用查找验收](./HOME_VALIDATION.md#2026-12-13-跨文件引用查找)。
+
+### 模块成员补全与调用检查
+
+在当前工程的 Lua 文件中写下 `local Tasks = require "app.tasks"`。输入 `Tasks.` 后，Sora 在光标附近、LuaEditor 在符号栏上方列出清单模块的 `load` 和 `save`。输入 `Tasks.lo` 可按大小写缩小范围。点选只补齐名称，保留已有括号，撤销一次还原。也支持 `:`。选中文本、打开查找栏、光标在单词中间、注释或字符串内时，不提供工程候选。
+
+- [EditorCompletion.lua](../app/src/main/assets/mods/editor/EditorCompletion.lua) 复用 [Init.lua](../app/src/main/assets/activities/main/Init.lua) 的 250 ms 检查周期，Sora 另有输入和光标回调。先看光标前至多 96 个 UTF-16 单元。工程查询有成员前缀才取正文，后台同时只处理一个请求，前缀最多 80 个字符，最多显示 12 项。[SymbolBar.lua](../app/src/main/assets/activities/main/SymbolBar.lua) 按控件分发候选，工程符号不写入共享词表。
+- [LuaMembers.kt](../app/src/main/java/com/nekolaska/editor/LuaMembers.kt) 从当前缓冲的直接导入定位唯一文件，复用 `LuaChunk` 的导出表、`LuaDefinitions` 的路径及快照。候选只包含能定位定义的公开函数。如 `M.load = read` 只出现 `load`。单次补全仅读一个模块，不遍历工程。光标停留时不持续监视磁盘，点选后重查模块路径和版本，核对编辑器绑定、修订、正文及光标，再用 `EditorUtil.replaceBufferRange` 改动缓冲，不自动保存。
+- 「代码 → 检查模块调用」检查当前缓冲中的直接 `Tasks.load()` 或 `Tasks:load()`，仅报告静态函数导出表中缺少的名称。工作台试验包另在 Sora 的[报错点提示](#sora-报错点提示)中显示。点选按行列定位当前文件的成员名，支持「返回上一位置」。保留原「检查错误」的语法检查。模块找不到、同名多候选、导出表有未知值等情况不报缺失。检查结果区分未发现问题、没有可检查调用和检查不完整。
+- 每次检查最多解析 16 个不同导入路径、列出 64 处，候选和诊断的成员名最长 128 个字符。表逃逸、动态键或成员写入可能使整个导入被忽略。一般数据流、间接调用、动态模块、参数与类型匹配均未覆盖。静态缺失不等同于运行失败。
+
+桌面测试见 [LuaMembersTest.kt](../app/src/test/java/com/nekolaska/editor/LuaMembersTest.kt)、[TestModuleCompletion.lua](../tests/TestModuleCompletion.lua)、[TestDefinitionNavigation.lua](../tests/TestDefinitionNavigation.lua)。[设备验证](./HOME_VALIDATION.md#2026-12-13-模块成员补全与调用检查)单独记录测试宿主与覆盖范围。
+
 ### 帮助目录与阅读页
 
 首页「帮助」与编辑器「帮助」共用 `mods/help/DocCatalog.lua` 和 `mods/help/DocList.lua`。目录可按标题、说明、标签或分类搜索，也可按分类筛选；清除关键词不会取消分类筛选。
@@ -80,6 +361,8 @@ Agent 根存储通过别名保留，**不自动改写旧 ChangeSet 内嵌绝对�
 编辑器文件列表的粘贴、剪切、删除和普通文件／文件夹改名与编辑器保存、Agent 写入共用原生写入锁。改名前保存受影响的活动文件，成功后按新路径恢复标签；正文未变时保留撤销历史。操作按实际结果统计，只关闭已确认移除的源标签。粘贴独占创建目标；剪切在目标副本已存在且核对剩余源内容后才继续删除，失败可在原粘贴目录重试。手动大目录仍可操作，这类操作不进入 Agent 的有限快照历史。
 
 ### 工程树和目录视图
+
+工作区按屏幕上的顺序保存同一工程的文件标签。恢复时只读取活动文件的正文，在原位置选中并滚动到该标签。重新展开目录时先显示已有内容，再从父到子复核仍展开的分支。
 
 常驻文件栏默认显示「工程树」，手机抽屉默认显示目录。文件栏顶部的「更多」可切换视图、查看当前选项并记住选择。目录路径独占文件栏底部，当前目录优先显示；点父目录可返回，点省略号可访问更早的路径。特别窄时父目录也收进省略号，新建和定位收进「更多」。工程外仍浏览目录，树视图隐藏路径栏。树的展开状态按工程随工作区保存；「定位当前文件」展开祖先并滚到正在编辑的文件，切换标签会清除尚未完成的定位请求。
 

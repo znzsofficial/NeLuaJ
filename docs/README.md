@@ -2,6 +2,16 @@
 
 按读者与任务组织，不要求从头阅读。仓库维护文档以中文为主；应用内指南按下方目录提供中英文版本。
 
+## 当前版本与后续开发
+
+| 想了解什么 | 从这里开始 |
+|---|---|
+| 本体 76、Standard 76 和 Builder 1.3.4 | [更新日志](../CHANGELOG.md) · [发版说明](./RELEASE_NOTES.md) · [签名与哈希](./HOME_VALIDATION.md#2026-12-14-本体-76-与-builder-134-签名构建) |
+| Runtime 是否含 Agent、MCP 或 Sora | [签名版底包对照](./RUNTIME_INVENTORY.md#签名版-76-的底包边界) |
+| 变量、作用域和 AST 做到哪一步 | [现有分析能力与后续顺序](./IDE_DEPENDENCIES.md#光标处的变量分析) |
+| 后续可能使用的开源库 | [候选和选用条件](./IDE_DEPENDENCIES.md#后续选型) |
+| 恢复开发 | [路线图当前基线](./DEVELOPMENT_ROADMAP.md#压缩后从这里开始) · [按改动范围验证](./MAINTENANCE.md#编辑器按改动范围验证) |
+
 ## 使用 IDE、编写 Lua 应用
 
 - [首页与工程管理（中文）](../app/src/main/assets/res/doc/home_zh.html) / [Home and projects (English)](../app/src/main/assets/res/doc/home_en.html)：创建、打开、搜索、会话、保存失败和改名恢复。
@@ -19,6 +29,7 @@
 | 跑 Lua/JVM 测试、添加套件、查宿主桩限制 | [tests/README.md](../tests/README.md) | 测试说明与清单 |
 | 验证首页、返回、主题重建、TalkBack 与分屏 | [HOME_VALIDATION.md](./HOME_VALIDATION.md) | 模拟器记录与剩余设备清单 |
 | 更新内置二进制、核对来源与接管过滤 | [app/libs/README.md](../app/libs/README.md) | JAR 清单、未知来源与更新步骤 |
+| 核对用户 APK、运行时依赖和独立底包前提 | [RUNTIME_INVENTORY.md](./RUNTIME_INVENTORY.md) · [盘点工具](../tools/runtime-audit/README.md) | R0 同条件实测、能力矩阵及回退方案 |
 
 ## 当前实现
 
@@ -40,7 +51,8 @@
 
 ## 开发接续
 
-- [当前交接：工作台与 Builder](./AGENT_REFACTORING_MASTER.md#工作台与-builder-交接)：两仓状态、候选包以及下一步边界；实测覆盖单列在[模拟器联验记录](./HOME_VALIDATION.md#2026-12-07-工作台与-builder-模拟器联验)。
+- [编辑器实现](./HOME.md#sora-工作台试验)说明默认 Sora 与 LuaEditor 回退。[验证记录](./HOME_VALIDATION.md)按日期保留工程、设备、产物和未验范围。
+- [工作台与 Builder 早期交接](./AGENT_REFACTORING_MASTER.md#工作台与-builder-交接)保留早期实现记录。版本和后续工作以本页顶部入口为准。
 - [Agent／MCP 开发接续](./AGENT_REFACTORING_MASTER.md#下一轮接续)：四协议、工具目录、检查点、入站授权及代码阅读工具的当前基线；[下一轮优先项](./AGENT_REFACTORING_MASTER.md#下一轮优先项)记录真机验收范围。
 - MCP 显示失败后仍等待时，按[入站回包](./MCP_SERVER.md#工具失败后助手仍在等待)或[内置 Agent 回合](./TOOL_TASKS.md#内置-agent-的工具与回合状态)的对应入口排查；[本地 APK](./AGENT_REFACTORING_MASTER.md#本地-apk)列出各验收包的构建时间。
 

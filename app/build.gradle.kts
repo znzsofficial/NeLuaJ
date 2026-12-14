@@ -3,9 +3,11 @@ import org.gradle.api.tasks.testing.Test
 import org.gradle.jvm.tasks.Jar
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Properties
+import java.util.UUID
 import java.util.zip.ZipFile
 
 plugins {
@@ -18,6 +20,35 @@ val versionProps = Properties().apply {
     versionPropsFile.asFile.inputStream().use { load(it) }
 }
 val verCode = versionProps.getProperty("VERSION_CODE").toInt()
+val isolationProbe = providers.gradleProperty("ideIsolationProbe").orNull == "true"
+// Standalone uses the same editor sources and application ID as the workbench
+// comparison build, without registering the synthetic dependency chain.
+val standaloneWorkbench = providers.gradleProperty("ideStandaloneWorkbench").orNull == "true"
+val soraProbe = standaloneWorkbench || providers.gradleProperty("ideSoraProbe").orNull == "true"
+val soraWorkbench = standaloneWorkbench || providers.gradleProperty("ideSoraWorkbench").orNull == "true"
+val editorVariant = isolationProbe || standaloneWorkbench
+require(!standaloneWorkbench || !isolationProbe) { "Standalone workbench cannot include isolation probes" }
+require(!soraProbe || editorVariant) { "ideSoraProbe requires -PideIsolationProbe=true" }
+require(!soraWorkbench || soraProbe) { "ideSoraWorkbench requires -PideSoraProbe=true and -PideIsolationProbe=true" }
+
+// Each opt-in mode copies only the extra top-level files it needs.
+abstract class ProbeEditorAssets : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
+    abstract val scripts: ConfigurableFileCollection
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+
+    @get:Input abstract val rawNotices: Property<Boolean>
+
+    init { rawNotices.convention(false) }
+
+    @TaskAction fun collectScripts() {
+        val dir = outputDir.get().asFile
+        scripts.forEach {
+            val name = if (rawNotices.get()) "raw/" + it.name.lowercase().replace('-', '_') else it.name
+            it.copyTo(dir.resolve(name), overwrite = true)
+        }
+    }
+}
 
 // Deliberate maintenance operation, never a dependency of assemble/publish.
 // Run separately, then build in a NEW invocation so Android reads the new code.
@@ -42,9 +73,8 @@ tasks.register("bumpVersionCode") {
 
 android {
     namespace = "github.znzsofficial.neluaj"
-    //compileSdk = 36
     compileSdk {
-        version = release(37)
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -59,6 +89,18 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        if (editorVariant) {
+            create("ideProbe") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = if (soraWorkbench) ".ideprobe.workbench" else ".ideprobe"
+                matchingFallbacks += "debug"
+            }
+        }
+        create("standard") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".standard"
+            matchingFallbacks += "debug"
+        }
         release {
             isShrinkResources = false
             isMinifyEnabled = false
@@ -68,6 +110,43 @@ android {
                 "proguard-rules.pro"
             )
             signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+    // Keep IDE scripts at their established paths for the desktop runner and docs.
+    // Standard starts from its own two assets; Builder replaces them with the project.
+    sourceSets {
+        getByName("main").assets.directories.clear()
+        getByName("test").java.directories.add("src/soraProbe/test")
+        if (editorVariant) {
+            // The private sample and workbench have different entry scripts and data directories.
+            getByName("ideProbe").apply {
+                if (standaloneWorkbench) java.directories.clear() // excludes ProbeEntry.java
+                manifest.srcFile("src/ide/AndroidManifest.xml")
+                if (soraWorkbench) {
+                    res.directories.clear()
+                    res.directories.add("src/soraWorkbench/res")
+                }
+                res.directories.add("src/ide/res")
+                if (soraProbe) {
+                    java.directories.add("src/soraProbe/java")
+                    if (soraWorkbench) {
+                        assets.directories.clear()
+                        assets.directories.add("src/main/assets")
+                        assets.directories.add("src/soraWorkbench/assets")
+                    } else {
+                        assets.directories.add("src/soraProbe/assets")
+                    }
+                }
+            }
+        }
+        for (ide in listOf("debug", "release")) {
+            getByName(ide).apply {
+                manifest.srcFile("src/ide/AndroidManifest.xml")
+                assets.directories.add("src/main/assets")
+                assets.directories.add("src/soraWorkbench/assets")
+                java.directories.add("src/soraProbe/java")
+                res.directories.add("src/ide/res")
+            }
         }
     }
     androidResources {
@@ -108,15 +187,60 @@ android {
         exclude(group = "androidx.slidingpanelayout", module = "slidingpanelayout")
     }
     androidComponents {
+        beforeVariants(selector().withBuildType("standard")) { variant ->
+            // The shared test suite exercises IDE-only classes. Check Standard at the APK boundary.
+            variant.hostTests.values.forEach { it.enable = false }
+        }
         onVariants(selector().all()) { variant ->
+            if (variant.buildType in listOf("debug", "release")) {
+                // Builder replaces project assets. Keep the library notices with the IDE resources.
+                val notices = tasks.register<ProbeEditorAssets>("collectSoraNotices" + variant.name.replaceFirstChar { it.uppercase() }) {
+                    rawNotices.set(true)
+                    scripts.from("src/soraProbe/assets/Sora-LICENSE.txt", "src/soraProbe/assets/Sora-NOTICE.txt")
+                }
+                variant.sources.res?.addGeneratedSourceDirectory(notices, ProbeEditorAssets::outputDir)
+            }
+            if (soraProbe && variant.buildType == "ideProbe") {
+                val assetsTask = if (soraWorkbench) {
+                    tasks.register<ProbeEditorAssets>("collectSoraWorkbenchNotices") {
+                        scripts.from("src/soraProbe/assets/Sora-LICENSE.txt",
+                            "src/soraProbe/assets/Sora-NOTICE.txt")
+                    }
+                } else {
+                    tasks.register<ProbeEditorAssets>("collectProbeEditorAssets") {
+                        scripts.from("src/main/assets/mods/editor/EditorSession.lua",
+                            "src/main/assets/mods/editor/EditorAdapter.lua")
+                    }
+                }
+                variant.sources.assets?.addGeneratedSourceDirectory(assetsTask, ProbeEditorAssets::outputDir)
+            }
             variant.outputs.forEach { output ->
                 val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH_mm_ss")
                 val formattedDateTime = LocalDateTime.now().format(formatter)
-                val apkName = "${project.name}-${defaultConfig.versionCode}-$formattedDateTime.APK"
+                val label = when (variant.buildType) {
+                    "standard" -> "NeLuaJ-Standard"
+                    "ideProbe" -> when {
+                        standaloneWorkbench -> "NeLuaJ-Workbench"
+                        soraWorkbench -> "NeLuaJ-Sora-Workbench"
+                        soraProbe -> "NeLuaJ-Sora-Probe"
+                        else -> "NeLuaJ-IDE-Probe"
+                    }
+                    else -> project.name
+                }
+                val apkName = "$label-${defaultConfig.versionCode}-$formattedDateTime.APK"
                 output.outputFileName.set(apkName)
             }
         }
     }
+}
+
+// Exclude whole IDE packages before compilation, never prune reflective Lua APIs from DEX.
+val ideSources = listOf("agent", "ai", "editor", "home", "mcp").map { "com/nekolaska/$it/**" }
+tasks.withType<KotlinCompile>().configureEach {
+    if (name == "compileStandardKotlin") exclude(ideSources)
+}
+tasks.withType<JavaCompile>().configureEach {
+    if (name == "compileStandardJavaWithJavac") exclude(ideSources)
 }
 
 // One registry drives both filtering and verification, including nested classes.
@@ -239,9 +363,21 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyRuntimeTakeover)
 }
 
+// Never clean a shared temp root. Only this test invocation owns the generated child.
+val scratchRoot = providers.environmentVariable("NELUAJ_TEST_TEMP").orNull
+    ?.takeIf { it.isNotBlank() }?.let { file(it) } ?: layout.buildDirectory.dir("test-scratch").get().asFile
+val scratchRun = scratchRoot.resolve("neluaj-ide-${UUID.randomUUID()}")
+val cleanTestScratch = tasks.register<Delete>("cleanTestScratch") { delete(scratchRun) }
+
 // The legacy Luaj++ JAR omits StackMapTable entries; ART accepts its DEX output,
 // while the desktop JVM used for local unit tests requires verification to be disabled.
 tasks.withType<Test>().configureEach {
+    val scratch = scratchRun.resolve(name)
+    doFirst {
+        check(scratch.mkdirs() || scratch.isDirectory) { "Cannot create $scratch" }
+        (this as Test).systemProperty("java.io.tmpdir", scratch.absolutePath)
+    }
+    finalizedBy(cleanTestScratch)
     jvmArgs("-noverify")
     inputs.file(runtimeBaseJar).withPathSensitivity(PathSensitivity.NONE)
     systemProperty("neluaj.luaRuntimeBaseline", runtimeBaseJar.asFile.absolutePath)
@@ -249,6 +385,11 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    if (isolationProbe) add("ideProbeImplementation", project(":probe-direct"))
+    val editorCore = "io.github.rosemoe:editor:0.24.7"
+    add("debugImplementation", editorCore)
+    add("releaseImplementation", editorCore)
+    if (soraProbe) add("ideProbeImplementation", editorCore)
     runtimePatchClasspath(libs.asm.tree)
     implementation(fileTree("libs") {
         include("*.jar")

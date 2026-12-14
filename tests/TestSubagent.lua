@@ -3,6 +3,10 @@ local ASSETS = ASSETS or "app/src/main/assets/"
 -- SubagentRunner 行为测试：脚本化假模型与假工具执行器，同步驱动整个循环
 package.preload["mods.utils.TextUtil"] = assert(loadfile(ASSETS .. "mods/utils/TextUtil.lua"))
 local SR = assert(loadfile(ASSETS .. "mods/agent/SubagentRunner.lua"))()
+json = { decode = function(raw)
+  if raw == "{}" or raw == "[]" then return {} end
+  error("invalid JSON")
+end }
 
 local failures = 0
 local function check(name, cond, detail)
@@ -24,11 +28,15 @@ local function reset(script_)
   progressLog = {}
   SR.configure({
     getBuiltinTools = function()
-      return {
+      local tools = {
         { type = "function", ["function"] = { name = "read_file" } },
         { type = "function", ["function"] = { name = "update_todos" } },
         { type = "function", ["function"] = { name = "run_subtask" } },
       }
+      if fake.confirm.apply_patch or fake.auto.apply_patch then
+        tools[#tools + 1] = { type = "function", ["function"] = { name = "apply_patch" } }
+      end
+      return tools
     end,
     getSystemPrompt = function() return "BASE-PROMPT" end,
     getAuxModelConfig = function() return { model = "aux-m", url = "https://aux/v1", key = "aux-k", responses = false } end,
@@ -234,6 +242,36 @@ luajava = { bindClass = function(name)
   error("Unexpected class " .. name)
 end }
 local requestCallback, networkCancelled = nil, 0
+local waits = 0
+onAwait = function() waits = waits + 1 end
+for _, invalid in ipairs({
+  { name = "run_subtask", arguments = "{}" },
+  { name = "update_todos", arguments = "{}" },
+  { name = "read_file", arguments = "[]" },
+  { name = "read_file", arguments = "{" },
+  { name = "apply_patch", arguments = "{}" },
+}) do
+  reset({ function(_, cb)
+    cb.onToolCalls({ { id = "first", name = "read_file", arguments = "{}" }, invalid },
+      "", nil, nil, nil, { read_file = true, run_subtask = true, update_todos = true })
+  end })
+  fake.auto.apply_patch = true
+  r, ok = SR.run("validate batch", false)
+  check("reject entire batch before dispatch: " .. invalid.name, not ok and #executed == 0 and waits == 0)
+end
+reset({ function() error("model launch failed") end })
+r, ok = SR.run("launch failure", false)
+check("launch failure releases ownership without waiting", not ok and not SR.isRunning() and waits == 0)
+reset({ stepTool("confirm", "apply_patch") })
+fake.confirm.apply_patch = true
+fake.onConfirm = function() error("dialog unavailable") end
+r, ok = SR.run("confirmation failure", false)
+check("confirmation exception releases ownership", not ok and not SR.isRunning() and #executed == 0 and waits == 0)
+reset({ stepTool("empty", "read_file"), function(_, cb) cb.onEmptyAfterTools() end })
+fake.onTool = function(_, _, done) done("ok", true) end
+r, ok = SR.run("empty after tools callback", false)
+check("new task accepts the real empty-after-tools callback", ok and waits == 0 and r:find("未返回总结文本", 1, true))
+
 reset({ function(_, cb)
   requestCallback = cb
   return { cancel = function() networkCancelled = networkCancelled + 1; cb.onError("cancelled") end }

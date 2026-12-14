@@ -345,6 +345,24 @@ client.sendStream(history, { onToolCalls = function() error("invalid arguments d
   onError = function(message) invalidArguments = message end })
 requests[#requests].complete("", json.encode({{name=supported,arguments="[]"}}), false)
 assert(invalidArguments)
+do
+  local snapshot = client.captureRequest()
+  snapshot.normalizeToolName = function() error("invalid normalization: " .. apiKey) end
+  local failures, dispatched = 0, false
+  local handle = client.sendStream(history, {
+    requestSnapshot = snapshot,
+    onToolCalls = function() dispatched = true end,
+    onError = function(message)
+      assert(not message:find(apiKey, 1, true))
+      failures = failures + 1
+    end,
+  })
+  local complete = requests[#requests].complete
+  complete("", json.encode({{id = "bad-parser", name = supported, arguments = "{}"}}), false)
+  complete("late", nil, false)
+  handle.cancel()
+  assert(failures == 1 and not dispatched and handle.finished, "parser exception must settle the request exactly once")
+end
 cfg.getContextLength, cfg.getMaxTokens = nil, nil
 local defaults = client.captureRequest({ disableTools = true })
 assert(defaults.contextLength == 1024576 and defaults.maxTokens == 65536)

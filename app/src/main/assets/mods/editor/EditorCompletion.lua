@@ -1,8 +1,113 @@
---- 编辑器补全词表。在后台线程收集，不参与打开或保存文件。
+--- 内置补全使用共享词表，工程成员只在当前编辑器显示。
 local _M = {}
 
-function _M.install(editor)
-    thread(function(target, bindClass)
+-- Only inspect the short UI suffix here. The worker checks the actual tokens
+-- and scope, including calls whose start falls outside this window.
+function _M.classHint(tail)
+    return tail:match('[%w_]%.([%w_]*)$') or tail:match([[["'][%w_%.]+["']?%s*%)?$]])
+        or tail:match([[^[%w_%.]+["']%s*%)?$]])
+end
+
+-- Reuse the editor tick. Never queue scans while an earlier request is running.
+function _M.members(env)
+    local active, busy, disposed
+    local controller = {}
+
+    local function clear()
+        if active then
+            active = nil
+            env.show(nil)
+        end
+    end
+
+    function controller.dispose()
+        disposed = true
+        clear()
+    end
+
+    function controller.tick(changedText)
+        if disposed then return end
+        local path = env.session.current()
+        if not path or not path:match('%.lua$') then return clear() end
+        local caret, hint, words, plain, java, classes = env.peek()
+        if not caret then return clear() end
+        if active and env.session.isBinding(active) and active.caret == caret and active.hint == hint
+            and active.bufferRevision == env.session.identity().bufferRevision then return end
+        clear()
+        if busy then return end
+        local root
+        if not plain then root = env.root(path) end
+        if not root and not words and not java and not classes then return end
+        local text = changedText or env.text()
+        local request = env.session.identity(text)
+        request.caret, request.hint = caret, hint
+        active, busy = request, true
+        local function current()
+            if request ~= active or not env.session.isBinding(request) then return false end
+            local at, currentHint = env.peek()
+            return at == caret and currentHint == hint and (plain or env.root(path) == root)
+                and env.session.observeText(env.text()) == request.bufferRevision
+        end
+        -- A project binding wins. Never show two candidate strips for one prefix.
+        env.run(function()
+            local list = root and env.query(root, path, text, caret)
+            if not list and java then list = env.javaQuery(text, caret) end
+            if not list and classes then list = classes.completeClass(text, caret) end
+            if list then return list end
+            if words then return words.complete(text, caret) end
+        end, function(list)
+            busy = false
+            if not list or not current() then return end
+            env.show(list, function(name)
+                if busy or not current() then return end
+                -- Signature rows only describe the call. A method edit can place
+                -- the caret inside the inserted pair in the same undo operation.
+                local offset, isClass
+                if list.java then
+                    if type(name) ~= 'table' or not name.insert then return end
+                    isClass = name.kind == "class"
+                    offset, name = name.caret, name.insert
+                end
+                local function applyChoice()
+                    local after = list.start + (offset or #name)
+                    local applied = env.replace(request, text, list.start, (list.finish or caret) - list.start,
+                        name, after)
+                    -- File is also a prefix of FileInputStream. Keep the accepted
+                    -- snapshot quiet until the caret moves or the text changes.
+                    if applied and isClass and not disposed and env.session.isBinding(request) then
+                        local at, tail = env.peek()
+                        if at == after then
+                            active = env.session.identity()
+                            active.caret, active.hint = at, tail
+                        end
+                    end
+                end
+                if list.vocabulary or list.java then
+                    clear()
+                    return applyChoice()
+                end
+                busy = true
+                env.show(nil)
+                env.run(function() return env.valid(root, path, list) end, function(valid)
+                    busy = false
+                    if request ~= active then return end
+                    local apply = valid and current()
+                    active = nil
+                    if apply then applyChoice() end
+                end)
+            end)
+        end)
+    end
+    return controller
+end
+
+function _M.install(editor, dictionary)
+    thread(function(target, bindClass, dictionary)
+        if dictionary then
+            -- Copy only built-ins. Never import TextWarrior's current buffer words.
+            local language = bindClass("com.myopicmobile.textwarrior.common.LanguageLua").getInstance()
+            target.addNames(language.getKeywords()).addNames(language.getNames())
+        end
         local LuaActivity = bindClass "com.androlua.LuaActivity"
         local methods, seen = {}, {}
         for _, method in (LuaActivity.getMethods()) do
@@ -14,6 +119,7 @@ function _M.install(editor)
         end
         methods[#methods + 1] = "themeUtil"
         ClassesNames.ensure()
+        if dictionary and ClassesNames.top_classes then target.addClasses(ClassesNames.top_classes) end
         local classes = ClassesNames.simple_top_classes
         local names = {
             "onKeyDown", "onKeyUp", "onKeyLongPress", "onKeyShortcut",
@@ -55,7 +161,8 @@ function _M.install(editor)
             .addPackage("saf", { "delete", "exists", "list", "mkdir", "read", "rename", "save", "type" })
             .addPackage("luajava", { "astable", "bindClass", "constructor", "createProxy", "instanceof", "iterate", "kotlinCompanion", "kotlinObject", "loadLib", "method", "new", "newInstance", "toList", "toMap", "toSet", "toTable" })
             .addPackage("io", { "close", "flush", "input", "lines", "open", "output", "popen", "read", "tmpfile", "type", "write" })
-    end, editor, bindClass)
+        if dictionary then target.publish() end
+    end, editor, bindClass, dictionary == true)
 end
 
 return _M

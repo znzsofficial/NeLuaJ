@@ -20,9 +20,9 @@
 - `empty`（空白工程）：一个空布局和直接显示它的入口，兼容 Material 3、动态色、Material Components 和 AppCompat 主题。
 - `blank`（空白页面）：标题栏和一行可翻译的示例文字，兼容同样的主题。
 - `form`：输入、校验和结果反馈。
-- `list`：本地清单，包含新增、完成、删除与持久化。
+- `list`：本地清单，包含新增、完成、删除与持久化。读取失败时隐藏空列表提示，原按钮可重试读取；保存失败保留输入或还原勾选。
 - `navigation`：主页面到详情页的参数传递及返回。
-- `settings`：开关、单选偏好和重启恢复。
+- `settings`：开关、单选偏好和重启恢复。读取失败时锁定选项并提供重试；保存失败保留选择，调整选项后清除上次保存提示。
 - `webview`：随工程附带的本地网页；默认不需要网络权限、不提供原生 JS 桥接。
 - `network_data`（网络数据页）：启动读取[随包 JSON](../app/src/main/assets/templates/network_data/files/app/example.json)；提交 HTTPS 地址才联网。工程内的 `request`、`feed`、`state` 模块分别管请求、校验和页面状态。生成的 APK 声明 `INTERNET`。
 - `file_transfer`（文件导入与导出）：系统选择器返回 URI，由[文档 I/O 模块](../app/src/main/assets/templates/file_transfer/files/app/document_io.lua.tpl)在后台读写。失败或取消保留上次有效预览，另存写入通过校验的原始字节。无需目录或整盘授权；用包含 `saf.pickDocument`／`saf.createDocument` 的本体作 Builder 底包。
@@ -41,6 +41,8 @@
 地区资源回归直接使用中英日及繁中两地区的文案装配卡片，覆盖此前缺键导致页面构建失败的场景。设备验收见[本批候选包联验](./HOME_VALIDATION.md#本批候选包联验)。
 
 ## 生成工程里的页面入口
+
+新生成的清单、偏好设置、双页导航和本地网页使用 `Screen.show(require "res.layout.main")`。正文布局直接返回表，页面外壳由入口组装，首页标题跟随 `init.lua` 的 `app_name`。导航详情页显式传入 `res.string.detail_title`。不会改写已创建的工程，旧版 `Screen.wrap` 入口仍可使用。
 
 空白工程的 `main.lua` 只调用 `activity.setContentView(res.layout.main)`，[生成的布局](../app/src/main/assets/templates/empty/files/res/layout/main.lua.tpl)返回一个没有子控件的 `LinearLayout` 表，可直接用布局助手编辑。它不复制[页面工具栏模块](../app/src/main/assets/templates/shared/screen.lua.tpl)或文案资源；选择系统标题栏时由主题提供。
 
@@ -109,6 +111,8 @@ Array/Strings/TimeMeter/ObjectAnimator 使用显式返回的模块表，加载�
 Lua pattern 使用 splitPattern，区别于旧版混杂的语义。RxLua 沿用原实现。
 
 ## 验证边界
+
+清单和设置写入失败后，仅在回读值仍等于本次尝试写入的值时尝试恢复写前值，仍向页面报告保存失败。这不是跨进程事务，也不保证磁盘故障时能恢复。`TestTemplateBehavior` 模拟了写入返回失败但内存值已变，以及回读时已有其他清单的情况。正常保存后重启进程和其他模板操作见[模拟器验收](./HOME_VALIDATION.md#2026-12-12-本地回归)。
 
 桌面测试应验证生成文件本身的 LuaJ++ 语法、文件清单、资源依赖、参数转义、
 主题组合和写入失败恢复。IDE 的 Debug/Release 构建成功，不代表生成的应用已经

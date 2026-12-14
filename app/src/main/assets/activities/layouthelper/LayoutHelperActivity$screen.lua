@@ -180,6 +180,7 @@ function Screen.new(handlers)
   local idleTone = ColorStateList.valueOf(colors.getColorSurfaceContainer())
   local activeTone = ColorStateList.valueOf(secondaryTone)
   local density = activity.getResources().getDisplayMetrics().density
+  local largeText = (tonumber(activity.getResources().getConfiguration().fontScale) or 1) >= 1.3
   local dp = function(value) return math.floor(value * density + 0.5) end
   local state = { nodes = {}, properties = {} }
   local canvas, dynamicConfirm, modal, field, submitting, reviewAction, draftAction
@@ -247,7 +248,10 @@ function Screen.new(handlers)
       local preferred = keyboardVisible and math.min(ratio, 0.35) or ratio
       mode, size = "stacked", clampSplit(math.floor(splitSize * preferred + 0.5), splitSize)
     elseif state.editing and not onlyInspector then
-      mode, size = "compact", math.floor(ui.workspace.getHeight() * 0.60)
+      -- Reserve the pane tabs and at least one tappable property in short windows.
+      local available = ui.workspace.getHeight()
+      local paneHeight = math.max(dp(56), ui.paneBar.getHeight())
+      mode, size = "compact", math.max(0, math.min(math.floor(available * 0.60), available - paneHeight - dp(48)))
     end
     canvasHeight = mode == "stacked" and size or nil
     if geometry and geometry.mode == mode and geometry.size == size then return end
@@ -306,7 +310,10 @@ function Screen.new(handlers)
   end)
 
   local function styleTab(button, selected)
-    if button.isSelected() ~= selected then button.setIcon(selected and appRes.drawable("check") or nil) end
+    if button.isSelected() ~= selected then
+      local paneTab = button == ui.propertiesTab or button == ui.treeTab
+      button.setIcon(selected and not (largeText and paneTab) and appRes.drawable("check") or nil)
+    end
     button.setSelected(selected)
     button.setBackgroundTintList(selected and activeTone or idleTone)
     button.setTextColor(selected and onSecondaryTone or ink)
@@ -1167,6 +1174,7 @@ function Screen.new(handlers)
   })
   root.addOnLayoutChangeListener(layoutListener)
   ui.workspace.addOnLayoutChangeListener(layoutListener)
+  ui.paneBar.addOnLayoutChangeListener(layoutListener)
   activity.getWindow().setSoftInputMode(WindowParams.SOFT_INPUT_ADJUST_RESIZE)
   setPane(false)
   syncToolbar()

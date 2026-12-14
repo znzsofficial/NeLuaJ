@@ -193,11 +193,13 @@ end
 
 --- 切换前先清空工作消息，避免旧列表在 loadHistory 前被保存。
 function _M.beginSwitch(id, projectPath)
+  _M.resetTurns()
   state.id = id
   state.projectPath = projectPath
-  state.loaded = true
+  state.loaded = false
   state.hadMessages = false
   state.messages = {}
+  state.usage = freshUsage(nil)
   state.checkpoint = nil
   return state.messages
 end

@@ -16,7 +16,26 @@
 
 **NeLuaJ+** is a mobile IDE for building Android apps in Lua — with an AI coding agent built into the workflow. Declarative UIs from Lua tables, on-device execution, and a project-scoped agent that can read, patch, search, run, and even package your code alongside you.
 
+## NeLuaJ+ 76
+
+[Changelog](./CHANGELOG.md) · [Release notes](./docs/RELEASE_NOTES.md) · [Builder 1.3.4](https://github.com/znzsofficial/NeLuaJ-Builder)
+
+| Install | When to use it |
+|---|---|
+| NeLuaJ+ IDE | Write and run projects on Android. Sora Editor is the default. Choose **Code → Switch · LuaEditor** to go back. |
+| Builder | Turn a project into a signed APK. Builder uses the installed IDE as its default base. |
+| Standard Runtime (optional) | Install it on the build device and select it in **Builder → Build options → Base runtime** to exclude Sora, Agent and MCP implementations from the base. |
+
+Both bases require API 26 or higher. Apps built from them run independently. An IDE-based export retains the IDE's DEX code even if you switch editors. See the [runtime comparison](./docs/RUNTIME_INVENTORY.md#签名版-76-的底包边界).
+
 ## ✨ Highlights
+
+### Editing and navigation
+
+- Follow `require` and module members to their definitions, find references and return to the previous cursor position.
+- See Lua module completions, Java imports, fields, methods and overload hints beside the cursor. Tap a diagnostic underline for details.
+- Highlight common source and configuration files. Switching editors saves the current file and resets undo history. A save conflict cancels the switch.
+- Static analysis uses the current buffer and bounded project reads. Dynamic module names and ambiguous assignments may yield no result.
 
 ### 🤖 Built-in AI Agent (`mods/agent`)
 
@@ -72,11 +91,12 @@ Search projects by app name, folder or package; continue from actual open histor
 
 ## 🛠️ Getting Started
 
-Use JDK 17 and the checked-in Gradle wrapper. The current source compiles against Android SDK 37, targets API 33 and supports devices from API 26; these are different requirements. Use Android Studio compatible with the pinned plugins. See [building](./docs/BUILDING.md) for setup, verification, versioning and signing boundaries.
+Use JDK 17 and the checked-in Gradle wrapper. The current source compiles against Android SDK 37.2, targets API 33 and supports devices from API 26; these are different requirements. Use Android Studio compatible with the pinned plugins. See [building](./docs/BUILDING.md) for setup, verification, versioning and signing boundaries.
 
 ```bash
 git clone https://github.com/znzsofficial/NeLuaJ.git
 cd NeLuaJ
+chmod +x gradlew
 ./gradlew :app:assembleDebug
 ```
 
@@ -126,7 +146,7 @@ Repository maintenance documents are primarily Chinese; bundled guides include E
 
 ## 📄 License
 
-This project is open source under the [Apache License 2.0](LICENSE).
+NeLuaJ+ is licensed under the [Apache License 2.0](LICENSE). Sora Editor 0.24.7 is distributed under [LGPL 2.1 or later](./app/src/soraProbe/assets/Sora-LICENSE.txt). See the [source and replacement instructions](./app/src/soraProbe/assets/Sora-NOTICE.txt) for the IDE and IDE-based exports.
 
 ---
 **Note**: This project is under active development. APIs may change between versions; refer to the source and the docs above for the current state.

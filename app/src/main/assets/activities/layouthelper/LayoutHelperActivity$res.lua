@@ -15,6 +15,8 @@ local function Meta(func)
 end
 
 local function loadFile(path)
+  -- The Android Lua runtime throws on open for a missing optional resource.
+  if not File(path).isFile() then return nil end
   local file = io.open(path, "r")
   if file then
     local content = file:read("*a")
@@ -48,7 +50,7 @@ end
 
 local res = {
   env = _G,
-  language = Locale.default.language,
+  language = Locale["default"].language,
   orientation = activity.resources.configuration.orientation,
   drawable = setmetatable({}, {
     __index = function(_, key)
@@ -138,7 +140,8 @@ for k, v in pairs(defTable) do
   res.dimen[k] = v
 end
 
-local dimTable = loadLuaFile(luadir .. orients[res.orientation]) or {}
+local orientationFile = orients[res.orientation]
+local dimTable = orientationFile and loadLuaFile(luadir .. orientationFile) or {}
 for k, v in pairs(dimTable) do
   res.dimen[k] = v
 end

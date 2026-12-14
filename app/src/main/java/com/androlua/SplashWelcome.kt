@@ -127,7 +127,7 @@ class SplashWelcome : ComponentActivity() {
             ZipPathValidator.clearCallback()
         }
         val destRoot = File(extDir)
-        if (!destRoot.exists()) destRoot.mkdirs()
+        ensureAssetDirectory(destRoot)
         val destCanonical = destRoot.canonicalPath
         val destPrefix = if (destCanonical.endsWith(File.separator)) destCanonical
         else destCanonical + File.separator
@@ -149,7 +149,7 @@ class SplashWelcome : ComponentActivity() {
                 val outPath = out.canonicalPath
                 if (outPath != destCanonical && !outPath.startsWith(destPrefix)) continue
                 if (entry.isDirectory) {
-                    if (!out.exists()) out.mkdirs()
+                    ensureAssetDirectory(out)
                 } else {
                     fileNames.add(name)
                 }
@@ -211,9 +211,7 @@ class SplashWelcome : ComponentActivity() {
         }
         val parent = target.parentFile
             ?: throw IOException("no parent for ${target.absolutePath}")
-        if (!parent.isDirectory && !parent.mkdirs()) {
-            throw IOException("cannot create directory: ${parent.absolutePath}")
-        }
+        ensureAssetDirectory(parent)
 
         // 先写临时文件，再替换目标：不碰只读 .dex 的 open，失败也不留下半截
         val tmp = File(parent, ".${target.name}.tmp")
@@ -249,6 +247,13 @@ class SplashWelcome : ComponentActivity() {
     companion object {
         private const val TAG = "SplashWelcome"
         private const val BUFFER_SIZE = 16 * 1024
+    }
+}
+
+internal fun ensureAssetDirectory(directory: File) {
+    // A sibling entry may have created this directory between the check and mkdirs().
+    if (!directory.isDirectory && !directory.mkdirs() && !directory.isDirectory) {
+        throw IOException("cannot create directory: ${directory.absolutePath}")
     }
 }
 

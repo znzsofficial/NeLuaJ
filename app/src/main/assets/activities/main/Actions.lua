@@ -156,28 +156,33 @@ end
 
 function Actions.formatCode()
   if not requireOpenFile() then return end
-  mLuaEditor.format()
+  EditorUtil.adapter().format(function() snack(res.string.editor_format_skipped) end)
 end
 
---- 选中内容切换 --[[ ... ]] 多行注释
+--- 切换当前编辑器支持的块注释
 function Actions.toggleBlockComment()
   if not requireOpenFile() then return end
-  EditorUtil.toggleBlockComment(mLuaEditor)
+  if EditorUtil.toggleBlockComment(mLuaEditor) == false and mLuaEditor.caretOffset then
+    snack(res.string.not_supported)
+  end
 end
 
 function Actions.undo()
   if not requireOpenFile() then return end
-  mLuaEditor.undo()
+  EditorUtil.adapter().undo()
 end
 
 function Actions.redo()
   if not requireOpenFile() then return end
-  mLuaEditor.redo()
+  EditorUtil.adapter().redo()
 end
 
 function Actions.checkError()
   if not requireOpenFile() then return end
-  print(mLuaEditor.getError() or res.string.no_error)
+  EditorUtil.adapter().checkSyntax(function(checked, message)
+    if not checked then return snack(res.string.editor_syntax_unavailable) end
+    print(message or res.string.no_error)
+  end)
 end
 
 function Actions.compileCurrentFile()
@@ -205,6 +210,61 @@ function Actions.compileCurrentFile()
     message = res.string.compile_error_line:format(line, message)
   end
   showCompileResult(res.string.compile_failed, message)
+end
+
+local definitions
+local function navigateDefinition(action)
+  if not requireOpenFile() then return end
+  if not definitions then
+    local native = luajava.bindClass('com.nekolaska.editor.LuaDefinitions')
+    local refs = luajava.bindClass('com.nekolaska.editor.LuaReferences')
+    local members = luajava.bindClass('com.nekolaska.editor.LuaMembers')
+    definitions = require('mods.editor.DefinitionNavigation').new {
+      editor = EditorUtil.adapter, current = EditorUtil.currentFile,
+      root = ProjectContext.projectKeyOf, load = EditorUtil.load,
+      message = function(key) snack(res.string[key]) end,
+      valid = function(root, path) return native.inProject(root, path) end,
+      locate = function(root, path, text, offset) return native.locate(root, path, text, offset) end,
+      references = function(root, path, text, offset) return refs.search(root, path, text, offset) end,
+      confirm = function(list, target, root, path) return refs.confirm(root, path, list, target) end,
+      diagnose = function(root, path, text) return members.diagnose(root, path, text) end,
+      validIssue = function(root, path, hit) return members.valid(root, path, hit) end,
+      issueTitle = res.string.compile_error_line,
+      issueMessage = res.string.module_call_missing_detail,
+      show = function(list, select, checks)
+        local labels, title = {}
+        if checks then
+          title = list.partial and res.string.module_calls_missing_partial or res.string.module_calls_missing
+          for i, hit in ipairs(list) do
+            labels[i] = hit.line .. ':' .. hit.column .. '  ' .. hit.relative .. ' · ' .. hit.symbol .. '()'
+          end
+        else
+          for i, hit in ipairs(list) do labels[i] = hit.label end
+          title = (list.partial and res.string.references_partial or res.string.find_references) .. ' · ' .. list.symbol
+        end
+        MaterialAlertDialogBuilder(activity)
+          .setTitle(title .. ' (' .. #list .. ')')
+          .setItems(labels, function(_, which) select(which + 1) end)
+          .setNegativeButton(android.R.string.cancel, nil)
+          .show()
+      end,
+      run = function(work, done) xTask(work, done, 'io') end,
+    }
+  end
+  if action == 'references' then definitions.references()
+  elseif action == 'diagnose' then definitions.diagnose()
+  else definitions.jump(action == 'back') end
+end
+
+function Actions.goToDefinition() navigateDefinition('definition') end
+function Actions.findReferences() navigateDefinition('references') end
+function Actions.checkModuleCalls() navigateDefinition('diagnose') end
+function Actions.goBackToSource() navigateDefinition('back') end
+function Actions.clearModuleDiagnostics()
+  if definitions then definitions.clearDiagnostics() end
+end
+function Actions.clearDefinitionHistory()
+  if definitions then definitions.dispose() end
 end
 
 function Actions.showSearchBar()

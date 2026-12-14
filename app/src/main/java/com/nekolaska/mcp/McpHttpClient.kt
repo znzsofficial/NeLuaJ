@@ -23,6 +23,17 @@ import java.util.concurrent.atomic.AtomicLong
 
 private const val MAX_MCP_RESPONSE_BYTES = 2L * 1024 * 1024
 
+// Outbound requests always allocate integer IDs. Server requests have their own ID space.
+private fun JSONObject.responseId(): Long? {
+    if (opt("jsonrpc") != "2.0" || has("method") || has("result") == has("error")) return null
+    if (has("error") && opt("error") !is JSONObject) return null
+    return when (val id = opt("id")) {
+        is Int -> id.toLong()
+        is Long -> id
+        else -> null
+    }
+}
+
 private fun BufferedSource.readMcpLine(): String? {
     if (indexOf('\n'.code.toByte(), 0, MAX_MCP_RESPONSE_BYTES + 1) < 0 && request(MAX_MCP_RESPONSE_BYTES + 1)) {
         throw IOException("MCP event line exceeds response limit")
@@ -113,7 +124,10 @@ class McpSseConnection @JvmOverloads constructor(
                     var eventBytes = 0L
                     val data = ArrayList<String>()
                     fun finishEvent() {
-                        if (data.isEmpty()) return
+                        if (data.isEmpty()) {
+                            event = "message"
+                            return
+                        }
                         val payload = data.joinToString("\n")
                         data.clear()
                         eventBytes = 0
@@ -140,13 +154,13 @@ class McpSseConnection @JvmOverloads constructor(
                             }
                             "message" -> {
                                 val json = runCatching { JSONObject(payload) }.getOrNull()
-                                val id = runCatching {
-                                    if (json != null && json.has("id") && !json.isNull("id")) json.get("id").toString() else null
-                                }.getOrNull()
-                                if (id != null && json?.optString("method") == "ping") {
+                                val id = json?.opt("id")
+                                val responseId = json?.responseId()
+                                if (responseId != null) {
+                                    responses[responseId.toString()]?.offer(payload)
+                                } else if ((id is Int || id is Long || id is String) && json?.opt("jsonrpc") == "2.0" &&
+                                    json.opt("method") == "ping" && !json.has("result") && !json.has("error")) {
                                     postServerResponse(id, endpoint ?: response.request.url.toString())
-                                } else if (id != null) {
-                                    responses[id]?.offer(payload)
                                 } else if (json?.optString("jsonrpc") == "2.0" && !json.has("id") &&
                                     json.optString("method") == "notifications/tools/list_changed"
                                 ) {
@@ -260,11 +274,10 @@ class McpSseConnection @JvmOverloads constructor(
         responses.clear()
     }
 
-    private fun postServerResponse(id: String, endpoint: String) {
-        val jsonId: Any = id.toLongOrNull() ?: id
+    private fun postServerResponse(id: Any, endpoint: String) {
         val body = JSONObject()
             .put("jsonrpc", "2.0")
-            .put("id", jsonId)
+            .put("id", id)
             .put("result", JSONObject())
             .toString()
         val request = Request.Builder()
@@ -454,13 +467,7 @@ class McpHttpClient @JvmOverloads constructor(
     }
 
     private fun selectResponse(value: Any?, expectedId: Long): JSONObject? = when (value) {
-        is JSONObject -> {
-            val id = value.opt("id")
-            if (value.optString("jsonrpc") == "2.0" &&
-                (value.has("result") || value.has("error")) &&
-                id is Number && id.toLong() == expectedId
-            ) value else null
-        }
+        is JSONObject -> value.takeIf { it.responseId() == expectedId }
         is JSONArray -> (0 until value.length()).firstNotNullOfOrNull { index ->
             selectResponse(value.opt(index), expectedId)
         }

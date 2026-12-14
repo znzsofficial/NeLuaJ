@@ -10,7 +10,9 @@
 
 ## 工作台与 Builder 交接
 
-当前分发版本为本体 `75` 与 Builder `1.3.3`（版本码 `14`）。两端以 `82e86cf`／`93032fe` 对应的 `74`／`1.3.2` 修正版为基线，收口文件栏与打包动效、窄窗布局和文案。[本地 APK](#本地-apk)记录签名包；[动效回归](./HOME_VALIDATION.md#2026-12-09-文件栏与打包动效回归)区分 Debug 验收和正式包覆盖安装。两仓的 `gradle/libs.versions.toml` 及 Builder 的 `gradle/wrapper/gradle-wrapper.properties` 沿用原配置。
+**下一轮开发入口**：[压缩后接续](./DEVELOPMENT_ROADMAP.md#压缩后从这里开始) → [定义跳转与返回](./HOME.md#定义跳转与返回) → [20:47 验证记录](./HOME_VALIDATION.md#2026-12-12-编辑器与临时目录)。两仓编译平台 37.2，Standard 仍为可选底包。14:53 为 R0 基线，19:22 Builder 已验双模式，之后的 APKEditor 资源释放变更仅完成桌面验证。API 26 暂停。下方真机与协议待验独立跟踪。
+
+当前分发版本为本体 `75` 与 Builder `1.3.3`（版本码 `14`）。两端以 `82e86cf`／`93032fe` 对应的 `74`／`1.3.2` 修正版为基线，收口文件栏与打包动效、窄窗布局和文案。[本地 APK](#本地-apk)记录签名包；[动效回归](./HOME_VALIDATION.md#2026-12-09-文件栏与打包动效回归)区分 Debug 验收和正式包覆盖安装。保留两仓的 `gradle/libs.versions.toml` 及 Builder 的 `gradle/wrapper/gradle-wrapper.properties` 工作区配置。
 
 - **工程与编辑器**：[HOME.md](./HOME.md) 记录工程搜索、会话跳转、查找替换的文件绑定与窄窗策略。`empty`「空白工程」排第一，以一行 `activity.setContentView(res.layout.main)` 加载独立空布局；现有 `blank`「空白页面」继续带工具栏逻辑和示例文案。入口、布局、项目自带模块、沙盒与打包的差异优先查[工程开发约定](../app/src/main/assets/res/doc/project_development.md)，供内置 Agent 和外部 MCP 共用。
 - **布局与 Agent**：[布局助手](./LuaLayout.md#702-首次编辑与草稿恢复)区分「点选控件」「测试交互」「应用到预览」与写回源文件；未应用的字段要处理后才能切换，版本冲突保留草稿，旧编辑入口仍用于兼容。Agent 输入旁显示模型与本次附带的编辑器内容，工具按回合折叠，文件确认显示目标、范围及后果；入站 MCP 的监听状态与出站工具目录可用是两回事。入口见 [AIAgent.md](./AIAgent.md#ui-与国际化) 和 [MCP_SERVER.md](./MCP_SERVER.md#从编辑器打开连接面板)。
@@ -22,8 +24,8 @@
 续接顺序：
 
 1. 先区分[模拟器已覆盖的主流程](./HOME_VALIDATION.md#2026-12-07-工作台与-builder-模拟器联验)与[待验设备矩阵](./HOME_VALIDATION.md#android-设备矩阵)。实体设备优先确认同证书覆盖安装、分享交接、三键／手势和窄分屏、大字体、非默认动态配色及 TalkBack。项目待办保留工作台、模板、布局和配套安装的未覆盖场景，已验主流程无需整套重跑。
-2. 模拟器已打开 Agent 面板；入站和出站 MCP 的界面与权限分支有桌面回归，真实模型与外部客户端仍要联验。手机偶发等待再次出现时，记录实际 APK、客户端、工具和 `X-NeLuaJ-Trace-Id`；有写入时用原 `requestId` 调 `get_transaction` 查结果。见[工具失败后助手仍在等待](./MCP_SERVER.md#工具失败后助手仍在等待)。
-3. 网络数据页、文件导入／导出、底部多栏目和离线资料库已加入[模板库](./PROJECT_TEMPLATES.md#内置模板)。文件导入／导出应使用支持 SAF URI 选择器的新底包。旧示例结构迁移、List／Settings 写入失败后的同进程恢复、Builder 预设／排除规则与自选底包／历史身份边界继续单独排期；旧布局加载器等新旧设备行为对照后再考虑退役。
+2. [最终 Debug 联验](./HOME_VALIDATION.md#2026-12-12-本地回归)已覆盖模拟器入站 MCP 只读回环及工具报错后的后续请求。令牌、写入、真实模型和出站服务仍需联验。手机偶发等待再次出现时，记录实际 APK、客户端、工具和 `X-NeLuaJ-Trace-Id`；有写入时用原 `requestId` 调 `get_transaction` 查结果。见[工具失败后助手仍在等待](./MCP_SERVER.md#工具失败后助手仍在等待)。
+3. 清单、设置、双页导航和 WebView 的新建工程已迁移到正文布局表，已有工程保留 `Screen.wrap` 兼容。清单和设置已可原地重试读取；写入失败后尝试恢复原值，已用模拟存储验证同进程回读，实际磁盘故障仍待设备验证。文件导入／导出应使用支持 SAF URI 选择器的新底包。Builder 预设、排除规则与自选底包的兼容性按独立需求跟进。旧布局加载器已完成最小工程对照，保留兼容入口直至真机验证。
 
 ## 调度、取消与回合状态
 

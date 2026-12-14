@@ -300,8 +300,12 @@ local function new(options)
         if branch.expanded then
             branch.loading = true
         else
+            -- Keep warm rows, but revalidate all open descendants after reopening.
+            local subtree = prefix(path)
             for child, listing in pairs(view.folders) do
-                if contains(child, path) then listing.loading = nil end
+                if child == path or child:sub(1, #subtree) == subtree then
+                    listing.loading, listing.revision = nil, nil
+                end
             end
             if view.reveal and contains(view.reveal.path, path) then view.reveal = nil end
             if view.active and contains(view.active.listing.path, path) then cancelRead(view) end

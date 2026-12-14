@@ -483,10 +483,13 @@ internal class LayoutSource(private val source: String, private val verifyBlock:
         }
     }
 
-    private companion object {
-        const val BIND_CLASS = "luajava.bindClass"
-        val BLOCK_EXPRESSIONS = setOf("function", "when", "switch", "try")
-        val EDITOR_SYMBOLS = listOf("...", "..", "==", "->", "=>", "::")
-        val EDITOR_NEWLINE = Regex("\r\n|\n\r|\r")
+    companion object {
+        // Share the bounded, comment-aware lexer without parsing a layout or running the chunk.
+        fun sourceTokens(text: String): List<Token> = LayoutSource(text) {}.apply { tokenize() }.tokens
+
+        private const val BIND_CLASS = "luajava.bindClass"
+        private val BLOCK_EXPRESSIONS = setOf("function", "when", "switch", "try")
+        private val EDITOR_SYMBOLS = listOf("...", "..", "==", "->", "=>", "::")
+        private val EDITOR_NEWLINE = Regex("\r\n|\n\r|\r")
     }
 }

@@ -24,20 +24,24 @@ internal fun readOpenAIModelStream(
 
     var eventName = ""
     val pending = StringBuilder()
+    var brokenFrame = false
     while (line != null) {
         val field = line.trimStart()
         when {
             field.isEmpty() -> {
+                if (pending.isNotEmpty()) brokenFrame = true
                 pending.setLength(0)
                 eventName = ""
             }
             field.startsWith("event:") -> {
+                if (pending.isNotEmpty()) brokenFrame = true
                 pending.setLength(0)
                 eventName = field.substring(6).trim()
             }
             field.startsWith("data:") -> {
                 val data = field.substring(5).removePrefix(" ")
                 if (data.trim() == "[DONE]") {
+                    if (pending.isNotEmpty()) brokenFrame = true
                     state.doneSentinel()
                     break
                 }
@@ -47,7 +51,7 @@ internal fun readOpenAIModelStream(
                     if (pending.isNotEmpty()) pending.append('\n')
                     pending.append(data)
                     if (data.trimEnd().endsWith('}')) {
-                        val event = jsonObject(pending.toString()) ?: jsonObject(data)
+                        val event = jsonObject(pending.toString()) ?: jsonObject(data)?.also { brokenFrame = true }
                         if (event != null) {
                             pending.setLength(0)
                             state.accept(event, eventName)
@@ -60,7 +64,10 @@ internal fun readOpenAIModelStream(
         }
         line = source.readUtf8Line()
     }
-    return state.finish()
+    val result = state.finish()
+    if (!brokenFrame && pending.isEmpty()) return result
+    // Missing deltas can leave syntactically valid but incomplete tool arguments.
+    return NativeModelResponse(result.text, incomplete = true, reasoning = result.reasoning, usage = result.usage)
 }
 
 private fun jsonObject(raw: String): JSONObject? {

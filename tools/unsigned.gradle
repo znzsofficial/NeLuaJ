@@ -1,0 +1,14 @@
+// Local packaging only. Sign the resulting APKs separately. See docs/BUILDING.md.
+gradle.beforeProject { p ->
+    if (p.path == ':app') p.pluginManager.withPlugin('com.android.application') {
+        p.androidComponents.finalizeDsl { dsl ->
+            ['release','standard'].each { name ->
+                def t = dsl.buildTypes.findByName(name)
+                if (t != null) {
+                    t.signingConfig = null
+                    t.debuggable = false
+                }
+            }
+        }
+    }
+}

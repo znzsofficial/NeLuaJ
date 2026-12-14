@@ -65,11 +65,12 @@ local function attachModelHandle(request, handle)
   elseif state.activeModelRequest == request then request.handle = handle end
 end
 
-local function cancelModelRequest()
+local function cancelModelRequest(savePartial)
   local request = state.activeModelRequest
   if not request then return end
   state.activeModelRequest = nil
   request.cancelled = true
+  if savePartial and request.savePartial then request.savePartial() end
   if request.handle then pcall(request.handle.cancel) end
 end
 
@@ -120,12 +121,17 @@ function _M.setLoadingStatus(text)
   if hooks.setLoadingStatusView then pcall(hooks.setLoadingStatusView, text, state.loading) end
 end
 
-function _M.hideLoading()
+function _M.hideLoading(saveResult)
   local was = state.loading
   state.loading = false
   state.loadingStatus = nil
   keepAliveRelease()
-  if was and hooks.setConversationRunning then pcall(hooks.setConversationRunning, false) end
+  if saveResult then
+    -- Commit the final message and the idle marker together before settlement callbacks.
+    pcall(hooks.saveHistory, { running = false })
+  elseif was and hooks.setConversationRunning then
+    pcall(hooks.setConversationRunning, false)
+  end
   -- 回合从进行中转为空闲时通知 UI（会话标题生成等收尾动作）
   if was and hooks.onTurnSettled then pcall(hooks.onTurnSettled) end
   if hooks.hideViews then pcall(hooks.hideViews) end
@@ -187,19 +193,19 @@ local function finishActiveTool()
   if stopTool then pcall(stopTool) end
 end
 
--- 用户主动停止：保持当前 generation，让取消回调能保存已生成的部分文本。
+-- 用户主动停止时立即保存部分文本，网络层可能不会回调。
 function _M.requestStop()
   local duringPreparation = state.loading and state.activeModelRequest and state.activeModelRequest.preparingTurn
   state.stopRequested = true
   finishActiveTool()
   pcall(SubagentRunner.cancel)
   if hooks.cancelToolConfirm then pcall(hooks.cancelToolConfirm) end
-  cancelModelRequest()
+  cancelModelRequest(true)
   if duringPreparation and isCurrentScope(state.scope) then
     local messages = getMessages()
     messages[#messages + 1] = { role = "assistant", content = "", continuation_state = "stopped" }
-    hooks.saveHistory()
-    hooks.refreshMessageList()
+    pcall(hooks.saveHistory)
+    pcall(hooks.refreshMessageList)
   end
   if AgentChat.cancelPendingTools then pcall(AgentChat.cancelPendingTools) end
   _M.hideLoading()
@@ -565,6 +571,15 @@ executeToolCalls = function(toolCalls, index, results, onAllDone, generation, mc
     else
       state.failedToolCalls[toolCallKey] = nil
     end
+    -- The remote operation may have committed. Do not run dependent tools or
+    -- ask the model to continue until the user has checked the remote state.
+    if info and info.resultUnconfirmed then
+      appendStoppedTools(toolCalls, index + 1)
+      markToolsStopped()
+      stopToolTurn(turnScope)
+      publishToolHistory()
+      return
+    end
     if stopAfterResult then
       appendStoppedTools(toolCalls, index + 1, nil, nil, S.ai_tool_skipped_repeated_failure)
       messages[#messages + 1] = {
@@ -665,8 +680,7 @@ local function latestUser(messages)
 end
 
 local function saveRequestError(message, err, retryPayload, kind, failedUsed)
-  _M.hideLoading()
-  clearStream()
+  local scope = state.scope
   if message then
     message.request_error = tostring(err)
     message.request_error_kind = kind
@@ -674,13 +688,15 @@ local function saveRequestError(message, err, retryPayload, kind, failedUsed)
       payload = retryPayload, used = failedUsed, conversationId = Session.id(), projectPath = Session.projectPath(),
     } or nil
   end
-  hooks.saveHistory()
+  clearStream()
+  _M.hideLoading(true)
+  if not isCurrentScope(scope) then return end
   hooks.refreshMessageList()
   if hooks.onRequestError then hooks.onRequestError(err) end
 end
 
 local function prepareContext(history, options, force, onResult, preparingTurn)
-  local generation = state.generation
+  local scope = state.scope
   local preparation = beginModelRequest()
   preparation.preparingTurn = preparingTurn
   local completed = false
@@ -688,7 +704,7 @@ local function prepareContext(history, options, force, onResult, preparingTurn)
     if completed then return end
     completed = true
     finishModelRequest(preparation)
-    if not isCurrent(generation) or preparation.cancelled or state.stopRequested then return end
+    if not isCurrentScope(scope) or preparation.cancelled or state.stopRequested then return end
     onResult(messages, compressed, candidate, errorCode)
   end
   local launched, handle = pcall(AgentChat.buildCompressedApiMessages, history, complete, force, options)
@@ -728,26 +744,26 @@ local function captureContext(userMsg, includeEditor, overrideHistory)
   end
 
   local checkpoint = not overrideHistory and Session.checkpoint() or nil
-  local id, path, generation = Session.id(), Session.projectPath(), state.generation
+  local id, path, scope = Session.id(), Session.projectPath(), state.scope
   local options = AgentChat.captureContextOptions(path, checkpoint)
   local request = { history = history, options = options, user = user, transient = overrideHistory ~= nil }
-  options.isScopeCurrent = function() return isCurrent(generation) and not state.stopRequested end
+  options.isScopeCurrent = function() return isCurrentScope(scope) and not state.stopRequested end
   options.isCheckpointCurrent = function(revision)
-    if not isCurrent(generation) or state.stopRequested then return false end
+    if not options.isScopeCurrent() then return false end
     local current = Session.checkpoint()
     return current and current.revision == revision
   end
   if options.summaryOptions then
     options.summaryOptions.onPrepared = function(usage)
-      if isCurrent(generation) and not state.stopRequested and hooks.reportUsage then pcall(hooks.reportUsage, usage.used) end
+      if options.isScopeCurrent() and hooks.reportUsage then pcall(hooks.reportUsage, usage.used) end
     end
     options.summaryOptions.onUsage = function(usage)
-      if isCurrent(generation) and not state.stopRequested then Session.addReportedUsage(usage) end
+      if options.isScopeCurrent() then Session.addReportedUsage(usage) end
     end
   end
   if not overrideHistory then
     options.onSummaryStart = function()
-      if isCurrent(generation) and not state.stopRequested then
+      if options.isScopeCurrent() then
         local ok, basis, reason = pcall(AgentChat.captureCheckpointBasis, id, path, original)
         request.basis = ok and basis or nil
         request.basisError = ok and reason or "prepare_failed"
@@ -791,6 +807,7 @@ end
 function _M.sendRaw(apiMessages, isContinue, request)
   local generation = state.generation
   captureScope()
+  local requestScope = state.scope
   local requestMessage = request and request.user or latestUser(getMessages())
   if requestMessage and requestMessage.request_error then
     requestMessage.request_error = nil
@@ -800,7 +817,7 @@ function _M.sendRaw(apiMessages, isContinue, request)
     hooks.refreshMessageList()
   end
   state.stopRequested = false
-  local function isCurrentRequest() return isCurrent(generation) end
+  local function isCurrentRequest() return isCurrentScope(requestScope) end
   if not isContinue then
     state.failedToolCalls = {}
   end
@@ -812,13 +829,12 @@ function _M.sendRaw(apiMessages, isContinue, request)
     hooks.updateContextUsage(AgentChat.estimateApiMessagesUsage(apiMessages))
   end
 
-  local fullResponse = ""
+  local fullResponse, interruptedText = "", ""
   local settled, preparedUsage
   nextStreamId = nextStreamId + 1
   local streamState = { id = nextStreamId, generation = generation, text = "" }
   local modelRequest = beginModelRequest()
   state.activeStream = streamState
-  publishStream()
 
   local function settle()
     if settled or not isCurrentRequest() then return false end
@@ -826,6 +842,20 @@ function _M.sendRaw(apiMessages, isContinue, request)
     finishModelRequest(modelRequest)
     return true
   end
+
+  local function saveStoppedStream()
+    if not settle() then return end
+    local messages = getMessages()
+    local text = fullResponse ~= "" and fullResponse or interruptedText
+    messages[#messages + 1] = { role = "assistant", content = text, continuation_state = "stopped" }
+    clearStream()
+    pcall(hooks.saveHistory)
+    pcall(hooks.refreshMessageList)
+    return true
+  end
+  modelRequest.savePartial = saveStoppedStream
+  publishStream()
+  if modelRequest.cancelled or not isCurrentRequest() then return end
 
   local context = request and request.options
   local callbacks = {
@@ -853,6 +883,7 @@ function _M.sendRaw(apiMessages, isContinue, request)
     -- 自动重试前清空已流出的内容，避免失败段落重复拼接
     onRetry = function()
       if settled or not isCurrentRequest() or modelRequest.cancelled then return end
+      if fullResponse ~= "" then interruptedText = fullResponse end
       fullResponse = ""
       streamState.text = ""
       _M.setLoadingStatus(S.ai_retrying)
@@ -934,22 +965,19 @@ function _M.sendRaw(apiMessages, isContinue, request)
     end,
     onEmptyAfterTools = function()
       if modelRequest.cancelled or not settle() then return end
-      _M.hideLoading()
-      clearStream()
       -- The tool result is already in history. Do not add a blank assistant
       -- message, otherwise the next continuation may lose the tool context.
       local messages = getMessages()
       local stateMessage = messages[#messages]
       if stateMessage and stateMessage.role == "tool" then
         stateMessage.continuation_state = "empty_after_tools"
-        hooks.saveHistory()
       end
-      hooks.refreshMessageList()
+      clearStream()
+      _M.hideLoading(true)
+      if isCurrentRequest() then hooks.refreshMessageList() end
     end,
     onDone = function(text, incomplete, responseOutput, responseOrigin, reasoningContent)
       if modelRequest.cancelled or not settle() then return end
-      _M.hideLoading()
-      clearStream()
       local assistantMsg = { role = "assistant", content = text }
       if type(responseOutput) == "table" and #responseOutput > 0 and responseOrigin and responseOrigin ~= "" then
         assistantMsg.response_output = responseOutput
@@ -961,24 +989,18 @@ function _M.sendRaw(apiMessages, isContinue, request)
       if incomplete == true then assistantMsg.continuation_state = "incomplete" end
       local messages = getMessages()
       messages[#messages + 1] = assistantMsg
-      hooks.saveHistory()
-      hooks.refreshMessageList()
+      clearStream()
+      _M.hideLoading(true)
+      if isCurrentRequest() then hooks.refreshMessageList() end
     end,
     onError = function(err, metadata)
-      if not settle() then return end
+      if modelRequest.cancelled then return end
       -- 用户主动停止：保留已生成部分，不显示错误
-      if modelRequest.cancelled or tostring(err) == "cancelled" then
-        _M.hideLoading()
-        clearStream()
-        local messages = getMessages()
-        local stateMessage = { role = "assistant", content = fullResponse, continuation_state = "stopped" }
-        messages[#messages + 1] = stateMessage
-        hooks.saveHistory()
-        hooks.refreshMessageList()
-        state.generation = state.generation + 1
-        state.stopRequested = false
+      if tostring(err) == "cancelled" then
+        if saveStoppedStream() then _M.hideLoading() end
         return
       end
+      if not settle() then return end
       local code = type(metadata) == "table" and metadata.code or nil
       local failedUsed = preparedUsage and preparedUsage.used
       if code == "context_overflow" and request and not request.rebuilt then

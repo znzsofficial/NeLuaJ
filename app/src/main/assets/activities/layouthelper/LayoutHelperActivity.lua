@@ -357,7 +357,12 @@ local function initialize()
   local file = File(layoutPath)
   if not file.isFile() then return nil, S.layout_helper_wrong_format end
   if type(projectDir) ~= "string" or projectDir == "" then projectDir = tostring(file.getParent()) end
-  activity.getSupportActionBar().setSubtitle(file.getName())
+  local config = activity.resources.configuration
+  if (tonumber(config.fontScale) or 1) >= 1.3 then
+    activity.setTitle(file.getName())
+  else
+    activity.getSupportActionBar().setSubtitle(file.getName())
+  end
   projectPackages = package.path .. ";" .. projectDir .. "/?.lua"
   ColorUtil, ColorPrimary = colors, colors.getColorPrimary()
   local snapshot, reason = Session.prepare(layoutPath)

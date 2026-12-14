@@ -1,6 +1,6 @@
 local Screen = require "app.screen"
 local Routes = require "app.routes"
-local views = Screen.show("res.layout.main")
+local views = Screen.show(require "res.layout.main")
 
 views.open.setOnClickListener(function()
   local message = tostring(views.message.getText()):match("^%s*(.-)%s*$")

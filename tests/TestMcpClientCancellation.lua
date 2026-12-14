@@ -28,7 +28,7 @@ function http.postJson(url, body, headers, id, group)
   if group then group.calls[#group.calls + 1] = call end
   if http.onPost then http.onPost(call) end
   if call.cancelled then error("cancelled") end
-  local reply = [[{"result":{"content":[{"type":"text","text":"ok"}]}}]]
+  local reply = ([[{"jsonrpc":"2.0","id":%d,"result":{"content":[{"type":"text","text":"ok"}]}}]]):format(id)
   return { code = function() return 200 end, header = function() return nil end, body = function() return reply end }
 end
 local bindClass = luajava.bindClass
@@ -129,7 +129,7 @@ connection.cancelResponse = function(id) awaiting[id] = nil end
 connection.awaitResponse = function(id, timeout, group)
   assert(awaiting[id] and not group.isCancelled())
   awaiting[id] = nil
-  return [[{"result":{"protocolVersion":"2025-11-25","content":[{"type":"text","text":"recovered"}]}}]]
+  return ([[{"jsonrpc":"2.0","id":%d,"result":{"protocolVersion":"2025-11-25","content":[{"type":"text","text":"recovered"}]}}]]):format(tonumber(id))
 end
 local pendingInit
 connection.awaitEndpoint = function(timeout, group)

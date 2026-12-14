@@ -16,12 +16,13 @@ local Actions = Init.Actions
 local ColorUtil = this.themeUtil
 local res = res
 local pauseSaveFailed = false
+local workbench
 
 local leaveGuard = LeaveGuard.new({
   currentFile = EditorUtil.currentFile,
   save = function() return EditorUtil.save() end,
   snapshot = function()
-    return tostring(EditorUtil.currentFile()) .. "\0" .. tostring(mLuaEditor.getText().toString())
+    return tostring(EditorUtil.currentFile()) .. "\0" .. EditorUtil.bufferText()
   end,
   closeTransient = function()
     local tablet = Init.isTabletMode and Init.isTabletMode()
@@ -137,6 +138,17 @@ function onCreate()
     }
 
   setupWindow()
+  local packageName = activity.getPackageName and activity.getPackageName()
+  if packageName == "github.znzsofficial.neluaj" or packageName == "github.znzsofficial.neluaj.ideprobe.workbench" then
+    local ok, editorModule = pcall(require, "SoraWorkbench")
+    if ok then
+      workbench = editorModule
+      local started, reason = pcall(workbench.start)
+      if not started then print(tostring(reason)) end
+    else
+      print(tostring(editorModule))
+    end
+  end
 
   -- 首页打开工程时传入目录：先切换工程上下文再装配视图，
   -- initView 会用 this_dir 初始化文件列表；restoreLastFile 检测到
@@ -379,6 +391,7 @@ function onConfigurationChanged(config)
 end
 
 function onDestroy()
+  Actions.clearDefinitionHistory()
   local files = MainActivity and MainActivity.RecyclerView
   if files and files.dispose then files.dispose() end
   local mcpPanel = package.loaded["mods.mcp.ServerUi"]
@@ -390,6 +403,7 @@ function onDestroy()
   local outboundMcp = package.loaded["mods.agent.MCPClient"]
   if outboundMcp and outboundMcp.shutdown then pcall(outboundMcp.shutdown) end
   Init.stopCheck()
+  EditorUtil.releaseAdapter()
   pcall(function()
     local MagnifierManager = require "mods.utils.MagnifierManager"
     MagnifierManager.destroy()
@@ -448,10 +462,15 @@ function onCreateOptionsMenu(menu)
   addItem(fileMenu, res.string.ai_restore_draft, Actions.restoreExternalDraftCurrentFile, nil, icon("undo"))
 
   local codeMenu = menu.addSubMenu(res.string.code .. "…")
+  addItem(codeMenu, res.string.go_to_definition, Actions.goToDefinition, nil, icon("search"))
+  addItem(codeMenu, res.string.find_references, Actions.findReferences, nil, icon("search"))
+  addItem(codeMenu, res.string.go_back_to_source, Actions.goBackToSource, nil, icon("undo"))
   addItem(codeMenu, res.string.format, Actions.formatCode, nil, icon("format"))
-  addItem(codeMenu, res.string.block_comment, Actions.toggleBlockComment, nil, icon("comment"))
+  addItem(codeMenu, res.string.block_comment, Actions.toggleBlockComment, nil, icon("ic_block_comment"))
   addItem(codeMenu, res.string.check_error, Actions.checkError, nil, icon("bug_report"))
+  addItem(codeMenu, res.string.check_module_calls, Actions.checkModuleCalls, nil, icon("bug_report"))
   addItem(codeMenu, res.string.analysis_import, Actions.openJavaAnalysis, nil, icon("code"))
+  if workbench then workbench.addMenu(codeMenu, addItem, Actions) end
 
   local projectMenu = menu.addSubMenu(res.string.project .. "…")
   addItem(projectMenu, res.string.build, Actions.openBuild, nil, icon("build"))
@@ -482,6 +501,8 @@ function onCreateOptionsMenu(menu)
 end
 
 function onPause()
+  -- External module files can change while the workbench is in the background.
+  if mLuaEditor and mLuaEditor.caretOffset then Actions.clearModuleDiagnostics() end
   -- 工程工作区（标签/活动文件/光标）随后台保存，供下次打开工程时恢复
   pcall(function()
     require("activities.main.Workspace").saveFor(Bean.Path.this_dir)

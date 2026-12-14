@@ -20,7 +20,7 @@ local VISIBLE = 0
 local INVISIBLE = 4
 local GONE = 8
 
-local errorTicker, runItem, runButton, shortcuts
+local errorTicker, runItem, runButton, shortcuts, members, completionPane
 
 _M.Actions = Actions
 _M.VISIBLE = VISIBLE
@@ -160,26 +160,77 @@ _M.initCheck = function()
       .show()
   end
 
-  if errorTicker then
-    pcall(function() errorTicker.stop() end)
-    errorTicker = nil
-  end
+  _M.stopCheck()
+  local native = luajava.bindClass('com.nekolaska.editor.LuaMembers')
+  local bridge = luajava.bindClass('com.nekolaska.editor.LuaJavaCompletion')
+  local completion = require('mods.editor.EditorCompletion')
+  members = completion.members {
+    session = require('mods.editor.EditorSession'),
+    root = require('mods.project.ProjectContext').projectKeyOf,
+    text = EditorUtil.bufferText,
+    peek = function()
+      if mSearch.getVisibility() == VISIBLE or not mLuaEditor.hasWindowFocus()
+          or not mLuaEditor.hasFocus() or mLuaEditor.isSelectText() then return end
+      local sora = mLuaEditor.caretOffset
+      if sora and mLuaEditor.hasComposingText() then return end
+      local at, size, tail = EditorUtil.adapter().prefix(96, 512 * 1024)
+      if not tail then return end
+      local member = tail:match('[%w_][%.:][%w_]*$')
+      local words = sora and mLuaEditor.wordsForInput()
+      -- Keep the UI check bounded. Only the worker resolves classes and
+      -- verifies that an unmatched parenthesis actually belongs to a Java call.
+      local java = sora and size <= 128 * 1024 and (member or tail:match('%)[%.:][%w_]*$')
+          or tail:gsub('%b()', ' '):match('[%w_]%s*%([^()]*$'))
+      local classes
+      if sora and size <= 128 * 1024 and completion.classHint(tail) then
+        local index = words or mLuaEditor.wordList()
+        if index.isReady() then classes = index end
+      end
+      if not member and not java and not classes and not (words and tail:match('[%a_][%w_]+$')) then return end
+      return at, size .. (words and ':words:' or classes and ':classes:' or ':') .. tail,
+          words, not member, java, classes
+    end,
+    run = function(work, done) xTask(work, done, 'io') end,
+    query = function(root, path, text, caret) return native.complete(root, path, text, caret) end,
+    javaQuery = function(text, caret) return bridge.complete(text, caret) end,
+    valid = function(root, path, item) return native.valid(root, path, item) end,
+    show = SymbolBar.showMembers,
+    replace = EditorUtil.replaceBufferRange,
+  }
 
+  -- Bind the active pane after a workbench switch. The controller coalesces
+  -- identical snapshots from the input callback and the fallback ticker.
+  local function bindCompletionPane()
+    local pane = mLuaEditor.caretOffset and mLuaEditor or nil
+    if completionPane == pane then return end
+    if completionPane then completionPane.setCompletionRequest(nil) end
+    completionPane = pane
+    if pane then
+      pane.setCompletionRequest(function()
+        if mLuaEditor == pane and members then members.tick() end
+      end)
+    end
+  end
+  bindCompletionPane()
   errorTicker = luajava.newInstance "com.androlua.Ticker"
   errorTicker.Period = 250
   errorTicker.onTick = function()
+    bindCompletionPane()
     if EditorUtil.currentFile() == "" then
+      if members then members.tick() end
       layout.visibility = GONE
       return
     end
-    if mSearch.getVisibility() == VISIBLE then
-      local text = EditorUtil.bufferText()
-      EditorUtil.refreshBufferState(text)
-      SearchCode.refresh(text)
-    elseif mLuaEditor.isEdited() then
-      EditorUtil.refreshBufferState()
+    local searching = mSearch.getVisibility() == VISIBLE
+    local changed = EditorUtil.adapter().flushChanges(not searching)
+    if members then members.tick(changed) end
+    if searching then
+      SearchCode.refresh(changed or EditorUtil.bufferText())
     end
-    local error = mLuaEditor.getError()
+    -- Sora publishes diagnostics to its own tooltip. Keep the shared tick
+    -- for completion and search, without polling the Sora syntax result.
+    if mLuaEditor.caretOffset then return end
+    local error = mLuaEditor.getError and mLuaEditor.getError()
     if error then
       layout.visibility = VISIBLE
       textView.text = error
@@ -192,6 +243,8 @@ _M.initCheck = function()
 end
 
 _M.stopCheck = function()
+  if completionPane then completionPane.setCompletionRequest(nil); completionPane = nil end
+  if members then members.dispose(); members = nil end
   if errorTicker then
     pcall(function() errorTicker.stop() end)
     errorTicker = nil

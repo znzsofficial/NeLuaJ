@@ -13,3 +13,6 @@
 *.png binary
 *.ttf binary
 *.zip binary
+
+# Match the original LGPL text embedded in the signed Android resources.
+app/src/soraProbe/assets/Sora-LICENSE.txt -text -diff

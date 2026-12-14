@@ -228,7 +228,7 @@ class ScopedFileMutationBackendTest {
     @Test fun scopedAdmissionRechecksDirectoryIdentityAfterASuccessfulScan() {
         val scoped = McpProjectRegistry(scopeId, true).fileBackend(storage)
         assertEquals("committed", local(request(project.resolve("original"))).getString("outcome"))
-        val replacement = Files.createDirectory(base.resolve("replacement"))
+        val replacement = createReplacementDirectory(project)
         Files.writeString(replacement.resolve("replacement"), "untouched")
         engine.checkpoint = {
             if (it == "journal:read") {
@@ -264,7 +264,7 @@ class ScopedFileMutationBackendTest {
         val registry = McpProjectRegistry(scopeId, true)
         val scoped = registry.fileBackend(storage)
         val file = Files.writeString(project.resolve("main.lua"), "original")
-        val replacement = Files.createDirectory(base.resolve("replacement"))
+        val replacement = createReplacementDirectory(project)
         Files.writeString(replacement.resolve(file.fileName), "original")
         val tx = reserve(scoped, "staged change")
         engine.checkpoint = {

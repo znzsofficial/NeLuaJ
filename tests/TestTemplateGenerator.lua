@@ -271,8 +271,7 @@ local expectedIds = {
   empty = true, blank = true, form = true, list = true, navigation = true, settings = true, webview = true,
   network_data = true, file_transfer = true, bottom_tabs = true, offline_library = true,
 }
-local directLayouts = { blank = true, form = true, network_data = true, file_transfer = true,
-  bottom_tabs = true, offline_library = true }
+local migrated = { list = true, settings = true, navigation = true, webview = true }
 local strictStringInventory = { blank = true, form = true, bottom_tabs = true }
 local dependencyPatterns = {
   [=[require%s*%(?%s*["']([^"']+)["']]=],
@@ -282,7 +281,7 @@ local generatedCount, luaCount = 0, 0
 for _, manifest in ipairs(manifests) do
   assert(expectedIds[manifest.id]); expectedIds[manifest.id] = nil
   local empty = manifest.id == "empty"
-  local direct = directLayouts[manifest.id]
+  local direct = not empty
   for _, theme in ipairs(Theme.OPTIONS) do
     local supported = empty or manifest.id == "blank" or not (Theme.isCompat(theme.value) or Theme.isMaterialComponent(theme.value))
     local family = Validator.themeFamily(manifest, theme.value)
@@ -321,8 +320,11 @@ for _, manifest in ipairs(manifests) do
       for _, file in ipairs(actual.files) do
         if file.path:match("%.lua$") then
           local source = manifest.id .. "/" .. file.path
-          if not empty and not direct and file.path:match("^res/layout/") then
-            assert(file.content:find("return Screen.wrap(", 1, true), source .. " must retain its wrapped layout")
+          if migrated[manifest.id] and file.path:match("^res/layout/") then
+            local page = assert(load(file.content, source, "t", {
+              luajava = { bindClass = function(name) return name end }, res = { string = english },
+            }))()
+            assert(type(page) == "table" and type(page[1]) == "string", source .. " needs a standalone layout")
           end
           for _, pattern in ipairs(dependencyPatterns) do
             for dependency in file.content:gmatch(pattern) do
@@ -360,9 +362,6 @@ for _, manifest in ipairs(manifests) do
             if path:match("^res/string/") then assert(locales[path], manifest.id .. " unexpected locale file " .. path) end
           end
         end
-      elseif not empty then
-        assert(english.app_title == config.appName, manifest.id .. " must retain its legacy title resource")
-        assert(paths["res/string/en.lua"] and paths["res/string/default.lua"], manifest.id .. " missing legacy locale files")
       end
       local settings = {}
       assert(load(project["init.lua"], "init", "t", settings))()

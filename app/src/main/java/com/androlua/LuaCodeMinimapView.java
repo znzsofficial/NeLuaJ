@@ -14,11 +14,9 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewParent;
-import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
 import com.myopicmobile.textwarrior.android.FreeScrollingTextField;
-import com.myopicmobile.textwarrior.common.DocumentProvider;
 
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -86,11 +84,9 @@ public class LuaCodeMinimapView extends FrameLayout {
     private final ScaleGestureDetector scaleDetector;
 
     private boolean configured;
-    private FreeScrollingTextField boundEditor;
+    private MinimapViewport boundEditor;
     private JumpListener jumpListener;
     private ScaleListener scaleListener;
-    private ViewTreeObserver.OnScrollChangedListener scrollListener;
-    private ViewTreeObserver.OnGlobalLayoutListener layoutListener;
 
     private MinimapConfig baseConfig;
     private float scale = 1f;
@@ -110,7 +106,7 @@ public class LuaCodeMinimapView extends FrameLayout {
         @Override
         public void run() {
             if (boundEditor == null || !configured) return;
-            setCode(readEditorText(boundEditor));
+            setCode(boundEditor.readText());
             syncVisibleRangeFromEditor(false);
         }
     };
@@ -219,6 +215,7 @@ public class LuaCodeMinimapView extends FrameLayout {
         final int gen = parseGeneration.incrementAndGet();
         final String snapshot = code != null ? code : "";
         parseExecutor.execute(() -> {
+            if (gen != parseGeneration.get()) return;
             ParsedCode parsed = parseCodeOffThread(snapshot);
             mainHandler.post(() -> {
                 if (gen != parseGeneration.get() || !configured) return;
@@ -239,12 +236,16 @@ public class LuaCodeMinimapView extends FrameLayout {
     }
 
     public void attachToEditor(FreeScrollingTextField editor) {
+        attachViewport(editor == null ? null : new TextWarriorViewport(editor));
+    }
+
+    public void attachViewport(MinimapViewport editor) {
         detachEditor();
         if (editor == null) return;
         boundEditor = editor;
 
-        scrollListener = () -> {
-            if (boundEditor == null) return;
+        editor.listen(() -> {
+            if (boundEditor != editor) return;
             int sy = boundEditor.getScrollY();
             int h = boundEditor.getHeight();
             if (sy == lastScrollY && h == lastEditorHeight) return;
@@ -252,18 +253,11 @@ public class LuaCodeMinimapView extends FrameLayout {
             lastEditorHeight = h;
             mainHandler.removeCallbacks(deferredScrollSync);
             mainHandler.post(deferredScrollSync);
-        };
-
-        layoutListener = () -> {
+        }, () -> {
+            if (boundEditor != editor) return;
             mainHandler.removeCallbacks(deferredScrollSync);
             mainHandler.post(deferredScrollSync);
-        };
-
-        ViewTreeObserver obs = editor.getViewTreeObserver();
-        if (obs.isAlive()) {
-            obs.addOnScrollChangedListener(scrollListener);
-            obs.addOnGlobalLayoutListener(layoutListener);
-        }
+        });
 
         scheduleCodeRefresh(0);
         syncVisibleRangeFromEditor(false);
@@ -273,15 +267,11 @@ public class LuaCodeMinimapView extends FrameLayout {
         mainHandler.removeCallbacks(deferredCodeRefresh);
         mainHandler.removeCallbacks(deferredScrollSync);
         if (boundEditor != null) {
-            ViewTreeObserver obs = boundEditor.getViewTreeObserver();
-            if (obs.isAlive()) {
-                if (scrollListener != null) obs.removeOnScrollChangedListener(scrollListener);
-                if (layoutListener != null) obs.removeOnGlobalLayoutListener(layoutListener);
-            }
+            // Discard any in-flight parse belonging to the previous binding.
+            parseGeneration.incrementAndGet();
+            boundEditor.stopListening();
+            boundEditor = null;
         }
-        boundEditor = null;
-        scrollListener = null;
-        layoutListener = null;
         lastScrollY = Integer.MIN_VALUE;
     }
 
@@ -292,68 +282,13 @@ public class LuaCodeMinimapView extends FrameLayout {
 
     public void syncVisibleRangeFromEditor(boolean smooth) {
         if (boundEditor == null || !configured) return;
-        float editorRowH = estimateEditorRowHeight(boundEditor);
-        if (editorRowH <= 0f) return;
-
-        int scrollY = boundEditor.getScrollY();
-        int viewH = Math.max(1, boundEditor.getHeight());
-        DocumentProvider doc = null;
-        int rowCount = 0;
-        try {
-            doc = boundEditor.createDocumentProvider();
-            if (doc != null) rowCount = Math.max(1, doc.getRowCount());
-        } catch (Throwable ignored) {
-        }
-        if (rowCount == 0) rowCount = Math.max(1, contentView.getLineCount());
-
-        int logicalLineCount = Math.max(1, contentView.getLineCount());
-        int visualStart = clamp((int) Math.floor(scrollY / editorRowH), 0, rowCount - 1);
-        int visualEnd = clamp(
-            (int) Math.ceil((scrollY + viewH) / editorRowH) - 1,
-            visualStart,
-            rowCount - 1
-        );
-        int start = logicalLineForVisualRow(doc, visualStart, logicalLineCount);
-        int end = Math.max(start,
-            logicalLineForVisualRow(doc, visualEnd, logicalLineCount));
-
-        float visibleRows = Math.max(1f, end - start + 1f);
-        contentView.updateMaskRange(start, end, visibleRows);
+        MinimapViewport.Range range = boundEditor.visibleRange(Math.max(1, contentView.getLineCount()));
+        if (range == null) return;
+        contentView.updateMaskRange(range.first, range.last, Math.max(1f, range.last - range.first + 1f));
         if (!draggingMinimap && !scaling) {
-            float visibleCenterLine =
-                logicalLineCenterForVisualRow(
-                    doc,
-                    clamp((int) Math.floor((scrollY + viewH * 0.5f) / editorRowH),
-                        0, rowCount - 1),
-                    logicalLineCount
-                );
-            if (smooth) autoScrollToCenter(visibleCenterLine);
-            else jumpScrollToCenter(visibleCenterLine);
+            if (smooth) autoScrollToCenter(range.center);
+            else jumpScrollToCenter(range.center);
         }
-    }
-
-    private static String readEditorText(FreeScrollingTextField editor) {
-        try {
-            if (editor instanceof LuaEditor) {
-                CharSequence text = ((LuaEditor) editor).getText();
-                return text != null ? text.toString() : "";
-            }
-            DocumentProvider doc = editor.createDocumentProvider();
-            return doc != null ? doc.toString() : "";
-        } catch (Throwable t) {
-            return "";
-        }
-    }
-
-    private static float estimateEditorRowHeight(FreeScrollingTextField editor) {
-        try {
-            int y0 = editor.getPaintBaseline(0);
-            int y1 = editor.getPaintBaseline(1);
-            if (y1 > y0) return y1 - y0;
-        } catch (Throwable ignored) {
-        }
-        float size = editor.getTextSize();
-        return size > 0 ? size * 1.35f : 40f;
     }
 
     private void autoScrollToCenter(int startLine, int endLine) {
@@ -382,17 +317,8 @@ public class LuaCodeMinimapView extends FrameLayout {
         try {
             if (jumpListener != null) {
                 jumpListener.onJumpToLine(line);
-            } else if (boundEditor instanceof LuaEditor) {
-                ((LuaEditor) boundEditor).gotoLine(line + 1);
             } else if (boundEditor != null) {
-                DocumentProvider doc = boundEditor.createDocumentProvider();
-                if (doc != null) {
-                    int offset = doc.getLineOffset(line);
-                    if (offset >= 0) {
-                        boundEditor.moveCaret(offset);
-                        boundEditor.focusCaret();
-                    }
-                }
+                boundEditor.jumpToLine(line);
             }
         } catch (Throwable ignored) {
         }
@@ -401,27 +327,12 @@ public class LuaCodeMinimapView extends FrameLayout {
     private void scrollEditorToMinimapCenter() {
         if (boundEditor == null || boundEditor.getHeight() <= 0 || contentView.getHeight() <= 0) return;
         float mapLineHeight = contentView.getTotalLineHeight();
-        float rowHeight = estimateEditorRowHeight(boundEditor);
-        if (mapLineHeight <= 0f || rowHeight <= 0f) return;
         int logicalLineCount = contentView.getLineCount();
-        if (logicalLineCount <= 0) return;
+        if (mapLineHeight <= 0f || logicalLineCount <= 0) return;
         float mapCenterLine =
             (contentView.getScrollOffsetY() + contentView.getMaskHeight() * 0.5f)
                 / mapLineHeight;
-        DocumentProvider doc = null;
-        int rowCount = 0;
-        try {
-            doc = boundEditor.createDocumentProvider();
-            if (doc != null) rowCount = doc.getRowCount();
-        } catch (Throwable ignored) {
-        }
-        if (rowCount <= 0) return;
-        float visualCenterRow = visualRowCenterForLogicalLine(
-            doc, mapCenterLine, logicalLineCount, rowCount);
-        int targetY = Math.round(visualCenterRow * rowHeight - boundEditor.getHeight() / 2f);
-        int maxY = Math.max(0, Math.round(rowCount * rowHeight - boundEditor.getHeight()));
-        targetY = clamp(targetY, 0, maxY);
-        boundEditor.scrollTo(boundEditor.getScrollX(), targetY);
+        boundEditor.centerOnLine(mapCenterLine, logicalLineCount);
     }
 
     private void moveEditorWithMinimap() {
@@ -437,71 +348,6 @@ public class LuaCodeMinimapView extends FrameLayout {
     private void requestParentDisallowIntercept(boolean disallow) {
         ViewParent parent = getParent();
         if (parent != null) parent.requestDisallowInterceptTouchEvent(disallow);
-    }
-
-    /** Maps a TextWarrior visual row to its source line. */
-    private static int logicalLineForVisualRow(
-        DocumentProvider doc, int visualRow, int logicalLineCount
-    ) {
-        if (logicalLineCount <= 0) return 0;
-        if (doc == null) return clamp(visualRow, 0, logicalLineCount - 1);
-        try {
-            int offset = doc.getRowOffset(visualRow);
-            if (offset >= 0) {
-                return clamp(doc.findLineNumber(offset), 0, logicalLineCount - 1);
-            }
-        } catch (Throwable ignored) {
-        }
-        return clamp(visualRow, 0, logicalLineCount - 1);
-    }
-
-    private static float logicalLineCenterForVisualRow(
-        DocumentProvider doc, int visualRow, int logicalLineCount
-    ) {
-        return logicalLineForVisualRow(doc, visualRow, logicalLineCount) + 0.5f;
-    }
-
-    /** Returns the visual-row center occupied by a fractional source-line position. */
-    private static float visualRowCenterForLogicalLine(
-        DocumentProvider doc, float lineCenter, int logicalLineCount, int visualRowCount
-    ) {
-        if (visualRowCount <= 0) return 0f;
-        float linePosition = clampFloat(
-            lineCenter - 0.5f, 0f, Math.max(0, logicalLineCount - 1)
-        );
-        int lowerLine = (int) Math.floor(linePosition);
-        int upperLine = Math.min(logicalLineCount - 1, lowerLine + 1);
-        float lowerRow = visualRowCenterForLogicalLine(
-            doc, lowerLine, logicalLineCount, visualRowCount
-        );
-        float upperRow = visualRowCenterForLogicalLine(
-            doc, upperLine, logicalLineCount, visualRowCount
-        );
-        return lowerRow + (linePosition - lowerLine) * (upperRow - lowerRow);
-    }
-
-    private static float visualRowCenterForLogicalLine(
-        DocumentProvider doc, int line, int logicalLineCount, int visualRowCount
-    ) {
-        if (doc == null || visualRowCount <= 0) {
-            return clampFloat(line + 0.5f, 0f, visualRowCount);
-        }
-        try {
-            int startOffset = doc.getLineOffset(line);
-            int startRow = startOffset >= 0 ? doc.findRowNumber(startOffset) : -1;
-            if (startRow >= 0) {
-                int endRow = visualRowCount;
-                if (line + 1 < logicalLineCount) {
-                    int nextOffset = doc.getLineOffset(line + 1);
-                    int nextRow = nextOffset >= 0 ? doc.findRowNumber(nextOffset) : -1;
-                    if (nextRow > startRow) endRow = nextRow;
-                }
-                endRow = clamp(endRow, startRow + 1, visualRowCount);
-                return (startRow + endRow) * 0.5f;
-            }
-        } catch (Throwable ignored) {
-        }
-        return clampFloat(line + 0.5f, 0f, visualRowCount);
     }
 
     @Override

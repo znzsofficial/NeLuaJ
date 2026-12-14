@@ -1,6 +1,7 @@
 package com.androlua;
 
 import android.content.Context;
+import android.view.KeyEvent;
 
 import com.myopicmobile.textwarrior.common.ColorScheme;
 
@@ -13,9 +14,48 @@ public class EnhancedLuaEditor extends LuaEditor {
     private Integer caretForeground;
     private Integer caretBackground;
     private Integer caretDisabled;
+    private Runnable bufferEditListener;
+
+    /**
+     * TextWarrior uses its own private change listener for completion. Its controller
+     * also calls setEdited(true) after typing, IME replacements, paste and delete,
+     * even when the document was already dirty. Keep that listener intact.
+     * The callback only invalidates pending reads. It must not edit the document.
+     */
+    public void setBufferEditListener(Runnable listener) {
+        bufferEditListener = listener;
+    }
+
+    @Override
+    public void setEdited(boolean edited) {
+        super.setEdited(edited);
+        if (edited && bufferEditListener != null) bufferEditListener.run();
+    }
 
     public EnhancedLuaEditor(Context context) {
         super(context);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        boolean right = keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
+        if (!right && keyCode != KeyEvent.KEYCODE_DPAD_LEFT) {
+            return super.onKeyDown(keyCode, event);
+        }
+        // TextWarrior anchors Shift at the old caret and moves by one UTF-16 unit.
+        // A touch may already have left the initial caret inside a pair.
+        if (!isSelectText()) snapCaret(true);
+        boolean handled = super.onKeyDown(keyCode, event);
+        if (handled) snapCaret(right);
+        return handled;
+    }
+
+    private void snapCaret(boolean forward) {
+        int caret = getCaretPosition();
+        if (Utf16Caret.boundary(getText(), caret, forward) == caret) return;
+        // Use the native controller so Shift keeps its original selection anchor.
+        if (forward) super.moveCaretRight();
+        else super.moveCaretLeft();
     }
 
     @Override

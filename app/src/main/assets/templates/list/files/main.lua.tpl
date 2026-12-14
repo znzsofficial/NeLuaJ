@@ -4,15 +4,8 @@ local CheckBox = bindClass "com.google.android.material.checkbox.MaterialCheckBo
 local Button = bindClass "com.google.android.material.button.MaterialButton"
 local Screen = require "app.screen"
 local Tasks = require "app.tasks"
-local views = Screen.show("res.layout.main")
-local tasks = Tasks.load()
-
--- A corrupt store is never silently replaced with an empty checklist.
-if not tasks then
-  views.status.setText(res.string.load_failed)
-  views.add.setEnabled(false)
-  return
-end
+local views = Screen.show(require "res.layout.main")
+local tasks
 
 local function copyTasks()
   local copy = {}
@@ -69,7 +62,16 @@ render = function()
   end
 end
 
+local function loadTasks()
+  tasks = Tasks.load()
+  views.task.setEnabled(tasks ~= nil)
+  views.add.setText(tasks and res.string.add_action or res.string.retry_load)
+  views.status.setText(tasks and "" or res.string.load_failed)
+  if tasks then render() else views.empty.setVisibility(8) end
+end
+
 views.add.setOnClickListener(function()
+  if not tasks then loadTasks(); return end
   local title = tostring(views.task.getText()):match("^%s*(.-)%s*$")
   if title == "" then
     views.taskBox.setError(res.string.task_required)
@@ -89,4 +91,4 @@ views.add.setOnClickListener(function()
   if save(nextTasks) then views.task.setText("") end
 end)
 
-render()
+loadTasks()

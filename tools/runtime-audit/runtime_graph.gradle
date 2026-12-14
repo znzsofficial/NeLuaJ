@@ -1,0 +1,55 @@
+// Opt-in init script. Resolve graphs without building or signing a Release APK.
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.FileCollectionDependency
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import java.security.MessageDigest
+
+gradle.beforeProject { p ->
+    if (p.path != ':app') return
+    p.tasks.register('reportRuntimeGraphs') {
+        dependsOn 'verifyRuntimeTakeover'
+        doLast {
+            def target = p.file(p.providers.gradleProperty('runtimeGraphOutput').get())
+            if (target.exists()) throw new GradleException("Report already exists: $target")
+            def variants = ['debug', 'release', 'standard']
+            if (['ideIsolationProbe', 'ideStandaloneWorkbench'].any {
+                p.providers.gradleProperty(it).orNull == 'true'
+            }) variants.add('ideProbe')
+            def graphs = [:]
+            variants.each { variant ->
+                def config = p.configurations.getByName("${variant}RuntimeClasspath")
+                def graph = config.incoming.resolutionResult
+                def root = graph.rootComponent.get().id
+                def edges = new TreeMap()
+                graph.allComponents.each { component ->
+                    def id = component.id == root ? ':app' : component.id.displayName
+                    def children = new TreeSet()
+                    component.dependencies.each { dep ->
+                        if (!(dep instanceof ResolvedDependencyResult)) {
+                            throw new GradleException("Unresolved dependency from $id", dep.failure)
+                        }
+                        if (!dep.constraint) children.add(dep.selected.id.displayName)
+                    }
+                    edges[id] = children
+                }
+                // File dependencies are not nodes in ResolutionResult.
+                def local = new TreeMap()
+                config.allDependencies.withType(FileCollectionDependency).each { dep ->
+                    dep.files.files.each { f ->
+                        def sha = MessageDigest.getInstance('SHA-256')
+                        f.withInputStream { input ->
+                            byte[] buf = new byte[65536]
+                            int n
+                            while ((n = input.read(buf)) > 0) sha.update(buf, 0, n)
+                        }
+                        local[p.relativePath(f).replace('\\', '/')] = sha.digest().encodeHex().toString()
+                    }
+                }
+                graphs[variant] = [dependencies: edges, files: local]
+                println "$variant: ${edges[':app'].size()} direct, ${edges.size() - 1} resolved, ${local.size()} local files"
+            }
+            target.parentFile.mkdirs()
+            target.setText(JsonOutput.prettyPrint(JsonOutput.toJson(graphs)) + '\n', 'UTF-8')
+        }
+    }
+}

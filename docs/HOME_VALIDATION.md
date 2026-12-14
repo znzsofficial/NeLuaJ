@@ -2,6 +2,405 @@
 
 本页覆盖首页、编辑器、布局助手和 Builder。已取得的证据单独列在运行记录；其余条目是待执行的验收配方。维护命令与各层证明范围见 [MAINTENANCE.md](./MAINTENANCE.md)。
 
+## 2026-12-14 本体 76 与 Builder 1.3.4 签名构建
+
+本机授权打包，未上传。`D:/NeLuaJ-Test/release-76-1214/` 中的 `unsigned.gradle` 仅在本次构建关闭默认签名与调试标志。使用 `tools/with-test-temp.ps1` 离线串行构建本体 Release、Standard、Builder Release。签名后复制到各仓 `app/build/outputs/apk/release-signed/`，保留原有文件。
+
+| 安装包 | SHA-256 |
+|---|---|
+| `app-76-2026-12-14_17_09_49.APK` | `f4b815bc58c805697045cece1ebf44791167eaec7dbc436ab7d5259bd0d9c415` |
+| `Builder-2026-12-14_17_12_08-1.3.4.APK` | `66d298df09798716e6b4d867064ca4ee6837fa2c8306e1acec83186e555c24f9` |
+| `NeLuaJ-Standard-76-2026-12-14_17_09_49.APK` | `e14b669117f0c707d50c9e5216ce289bf3680b3edb8c5a400507deb4c5787ea3` |
+
+三包对齐检查及 v2、v3 验签通过，证书 SHA-256 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8` 与上版 release-signed 的 75 和 1.3.3 一致。两份 76 底包各 2 个 DEX。`--ide-sora` 使用本体 Release 和非调试 Standard 作为两份输入，13 项标记通过。资源表确认 Sora 许可和说明对应 `res/m3.txt`、`res/At.txt`，原文一致。Standard 仅额外含 ART 基线配置文件对。未验证设备安装升级及这版底包的签名工程导出。
+
+## 2026-12-14 正式 IDE 接入
+
+本体 Debug 和 Release 默认启用 Sora，保留「代码 → 切换 · LuaEditor」。[发版说明](./RELEASE_NOTES.md)列出底包与分发影响。证据在 `D:/NeLuaJ-Test/ide-release-prep-1214/`，全部离线，不加试验开关。
+
+- 本体 Debug、Standard 构建成功，Release 只检查编译、合并资源与资产。Sora 和 LuaVocabulary 共 62 项 JVM 通过，无跳过。`check_graphs.py --ide-sora` 对照 12 月 13 日普通图，仅 Debug 和 Release 加入 editor 0.24.7。Standard 未变化。
+- 首次语法检查检出 MainActivity 使用 LuaJ++ 保留字 `module`，改为 `editorModule` 后语法、TestBrowserFileOps、TestSoraWorkbench、TestModuleCompletion 通过。重建 Debug 和 Release 资产，核对编辑入口、文件类型和工作台脚本均与源码逐字节相同。最终 `app-75-2026-12-14_17_04_38.APK`，SHA-256 `6701a86cca752cd54021400141dbd1eedb377ec5c16a2e67ad4b2604ca8fd49d`。Standard `NeLuaJ-Standard-75-2026-12-14_17_01_20.APK`，SHA-256 `a89eeefad375562cf968b460802ae6ad657364f58a7cbff8780020a09403efb6`。两包通过 13 项隔离标记和原始许可资源检查。
+- [六份未签名导出](./RUNTIME_INVENTORY.md#2026-12-14-正式-ide-底包)使用修正前同批底包。未重复旧工作台设备用例，正式包名下的首次打开、中文输入法、窄屏大字、TalkBack、签名成品回执与独立启动均待验。未构建签名 Release。
+
+## 2026-12-14 导入路径与联合构建
+
+证据根目录 `D:/NeLuaJ-Test/next-integration-1214/`。仅用 `-PideStandaloneWorkbench=true`、离线构建和 `tools/with-test-temp.ps1`。本体编辑器、Java 目录和试验控件 29 个测试类共 230 项通过，Builder 17 个测试类共 121 项通过，均无跳过。LuaJ++ 语法检查及 TestJavaCompletionBar、TestModuleCompletion、TestSoraWorkbench、TestEditorAdapter、TestDefinitionNavigation、TestTabletMode 通过。覆盖普通字符串、注释、遮蔽、同名类、UTF-16、旧请求、Lua 定义引用与动态写入。其余三包及未签名样本见[同工程三模式对照](./RUNTIME_INVENTORY.md#2026-12-14-同工程三模式对照)。
+
+- 首轮 `NeLuaJ-Workbench-75-2026-12-14_15_28_58.APK`，SHA-256 `ad30bde6501204ef01d04389c820a01adf0e9baf723daea20a8810da1671679e`。Android 14 只读模拟器 NeLuaJ_UI、LatinIME、独立 NavCheck 副本。`import "android.widget.TextVi"`、`luajava.bindClass("java.io.Fi")` 和 `Tasks.lo` 显示预期候选，普通字符串无类名浮窗。选择 TextView 后再次显示更长前缀候选，见 `accepted.png`。
+- 隐藏输入法，左右移动到 `Tasks.lo`，从右移命令前到 SurfaceFlinger 出现 PopupWindow 图层分别约 190、160、160、160、170 ms，中位 160 ms。含命令和轮询开销，不能据此推断首帧或中文输入延迟。取样在 `module-latency.log`。
+- 仅调整接受类名后的请求去重，重跑上述 Lua 检查并单独重建工作台。`NeLuaJ-Workbench-75-2026-12-14_16_49_41.APK`，SHA-256 `3cde9b6050a63f6a029749184f66898ddf4a50cf1ce4f1151f773ff1721b5322`。两次安装都核对设备哈希。1080×2340 下接受 TextView 后不再重弹，一次撤销恢复 TextVi 与候选。开启平板模式并调整到 2400×1500，固定文件栏下移动光标，选中 java.io.File，保留引号、括号和落点。见 `fix-accepted.png`、`fix-undo.png`、`pinned-key.png`、`pinned-accepted.png`。未覆盖窄屏大字号、诊断与补全连续切换、真机中文输入或 TalkBack。
+- Builder 同机核对两底包及 Builder 安装哈希。新建选项页默认精简，切换调试模式后进入预检，展开详情显示 `Lua · Debug bytecode`，默认底包仍为 IDE。见 `options.xml`、`details.xml`。到此停止，未点击开始构建。未复测保存冲突。
+
+## 2026-12-14 Sora 光标浮窗
+
+[光标浮窗](./HOME.md#sora-光标浮窗)首个无测试夹具工作台 `NeLuaJ-Workbench-75-2026-12-14_12_21_38.APK`，SHA-256 `2423e0c3d71e5786cac0aa26fade968c08cdcda1dffae3d8701d1390471135b2`。证据在 `D:/NeLuaJ-Test/p1-sora-popup-1214/`。本轮只开 `-PideStandaloneWorkbench=true`，同批产物与 Builder 结果见[运行时盘点](./RUNTIME_INVENTORY.md#独立工作台与底包预检)。
+
+- 34 项 JVM 选测通过，无跳过。含 CompletionLayoutTest 3 项、Java 提示相关 19 项以及词表与工程成员各 6 项。LuaJ++ SyntaxCheck 和 TestJavaCompletionBar、TestModuleCompletion、TestSoraWorkbench、TestEditorAdapter 通过。
+- Android 14 只读 NeLuaJ_UI，1080 × 2340，英文界面、LatinIME，核对安装哈希。仅用 NavCheck 副本。初次首页自动化未找到屏外项目，滚动后打开。`title.png` 记录组合输入阶段未显示应用候选。结束组合后 `activity.setTit` 在光标下列出 3 项，方向键切第二项，回车插入 `setTitle()`，光标进括号，浮窗显示两条只读签名。见 `title-ready.png`、`title-choice.png`、`signature.png`。`sig2.png` 可见软键盘，`M.max(3, 5)` 显示 4 个重载，均强调第二个参数。
+- Esc 关闭，`Tasks.lo` 出现模块候选，点击后变成 `Tasks.load`，一次撤销恢复。见 `module-popup.png`、`module-selected.png`、`module-undo.png`。未保存，入口磁盘 SHA-256 前后均为 `0b73060cafdd65402a73b2262f02462cc8c30674787be1e929c4dd10b6553025`。没有执行工程。
+- `module-latency.log` 记录候选已预热且键盘收起时，光标从词内右移到末尾的 5 次样本。设备 `/proc/uptime` 从发出方向键命令至轮询发现同一 PopupWindow 新图层，依次约 230、170、170、150、160 ms，中位 170 ms。含命令和轮询开销，图层出现不能证明像素已呈现。未测首次查询、真机、中文输入法、窄屏大字、TalkBack、实际滚动和浮窗与诊断同时触发的优先级。
+
+## 2026-12-14 Sora Java 成员与参数提示
+
+[实现与限制](./HOME.md#sora-java-成员与参数提示)。本轮均使用三个试验开关、离线 `:app:testDebugUnitTest` 选测和 `:app:assembleIdeProbe`，通过 `tools/with-test-temp.ps1` 串行构建与设备取样。证据目录 `D:/NeLuaJ-Test/p1-sora-java-1214/`，有编译日志、分套件报告、工作台 APK、NavCheck 清单工程副本、安装记录、截图和 UI 树。Android 14 只读 NeLuaJ_UI，1080 × 2340，英文界面，LatinIME。安装后按 SHA-256 比对，只编辑样本，不运行工程。
+
+**首次集成。** `NeLuaJ-Sora-Workbench-75-2026-12-14_11_46_30.APK`，SHA-256 `e545de6c96ae41f4d3cfa1359d356c0eda651955a01057ff4e5812eab775e936`。5 个 JVM 测试类 28 项通过。LuaJ++ SyntaxCheck、TestJavaCompletionBar、TestModuleCompletion、TestEditorAdapter、TestSoraWorkbench 通过。覆盖只读签名、重复参数、点击回调、旧请求失效、模块优先和替换光标。
+
+- 点选 `File.pathSeparator` 得到字段，无括号，仍有同前缀的 `pathSeparatorChar` 候选。点选 `f.getName()` 后光标在右括号外。`activity.setTit` 提供 `setTitle(int)` 与 `setTitle(CharSequence)`，点击后光标在括号内，出现只读参数提示。撤销一次恢复 `activity.setTit`。见 `field-inserted.png`、`instance-inserted.png`、`activity-inserted.png` 和 `undo.png`。
+- `M.max(3, 5)` 展示多个重载并加粗第二个参数，见 `overloads.xml` 和同名截图。`File("dir", "name")` 的两个构造器均强调第二个 String。`File("ok").getPa` 有实例候选，内层 `local f={}` 后的 `f.getNa` 没有沿用外层候选。见 `constructor.png`、`direct.png` 和 `shadow.png`。样本含未写完的语句，原有语法浮窗仍可能出现。仅编辑内存，设备文件哈希前后相同。
+
+**追加短调用链后的工作台包。** `NeLuaJ-Sora-Workbench-75-2026-12-14_11_50_54.APK`，SHA-256 `ef2cd7108d17b7fb3fe19b7e111ace7ceb729809d81c862f42768c6b83956550`。证据在上述目录的 `final/`。相同选测 31 项全部通过，无跳过。JavaCatalogTest 5 项、LuaJavaReceiverTest 5 项、LuaJavaCompletionTest 9 项、LuaMembersTest 和 LuaVocabularyTest 各 6 项。含不触发类初始化、不查询线程上下文加载器、动态桥接和重绑定反例、构造器、数组和变长参数、`newInstance` 参数编号、两步返回类型和停用条件。
+
+- 设备上用 `local r=activity.getResources()`、`local dm=r.getDisplayMetrics()` 后点选 `dm.widthP`，显示 `widthPixels int`，插入后无括号。`f.getParentFile().getNa` 词中无提示，末尾点选得到 `getName()`。再次取样 `activity.setTitle()` 的括号内落点及两个只读签名。见 `metrics.png`、`width-inserted.png`、`file-chain.png`、`file-end.png`、`file-inserted.png`、`signature.png` 与 `signature.xml`。未保存，设备入口哈希保持 `5476510d3f2777b8a2d3486c698cfc12fcbb93f992ca40b1c399f82677342287`。
+- 本轮未覆盖真机、中文输入法、TalkBack、长签名滚动和候选延迟分布。重载未按实参类型做精确分派，不能用作调用合法性的判定。普通包与默认底包未切换。
+
+## 2026-12-14 Sora 变量配色与匿名导出
+
+[第三批](./DEVELOPMENT_ROADMAP.md#p1-编辑器开发批次)包含[变量配色、回车缩进](./HOME.md#sora-变量配色与回车缩进)和[匿名函数导出](./HOME.md#直接返回表中的匿名函数)。初次集成工作台 `NeLuaJ-Sora-Workbench-75-2026-12-14_11_32_03.APK`，SHA-256 `ccdd3144aa02a0b712422fedd8a783125b57b4b6f70e7073d132965b4416b430`。证据目录 `D:/NeLuaJ-Test/p1-sora-batch3-1214/`，含 `build.log`、分套件报告、工程副本和取样包 `ideProbe.apk`。
+
+- JVM 18 个测试类合计 174 项通过，无跳过。共享编辑器 `com.nekolaska.editor.*` 共 155 项。工作台的 LuaStyles、FileHighlight、WorkbenchIndent、LuaDiagnostics 共 19 项。LuaJ++ 语法检查和 TestEditorSelection、TestSoraWorkbench、TestEditorAdapter、TestDefinitionNavigation、TestModuleCompletion 通过。
+- [LuaAnonymousExportsTest](../app/src/test/java/com/nekolaska/editor/LuaAnonymousExportsTest.kt) 5 项覆盖混合命名和匿名字段、嵌套返回、同名模块、遮蔽、未保存正文、同长度改写、版本失效、重复键和非函数字段。完整表检查能指出 loda，部分表不报告未知成员，动态键与条件值不推断。
+- [LuaNameColorsTest](../app/src/test/java/com/nekolaska/editor/LuaNameColorsTest.kt) 5 项覆盖初始化右侧、同名参数、循环、lambda、隐式 self、闭包、表键、标签和不完整正文。LuaStyles 核对 CRLF 与具体列。TestEditorSelection 核对深浅默认色、用户覆盖和无效颜色回退。WorkbenchIndent 的 4 组样本覆盖 Lua、布局、JSON、C 类源码、行中切分和 1,024 单元边界。
+
+**首次设备取样。** Android 14 只读 NeLuaJ_UI，1080 × 2340，英文界面，LatinIME，仅安装工作台包并核对安装哈希。使用清单副本 NavCheck，入口和模块替换成语义配色、嵌套匿名函数的最小样本。只编辑、导航和静态分析，没有运行工程。
+
+- 第 6 行 output、value、count 分别为全局、参数、捕获变量。点击第 9 行 Tasks.load 的 load，执行「代码 → 跳转到定义」，落在 app/tasks.lua 第 5 行的 load 字段。原地查找引用，列表为 main.lua:9:7 和 second.lua:3:3。见 `light.png`、`definition.png`、`refs.png`。
+- 初版在 LatinIME 显示 then 候选时按键盘回车，新行只有继承的两格。隐藏输入法后回车再输入数字 7，新行有六格和 7。见 `keyboard-enter.xml`、`indent-hidden.xml`。已撤销测试输入。切深色和改字体比例后，恢复光标可能令短行左侧滚出屏幕，向右滑可找回行首。见 `dark.png`、`dark-readable.png`、`font.png`。2340 × 1080 深色宽窗可见变量分色和缩略图，见 `wide.png`。两份源文件的 SHA-256 与推送时一致。
+
+**修正包。** `NeLuaJ-Sora-Workbench-75-2026-12-14_11_37_50.APK`，SHA-256 `53a0b1f40f963716fff1f5c0bc4b6cb1bca22eb5ee18e8ebf0c5b396b482c5ee`。证据在第三批目录的 `final/`。仅在 Sora 插入换行时计算增加的缩进，不以输入法仍显示候选为由跳过。复用现有样式排除跨行注释和字符串。恢复光标时若控件还没有宽高，先恢复选区，完成布局后再滚动到活动端。修正后定向运行 WorkbenchIndentTest 5 项和 SoraSelectionTest 2 项，全部通过。与初次集成去重后为 177 项。
+
+**最终设备取样。** 同一只读 AVD 重新启动，安装后校验修正包哈希。只补受影响路径。在副本末尾的长注释里再写一行和第 5 行相同的 `  if value then`。两处都点行尾，再点 LatinIME 的回车键。第 5 行后得到六个空格（原两格加一级四格），长注释内第 12 行后只保留两格。截图和无障碍树均在 `final/keyboard-enter.*` 与 `final/comment-enter.*`。分别撤销后将光标放回第 5 行末，切到深色、改为 2340 × 1080 宽窗、恢复 1080 × 2340 并设置系统字体比例 1.3。三种状态都能看到行号、行首与当前行，见 `final/dark.png`、`final/wide.png`、`final/font.png`。未开启平板固定侧栏。
+
+`final/files-final.log` 中 main.lua 和 app/tasks.lua 哈希仍与安装后推送的副本一致。两次均未见应用崩溃或 ANR。未测真机中文组合输入、TalkBack、尚未高亮时的多行连续输入、两控件性能对照。未验证普通包界面、Builder、Standard、导出链或 API 26。
+
+## 2026-12-14 Sora 常见文件与长文输入
+
+[第二批](./DEVELOPMENT_ROADMAP.md#p1-编辑器开发批次)覆盖[常见文件语法](./HOME.md#sora-常见文件语法)、按需读取和[选区操作](./HOME.md#sora-选区与块注释)。原始证据在 `D:/NeLuaJ-Test/p1-sora-batch2-1214/`。每次使用独立 Android 14 只读 NeLuaJ_UI，1080 × 2340，英文界面、SwiftShader，仅安装工作台试验包并核对已安装 APK 的 SHA-256。使用清单模板副本 NavCheck，未运行工程。
+
+- `before/` 复用[第一批最终包](#2026-12-14-sora-选区与模块诊断) `NeLuaJ-Sora-Workbench-75-2026-12-14_11_03_24.APK`，SHA-256 `5f0b946af8a213af58af41a8faa70e19a1c77e4603937792c956ea1dd73625e9`。
+- `after/` 取样包 `NeLuaJ-Sora-Workbench-75-2026-12-14_11_18_23.APK`，SHA-256 `6dc67c450bb188585b58aed95ebd92375b4e8f8d6df1d26418b32f8dbc2bd322`。以下性能数据只对应这两个包。
+
+**长文、输入与候选。** 两轮均在设置打开 Word wrap，重新进入同一工程。入口文件 602,515 字节，602,509 个 UTF-16 单元，3,007 行带换行的正文，含中文、表情和一行 2,403 个字符的注释，超过 524,288 单元上限。两轮均正常折行，源码退回普通文字，无高亮。点第一行注释内，依次输入 1 到 9 和 0，每次 adb 输入后等待 180 ms。收起键盘后从 (735,1780) 到 (735,620) 滑动 4 次，每次 430 ms，间隔 450 ms。切换到 second.lua 后，磁盘首行均为 `--1234567890 40 中文 😀`。原文件 SHA-256 `cb17796aa3f035f972ba34460cdb62712113160a80bedf756eb6bcf9ad508258`，两次保存均为 `c6f9c572d0a65ae3b203737e1feabf3dec142d46b14418bc41975b52f349ab8c`。见两目录下的 `wrap.png`、`typed.png`、`scrolled.png`、`edited.log`。
+
+| 样本 | 输入帧 P50 / P95 | 输入卡顿帧 | 滚动帧 P50 / P95 | 滚动卡顿帧 | 输入后进程 PSS |
+|---|---|---|---|---|---|
+| before | 17 / 17 ms | 7 / 11 | 19 / 25 ms | 2 / 226 | 143,879 KB |
+| after | 17 / 18 ms | 8 / 11 | 8 / 17 ms | 2 / 227 | 140,208 KB |
+
+每段开始前重置 gfxinfo，原始结果为 `input.log`、`scroll.log` 和 `memory.log`。每版仅一次热编辑采样。输入帧很少，卡顿计数多一帧。滚动分位数变低，卡顿帧数相同。不能证明端到端提速或内存峰值下降。可复现的优化来自 TestEditorAdapter 的读取计数，连续两次原生通知立即推进两次修订，合并刷新不读全文，首次按需读取不再重复递增修订。搜索开启时保留全文读取。
+
+两轮在 second.lua 第 4 行输入 `L.lo`，LatinIME 组合中看不到工程候选，收起键盘后出现 `load`。见 `candidate.png` 和 `candidate2.png`。模拟器仅列出 LatinIME，没有测中文输入法、真机、精确输入与候选延迟、内存峰值或两个控件的性能差异。
+
+**多格式与触摸。** 在 after 包依次打开 JSON、XML、Kotlin、JSONC 和 Markdown，见 `json.png`、`xml.png`、`kt.png`、`jsonc.png`、`markdown.png`。JSON 样本为 CRLF，含中文、表情、负数、布尔值和 URL。在第 5 行右花括号前输入 7，只有 7 下方出现波浪线。点按提示 `Line 5: JSON` 和缺少逗号或右花括号的原因。撤销后清除标记，切页后核对正文哈希不变。见 `json-bad.png`、`json-restored.png`、`sources.log`。带注释的 a.jsonc 从文件列表进入编辑器，没有套用 JSON 严格诊断。
+
+长按 Kotlin 的 hello，向左拖左手柄，再按 Shift + 右，只有左端收缩一字符。向右拖右手柄，再按 Shift + 左，只有右端收缩一字符。见 `kt-left*.png`、`kt-right*.png`。此时打开文件抽屉，选区浮栏遮住目录行，见 `newdrawer.png`。
+
+**最终工作台包。** `NeLuaJ-Sora-Workbench-75-2026-12-14_11_24_35.APK` 的原始产物在 `app/build/outputs/apk/ideProbe/`，证据副本为 `final/ideProbe.apk`，SHA-256 `935cc3357257a4f2562c1f437b292a08321c8c321b4144fb6fbd7cda2ec51b34`。在该包上只复测相关改动。
+
+- 选中 Kotlin 的 hello，点击选区栏的注释图标得到 `/*hello*/`，撤销后重新长按并打开文件抽屉，目录行未被浮栏遮住。见 `kt-select.png`、`kt-comment.png` 和 `kt-drawer.png`。
+- XML 首次尝试用手柄选整段标签时范围不准确，未据此修改正文。改用 Home 和 Shift + End 选中第二行完整注释，点击一次去掉外层标记，再次点击恢复，中文和表情保留。见 `xml-comment-selection.png`、`xml-uncomment.png`、`xml-wrap.png`。长按 JSON 的 title，原生栏无块注释按钮，见 `json-select.png`。三份设备文件均与原件哈希相同，见 `sources.log`。以上会话事件记录未见应用崩溃或 ANR。
+
+**定向测试。** 按最终用例去重，JVM 共 51 项通过。初跑 50 项中 49 项通过，WorkbenchCheckTest 假定 LuaJ++ 会拒绝 `{}`，实际未报错。改用已有反例 `local x = )` 和 JSON 反例 `return 1`，重跑该类 2 项通过。最后为 FileHighlightTest 新增语言注释范围用例，重跑该类 4 项通过。其余结果见 `after/TEST-*.xml`，FileHighlightTest 取 `final/`。还覆盖了混合换行及表情、半成品文本、取消、词元和长度上限、JSON 深度、非法编码与空文件。
+
+Lua 语法检查通过。TestEditorAdapter、TestEditorSession、TestModuleCompletion、TestSoraWorkbench、TestEditorSelection、TestBrowserFileOps、TestHomeTranslations、TestEditorLeave 通过。浏览器套件首次在剪切重试前失败，旧 EditorUtil 替身缺少生产代码已经使用的 bufferText，补齐替身后连同后缀路由测试通过。未改剪切逻辑。其他格式以 JVM 为主，未覆盖完整语言语法。未重新验证普通包、Builder、Standard、导出流程或 API 26。
+
+## 2026-12-14 Sora 选区与模块诊断
+
+[第一批计划](./DEVELOPMENT_ROADMAP.md#p1-编辑器开发批次)合并验证[选区和注释](./HOME.md#sora-选区与块注释)与[模块报错点](./HOME.md#sora-报错点提示)。两次均为 Android 14 只读 NeLuaJ_UI 新会话，1080 × 2340、英文界面。只安装工作台试验包，核对安装后的 APK 哈希。证据在 `D:/NeLuaJ-Test/p1-sora-batch1-1214/`，界面修正后的取样在其 `final/` 子目录。
+
+- 首次集成包 `NeLuaJ-Sora-Workbench-75-2026-12-14_10_58_14.APK`，SHA-256 `ec3db640554680f16246d2550cee0f46ce958ac60e3546fa9e97d456e238e4bb`。清单副本 NavCheck 入口含中文、表情、`TextView` 和 `Tasks.load()`。拖选得到 `android.widget.TextView`，点按可见复制导入和查看 API 两个菜单项，未执行这两项。块注释一次撤销后恢复原选区。见 `drag-class.png`、`class-menu.png`、`comment.png`、`undo.png`。
+- 先在副本注释中复制 `loda`。第一次键盘框选偏移一位，实际替换成 `Taskslodad()`，已撤销，核对正文后才继续。将未保存的第 5 行改为 `Tasks.loda()`，执行「代码 → 检查模块调用」。列表仅显示一处 5:7，点选后波浪线仅覆盖 `loda`。点按可见 `app/tasks.lua does not export loda`。撤销一次恢复 `Tasks.load()`，旧标记消失。另在第 3 行首输入 7，语法浮窗仍可显示。见 `loda-buffer.png`、`issues.png`、`module.png`、`fixed.png` 和 `syntax-detail.png`。
+- **最终工作台包** `NeLuaJ-Sora-Workbench-75-2026-12-14_11_03_24.APK`，SHA-256 `5f0b946af8a213af58af41a8faa70e19a1c77e4603937792c956ea1dd73625e9`。首次集成时弹出类名栏会推移正文，原图标偏大，长按可能连选模块名和点号。修正后定向复测。长按 `TextView` 选中完整类名，提示位于底部，拖动时正文行位置稳定。点新图标只注释拖选范围，撤销一次恢复。长按 `Tasks.load` 的成员只选中 `load`。见 `final/class.png`、`final/drag.png`、`final/comment.png`、`final/undo.png` 和 `final/member.png`。最终包未重复执行模块检查。
+- 本批 JVM 17 项通过，LuaMembersTest 6、LuaDiagnosticsTest 7、LuaStylesTest 2、SoraSelectionTest 2。覆盖真实清单模板、带表情和 CRLF 的未保存正文、两种诊断的到达顺序、部分结果、两端与活动端变化。Lua 定向套件 TestEditorSelection、TestSoraWorkbench、TestDefinitionNavigation、TestEditorAdapter、TestEditorLeave、TestEditorSession、TestHomeTranslations 通过。含同文不同位置、组合输入模拟、相邻长注释、模块版本复核、暂停和回调失效。界面修正后重跑相关三套 Lua 行为及 20 份 Lua 源码语法检查。
+- 两次均未运行或保存工程。最终控件正文与原件一致，入口和模块磁盘哈希未变，事件日志未见崩溃或 ANR。未构建普通包、Standard 或导出用户 APK。LuaEditor 侧的共用图标及类名操作未在设备复测。中文组合输入、真机、大文件性能和 API 26 仍无新增证据。
+
+## 2026-12-14 Sora 报错点提示
+
+[内置诊断浮窗](./HOME.md#sora-报错点提示)已在 `NeLuaJ-Sora-Workbench-75-2026-12-14_10_47_37.APK`，SHA-256 `fc79515d2421e644d32f20e5fd2a07552cd3a73d8911fa501278f1834b289994` 验证，安装后核对设备端哈希一致。普通 Debug 为 `app-75-2026-12-14_10_47_37.APK`，SHA-256 `cb348c8bbcd6c6e9885cbd5a79593b818ab579a70991cd88605fb7a1a28bbd73`。[三包隔离记录](./RUNTIME_INVENTORY.md#报错点提示接入后)和设备证据保存在 `D:/NeLuaJ-Test/p1-sora-tooltip-1214/`。
+
+- LuaDiagnosticsTest 3 项和 LuaSyntaxTest 4 项通过，核对实际编译器消息、Sora 详情、UTF-16 与 CRLF、末尾空行锚点、无行号和不可用结果。TestSoraWorkbench、TestEditorAdapter、TestTabletMode、TestEditorSession、TestHomeTranslations 通过。覆盖切回 Sora 后隐藏 LuaEditor 原错误条。18 份 Lua 源码语法通过。
+- Android 14 只读 NeLuaJ_UI，1080 × 2340，英文界面，清单工程副本 NavCheck。初始第 4 行为 `local x = )`。该行出现红色波浪线，底部没有错误条。点按右括号附近，键盘打开，代码上方的 Sora 浮窗显示 `Line 4: LuaJ++` 和编译器原文 `unexpected symbol 41 near )`。点第 5 行收起浮窗，波浪线保留。把右括号改成 7 后波浪线消失，未再次出现底部提示。见 `opened.png`、`tooltip.png`、`away.png`、`corrected.png`。
+- 未执行工程或保存编辑，入口与模块磁盘哈希不变。事件日志未见崩溃或 ANR。尚未核对深色主题、中文界面与真机。仅定位首个语法错误所在行，原始消息有时包含编译器内部符号编号，未接入多错误或快速修复。普通包未安装复测。
+
+## 2026-12-14 Sora 词表补全
+
+[词表与工程成员](./HOME.md#sora-词表补全)共用一条候选栏。首轮 `NeLuaJ-Sora-Workbench-75-2026-12-14_10_32_10.APK`，SHA-256 `66828f78a0315d0c9f12ee3d4d18ed5ca6a1c363a84958f394ca596fe3c796a1`。普通 Debug 为 `app-75-2026-12-14_10_32_10.APK`，SHA-256 `89a38aa37edb407c02b6249649227e4e8512b0c95003f5800438040f943783d7`。输入连接调整后单独重建工作台，最终 `NeLuaJ-Sora-Workbench-75-2026-12-14_10_35_29.APK`，SHA-256 `cf76f6e1a6bcae1e30a4e3669e4a5e036c3dc1cf65366c7e5ed575a643a7c37b`。两次均为 Android 14 只读 NeLuaJ_UI 新会话，1080 × 2340，硬件键盘开启。各自安装后核对设备端 APK 哈希一致。只编辑清单测试副本 NavCheck，未运行工程。两次均未保存，入口与模块磁盘哈希保持原样，事件日志未见崩溃或 ANR。见[包隔离](./RUNTIME_INVENTORY.md#词表补全接入后)。
+
+**首轮证据**位于 `D:/NeLuaJ-Test/p1-sora-words-1214/`。
+
+- LuaVocabularyTest 与 LuaMembersTest 各 6 项通过。覆盖词表发布、大小写、调用括号、UTF-16、字符串与注释、同名包遮蔽、动态写入和上限。TestModuleCompletion 增补用例在原实现失败，接入后与 TestEditorAdapter、TestSoraWorkbench、TestTabletMode、TestEditorSession 共 5 套通过。含组合状态模拟、换控件、旧回调失效、项目优先与替换后通知 IME。18 份 Lua 源码语法通过。
+- 样本含中文和表情，预留 `math.r`、`Tasks.l` 两个未完成前缀，语法错误条来自该样本。输入 `a` 后显示 rad、random、randomseed，点 random 只替换 ra，单次撤销恢复 `math.ra`。输入 `o` 后 `Tasks.lo` 只有 load，选择得到 `Tasks.load`。见 `package.png`、`chosen.png`、`undone.png`、`member.png`、`keyword.png`。
+- 裸词 `ret` 首项为 return，点击后只替换该前缀。行注释内输入未弹出候选，`textvi` 可选 TextView。见 `return.png`、`comment.png`、`class.png`、`ime.png`。该轮的软键盘没有出现，`input-method.log` 显示 SoraPane 的 inputType 为 0。
+
+**输入连接复测**位于 `D:/NeLuaJ-Test/p1-sora-ime-1214/`。仅试验工作台取消 Sora 对硬件键盘的软输入禁用。样本入口含 `Tasks.load()`，留出第 5 行用于输入。
+
+- 系统允许同时显示软键盘时，点击编辑区出现 LatinIME，inputType 为 0x20001。逐键点按 r、e、t，带下划线的组合文本保留，只有系统候选。按返回键收起键盘后，应用词表出现 return。点选得到 return，撤销一次恢复 ret，未再次打开候选。见 `keyboard.png`、`input-method.log`、`soft-ret.png`、`soft-commit.png`、`accepted.png`、`soft-undo.png`。
+- 会话内将同时显示软键盘的系统选项改为 0，显式点按编辑区仍可显示软键盘。不能承诺外接键盘时点按总会隐藏软键盘。移开光标再返回未恢复已取消的词表。见 `hardware.png`、`moved.png`。本次只覆盖 AOSP 英文输入法，未验证中文输入法、真机、触摸拖选、API 26 或大文件延迟。
+
+## 2026-12-14 Sora 语言功能
+
+[高亮、错误提示与缩进格式化](./HOME.md#sora-语言功能)只在试验工作台的 Sora 控件启用。安装 `NeLuaJ-Sora-Workbench-75-2026-12-14_10_23_39.APK`，SHA-256 `b2e6aa965534be712938c16e582a763c7b73076725131b22f94098da7eb47221`。安装后读取设备端 APK 核对一致。同批普通 Debug 为 `app-75-2026-12-14_10_23_39.APK`，SHA-256 `17e21bbfc0e7534721cc53be925c01a6d343ff201a07a570d08667ac6d8ebc0e`。三包数据见[工作台隔离](./RUNTIME_INVENTORY.md#2026-12-14-sora-工作台隔离)。本地证据位于 `D:/NeLuaJ-Test/p1-sora-language-1214/`。
+
+- [定向 JVM 测试](../tests/README.md#sora-语言功能)通过 16 项，LuaHighlight 5、LuaStyles 2、LuaSyntax 4、LuaFormat 5。覆盖长注释、未闭合文本、扩展语法、混合换行、代理对、超限拒绝和选区映射。Lua 定向套件 TestSoraWorkbench、TestEditorAdapter、TestTabletMode、TestEditorSession、TestEditorLeave、TestDefinitionNavigation、TestModuleCompletion、TestHomeTranslations 全部通过，含跨文件及释放后回调丢弃。17 份 Lua 脚本语法通过。
+- Android 14 只读 NeLuaJ_UI，1080 × 2340，新会话仅安装工作台试验包。用清单模板副本 NavCheck，替换副本入口为带中文、表情、长注释、嵌套函数和 `Tasks.load()` 的样本。未执行工程代码。可见关键字、函数、字符串、数字与多行注释分色，见 `opened.png`。
+- 点击格式化，保存并回读 `formatted.lua`，逐字节比对仅第 4 至 6 行分别增加 4、8、4 个空格。长注释内部空白保留。撤销一次再保存，恢复原文件 SHA-256 `17c7c8f4a42d970605645848736d28a1bf16fc49fbe5d15c9e9b174463ee0c42`。见 `formatted.png`、`formatted.xml`、`undo.log`。
+- 第 2 行行首输入数字 7，未保存正文为 `7local Tasks ...`。自动错误条和手动检查均定位第 2 行，有波浪线。编译器原始信息含内部编号 `unexpected symbol 316 near 7`，未做人类可读的转换。此时格式化拒绝回写。撤销该输入后错误条和波浪线消失，手动检查显示 `No Errors`。完整正文与原文件一致，入口与模块磁盘哈希未变。见 `invalid.png`、`manual.png`、`refused.png`、`fixed.xml`、`valid-check.png`、`final-hash.log`。
+- 事件日志未见 ANR 或崩溃。未重复测试上轮的导航、切换冲突、Builder 导出。未安装普通 Debug 或 Standard。本轮未覆盖真机组合输入、非空选区拖动、深色主题、大文件性能或 API 26。词表补全待迁移。
+
+## 2026-12-14 Sora 工作台试验
+
+[真实工作台](./HOME.md#sora-工作台试验)在独立包 `github.znzsofficial.neluaj.ideprobe.workbench` 验证。最终安装的 `NeLuaJ-Sora-Workbench-75-2026-12-14_10_08_40.APK` 与设备端 SHA-256 均为 `4b6dbdcd0bceb03106020c57defe2f8173b8bd49c63d4783deb1fcf4045249b0`。本轮普通 Debug 为 `app-75-2026-12-14_10_08_40.APK`，SHA-256 `5a4a89a85300bdc00b01772055612f0cf9e777253c546ae3e9187b353205cc47`。三包和依赖见[工作台隔离](./RUNTIME_INVENTORY.md#2026-12-14-sora-工作台隔离)。本地记录在 `D:/NeLuaJ-Test/p1-sora-workbench-1214`。
+
+- 桌面定向 Lua 测试通过 10 套，含 TestSoraWorkbench、TestEditorAdapter、TestTabletMode、TestEditorSession、TestEditorLeave、TestDefinitionNavigation、TestModuleCompletion、TestPendingNavigation、TestHomeTranslations、TestProbeFile。新增切换失败不解绑、过期回调、右开区间、原生编辑与缩略图切换用例。补齐离开测试中已有的正文和释放接口模拟。17 份 Lua 源码语法和 18 项隔离工具测试通过。
+- 初版 10:02:18 试验包能打开工程，切换时弹窗构造器不可见。临时脚本用于确认问题，随后改为显式绑定并重新构建。以下均来自新建的 Android 14 只读 NeLuaJ_UI 会话和最终 APK，未替换设备脚本。只打开清单测试副本 `NavCheck`，没有执行工程代码。
+- 1080 × 2340，Sora 打开 261 行 `main.lua`，从第 3 行 `Tasks.load()` 跳到 `NavCheck/app/tasks.lua` 第 15 行。切到 LuaEditor 后用「返回上一位置」回到第 3 行，再切回 Sora。返回和切回后光标均在 `load` 的 l 后。「查找引用」列出 `main.lua:3:7` 与 `second.lua:3:3`。见 `definition-final.png`、`legacy-final.png`、`returned-final.png`、`sora-final.png` 和 `refs-final.png`。
+- 首行注释输入 7，保存读盘为 `-- 407`，撤销一次后保存恢复原始 SHA-256。再输入 8，先保留磁盘原件 `before.lua`、完整编辑正文 `buffer.lua` 和光标截图 `caret-before.png`。核实缓冲仅多出 8 后，将磁盘首行由 40 等长改为 41。尝试切到 LuaEditor 提示保存失败，仍显示 Sora，`blocked.xml` 正文等于本地稿 408，磁盘仍是 41。将测试副本还原到 40 后重试，保存为 408 并切换成功。
+- 后台保存工作区后重启试验应用，1440 × 2340 下重新打开测试工程，恢复 LuaEditor、两个标签和 408。切回 Sora 后拖动缩略图，视口从首行移至第 181 行附近。搜索 408，将唯一命中替换为 40，一次撤销恢复完整本地稿，重做并保存。最终 `main.lua` 和 `NavCheck/app/tasks.lua` 分别恢复到原 SHA-256 `c77f12a2b547ecfc05040624db13fe9c55cb78aa0eccb560b12ca66ff2501e64` 和 `e2c117c89fb614ac9b1c645403b412470bd60b76edef8fda955632c00965fbb5`。见 `widelegacy.png`、`widescroll.png`、`replace-undo.xml`、`end.log`。
+- 本轮未在普通 Debug 或真机复测，不涵盖 API 26、组合输入、跨控件非空选区方向、折行长文性能、深色和无障碍。切换后不迁移撤销栈。LuaJ++ 高亮、格式化、语法提示和原生词表未在 Sora 上交付。私有样本版已改用共用适配器，仅验证脚本和桌面行为，未重新安装该版。
+
+## 2026-12-14 左右方向键与代理对
+
+下方[首次对照](#2026-12-14-sora-核心试验)发现 LuaEditor 选中 😀 后替换可写出问号。对本地 JAR 的 `javap` 输出确认左右键直接调用内部控制器，控制器每次移动一个 UTF-16 码元。由 [EnhancedLuaEditor](../app/src/main/java/com/androlua/EnhancedLuaEditor.java) 处理左右键经过的代理对，未修改原 JAR。[Utf16CaretTest](../app/src/test/java/com/androlua/Utf16CaretTest.java) 3 项通过，含中文、相邻代理对、孤立代理码元及首尾。
+
+| 修复后 APK | SHA-256 |
+| --- | --- |
+| `app-75-2026-12-14_09_50_01.APK` | `092762443af47d1b186f4ca2af645e7a161fa28800de68c467aa0db21396b56d` |
+| `NeLuaJ-Sora-Probe-75-2026-12-14_09_50_01.APK` | `b503b74e6e45525ec3c826e6dbfdb96a7164ab2108c49c24bc9f5af6443faa4d` |
+| `NeLuaJ-Standard-75-2026-12-14_09_50_01.APK` | `a03ad14d079d8fcf98f67e55b4abe78351b5282a351f00b9025af5a8367bc198` |
+
+- Android 14 新的只读 NeLuaJ_UI 会话，核对安装的试验包哈希。打开后切到 LuaEditor。首次点击后选区截图仍在第一行开头，数字 5 写在第一行，已撤销并核对原文。该次未选中目标，不计入有效样本。
+- 控件获取焦点后，第二行末尾按 Shift+左键，另一次先按左键再按 Shift+右键。两次均用截图确认选中 😀，输入数字 5，读盘均为 `-- 中文 5`。第一次撤销去掉 5，第二次撤销恢复完整的 😀，均逐次保存后核对。LuaEditor 替换选区仍需两次撤销，Sora 在首轮样本上只需一次。两控件间未同步撤销历史。
+- 证据目录 `D:/NeLuaJ-Test/p1-sora-1214/keys/`，见 `left2.png`、`right.png`、对应的 replace/undo1/undo2 文本、`test.xml` 和 `fixed.json`。本次启动无 ANR 记录。设备操作仅覆盖试验包内的同一控件，未在完整工作台重跑，也未证明触摸、剪贴板、输入法或上下方向键的选区都安全。三包通过 16 项隔离检查，导出仍以修复前的[成对取样](./RUNTIME_INVENTORY.md#2026-12-14-sora-依赖隔离)为准。
+
+## 2026-12-14 Sora 核心试验
+
+[双开关试验](./IDE_DEPENDENCIES.md#sora-核心试验)使用 `app/build/outputs/apk/ideProbe/NeLuaJ-Sora-Probe-75-2026-12-14_09_24_52.APK`，SHA-256 `4bf31913e58f7cb983d41f506f72a5b51203cd990d7c8aefc24f3d3d8a10146b`。同轮普通 Debug 为 `app-75-2026-12-14_09_32_13.APK`，SHA-256 `403e46182ef1cbff07fb819fbe0c6e81617a9ee7786aef4e0813be79db984952`。Standard 和包体对照见[运行时记录](./RUNTIME_INVENTORY.md#2026-12-14-sora-依赖隔离)。证据目录 `D:/NeLuaJ-Test/p1-sora-1214/`。
+
+- `TestProbeFile` 三组通过，覆盖重建、保存后重开、等长外改、显式恢复、草稿落盘失败、文件丢失、部分提交及迟到的写入。入口和两个试验 Lua 脚本通过 SyntaxCheck。工具侧 16 个用例通过，包含错误版本、依赖漂移、额外模块、非试验包残留类或脚本。
+
+Android 14 的只读 NeLuaJ_UI 模拟器，核对已安装的 `.ideprobe` 包哈希。冷启动模拟器耗时约 211 秒，首次打开时 System UI 与试验应用均报过无响应。等待后可看到样本页，停止并重启试验进程后执行下列操作。事件日志 `anr.log` 还记录蓝牙、权限控制器及电话服务超时，试验包是 SplashWelcome 焦点事件等待 5012 ms。系统稳定后卸载并重新安装同一哈希，冷启进入样本页，未新增 ANR（`new-install.xml`、`anr-recheck.log`）。保留首次异常，未定位根因，不作为性能结论。
+
+1. 私有 `no_backup/sample.lua` 第一行注释从 `-- 40` 输入数字 7。Sora 保存、撤销后保存、重做后保存，逐次读盘为 407、40、407。切换到 LuaEditor 再切回，重开同一文件。
+2. 在第二行 `-- 中文 😀` 末尾输入 8，退到后台。保存冲突前原件 `before.lua`、草稿 `snapshot.xml` 和恢复后页面 `before-change.xml`。草稿含文件版本、完整正文与 UTF-16 光标 16。停止并重启进程，未保存的 8 恢复，磁盘仍无 8。
+3. 「模拟改写」再次保留草稿并追加 `-- external` 到磁盘。点保存提示冲突，磁盘未变。「重载磁盘」显示外改，「恢复草稿」恢复本地 8 和光标 16，磁盘仍保留外改。再次明确保存后 `final.lua` 与原草稿正文一致。这是显式整份覆盖，未自动合并。
+4. 切至 LuaEditor 后可见光标位于 8 后（`legacy-screen.png`）。在同一注释末尾输入 9，保存、撤销后保存、重做后保存分别读到 😀89、😀8、😀89，切回 Sora 重开结果为 😀89（`back2.xml`、`sora-screen.png`）。
+
+5. 首轮对照还发现一个既有差异。同一行末按 Shift+左键再输入 5，Sora 将 😀 替换为 5，撤销一次恢复。LuaEditor 第一次修改了前面的空格，另一次选区截图 `legacy-shift.png` 覆盖 😀，写盘却得到 `-- 中文 ?5`，对应 `legacy-shift-replace.txt` 中的 3F 35。一次撤销留下问号，第二次才恢复原文。后续键盘修复单独取样。
+
+未接入工作台，未验证拼音组合输入、长行和大文件、进程意外终止前未触发暂停的输入、性能或 API 26。切换不迁移撤销栈。
+
+## 2026-12-14 输入通知与缩略图
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-14_09_06_49.APK`，SHA-256 `809b082f757d730c9bed27a130bc8925434aca475bd053ab301dba8505278295`。同哈希副本、测试和构建日志保存在 `D:/NeLuaJ-Test/p1-input-1214/`。仅构建本体普通 Debug，未重跑全量 JVM、Builder 和底包矩阵。
+
+- 用本地 JAR 的 `javap` 输出核对 TextWarrior 控制器的编辑标志、原内置监听和输入法路径。新增用例在适配前因缺少监听入口失败。定向 `TestEditorAdapter`、`TestDefinitionNavigation`、`TestModuleCompletion`、`TestEditorSession`、`TestTabletMode` 通过。模拟同一周期内输入再恢复、撤销只刷新一次、换文件、解除监听、旧候选与旧导航作废。LuaJ++ 语法检查见 `syntax.log`。
+- [TextWarriorViewportTest](../app/src/test/java/com/androlua/TextWarriorViewportTest.java) 4 项通过，覆盖折行后的可见中心、精确行边界与部分可见、拖动插值及滚动上下限、十万行无布局回退。折行测试使用模拟行映射。
+- Android 14 只读 AVD，设备端 APK 与上方哈希一致。使用未运行的 `NavCheck` 测试副本，主文件共 261 行。先保存原件并核对磁盘哈希。LatinIME 数字键盘在末行注释 `-- end` 后输入 `7`，保存后 7,391 字节，与原件追加 `7` 逐字节一致。顶栏撤销一次后保存恢复原来的 7,390 字节，SHA-256 `c77f12a2b547ecfc05040624db13fe9c55cb78aa0eccb560b12ca66ff2501e64`。见 `numeric.png`、`ime.lua`、`undone.lua`。未验证中文输入法多阶段组合。
+- 同设备 1080 像素宽、密度 420，系统字号比例 1.2 时缩略图让位，1.0 时显示。拖动缩略图从文件末尾定位至第 127 行，正文和遮罩同步（`minimap.png`、`scrolled.png`）。字号切换恢复布局后，滑动正文从约 98–127 行变为 108–137 行，缩略图随动，光标仍在第 127 行（`settled.png`、`swipe4.png`）。早期两次手势截图未见移动，只按已观察到的变化记结果。已还原临时字号并关闭模拟器。未量化滚动性能或验证第二个控件。
+
+## 2026-12-14 编辑器适配
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-14_08_54_10.APK`，SHA-256 `13b6ae92108c31f5beda1834419c2574ca19d9de0aacf6e3d37d821f80f975c0`。使用 `tools/with-test-temp.ps1` 串行执行，日志与同哈希副本在 `D:/NeLuaJ-Test/p1-adapter-1214/`。离线 `:app:assembleDebug` 通过，8 个改动脚本均通过 LuaJ++ 语法检查，APK 内对应资产与源码逐字节相同。
+
+- [TestEditorAdapter](../tests/TestEditorAdapter.lua) 在实现前因模块缺失失败，实现后覆盖跨行反向选区、UTF-16 代理对、等长编辑、纯光标和选区变动、撤销重做、同一路径切出切回、空文档及补全取样上限。
+- `TestDefinitionNavigation` 使用真实适配器和模拟视图，通过定义、引用、诊断和返回用例，新增只动选区另一端即取消异步跳转。`TestEditorSession` 通过搜索单批撤销、布局刷新、草稿与保存冲突、缩短文件后光标限制等用例。`TestModuleCompletion` 通过。
+- Android 14 `NeLuaJ_UI` 只读 AVD 覆盖安装此 Debug，设备 APK 哈希一致。冷启动曾见系统界面无响应，等系统恢复后打开测试清单副本 `NavCheck`，没有运行工程。第一次点按未观察到切换，未确认当时光标。重新确认光标在第 3 行 `Tasks.load` 的 `l` 后，经「代码」跳至 `tasks.lua` 并返回 `main.lua`。首行有中文与 emoji。返回前后第 3 行光标横坐标 347 → 318，行号栏分隔线 101 → 72，相对位置均为 246 像素（`check.png`、`gotodef.png`、`back.png`）。两文件 SHA-256 前后相同。偏好文件只读到 `lastFile`，没有独立实测 `lastSelect` 数值或进程重启恢复。未在设备重跑保存冲突和批量替换。
+- 本轮只改 Lua 调用链，未重跑 JVM、Standard 或 Builder 导出矩阵。直接输入通知和滚动适配仍待完成。未引入 Sora，未切换默认底包。
+
+## 2026-12-13 IDE 依赖隔离
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-13_23_22_19.APK`，SHA-256 `561840a4dbc0b0b9c413bd037cfe419057b44157ef2f006d794d6eb2e6c9a7ad`。Standard、独立试验包、测试 Builder、七份成品的哈希和对照条件见[运行时盘点](./RUNTIME_INVENTORY.md#2026-12-13-ide-依赖隔离)，证据在 `D:/NeLuaJ-Test/ide-isolation-1213/`。
+
+- 开关关闭时，`ordinary.json`、`recheck.json` 与变更前的 `before.json` 逐字节相同。打开后仅试验变体多出两个本地库。隔离工具 11 项测试通过。普通本体 JVM 强制复跑 466 项通过，其中编辑器 125 项，零跳过。
+- 首轮 JVM 测试通过后 Windows 仍占用 JNA DLL，外层清理脚本失败。已增加有界重试，释放后清理本次残留并复跑，命令退出码为 0。模拟短暂文件锁时也能回收目录、还原环境，原命令的退出码 17 保留。
+- Android 14 只读 AVD 验证三包共存及试验页调用。移除工具后两条普通路径的六份成品和手选试验底包的空工程均可启动。仅反向对照成品带入试验类与资源键。此次未进入编辑工作台或改动用户工程，未复测编辑器冲突与跳转，相关证据沿用下方对应包。未接入 Sora，API 26 继续暂停。
+
+## 2026-12-13 问号条件语句
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-13_23_03_02.APK`，SHA-256 `dd8e60b32519476fa174be58ac566b2ecbc45c98a83dbb50d6e45adc1e81ce58`。证据与同哈希副本在 `D:/NeLuaJ-Test/p1-qstmt-1213/`，上一包在 `previous/`，本轮中间包及其报告在 `intermediate/`。构建与设备任务串行，使用 `tools/with-test-temp.ps1` 和 D 盘临时目录。
+
+**只编译取样**。仓库补丁编译器对 104 个样本接受 89 个、拒绝 15 个（`samples.log`、`more.log`、`extra.log`）。复验 89 个正例、[HOME 示例](./HOME.md#问号条件语句)、设备主文件与编辑器的 `Actions.lua`、`SelectMain.lua` 共 93 个文件通过。可编译的多目标赋值等仍可能超出编辑器支持范围。
+
+- `Boundary.java` 读取函数原型与常量，未执行样本。第一支直接声明 `local X` 后，紧随语句的 `X.after()` 使用外层变量。改为第二支直接声明，后续读取不再把 `X` 作为全局名。编辑器因此保留第二支对后文的遮蔽，同时拒绝把条件初始化认作确定的导入或局部函数（`boundary.log`）。
+- `Semicolon.java` 用 22 组对照核对 `else` 的归属（`semi.log`）。内层 `?` 第一支以 `x=lambda z -> z;` 或 `x=if c 1 else 2;` 结尾时，返回列表消耗分号，随后的 `else` 仍属 `?`。改成 `x=lambda z => f();` 或把整个表达式放进括号，分号保留，`else` 转归外层 `if`。
+
+**桌面回归**。实现前编辑器 111 项里有 7 个新增用例失败（`before.log`、`before.xml`）。首轮全量 464 项通过，再按分号取样修正边界并补两项对照。最终 `:app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug` 成功。466 项 JVM 测试无失败、错误或跳过，含编辑器 125 项，其中 [LuaQuestionStatementTest.kt](../app/src/test/java/com/nekolaska/editor/LuaQuestionStatementTest.kt) 24 项（`gradle.log`、`final-reports/`）。定向 `TestDefinitionNavigation`、`TestEditorSession`、`TestModuleCompletion` 三套 Lua 行为通过。
+
+**Android 14**。只读 AVD `NeLuaJ_UI` 覆盖安装完整 Debug 并冷启动，版本码 75，版本名 `75_20261213_2303`。Debug 签名验证通过，设备 `base.apk` 与构建产物哈希一致。核对 5 个编辑器类，9 个解压脚本与资源哈希匹配。未注入测试代码，未运行清单模板副本 `NavCheck`。
+
+1. 主文件首行含中文和 emoji。第 7 行在反引号后的块内从 `Tasks.lo()` 点选 `load`，未保存即查到 7 项。主文件命中 `3:8`、`7:11`、`10:28`、`11:7`、`12:11`、`12:29`，另有 `second.lua:3:3`。选中第 10 行同名局部变量的初始化器，再返回第 7 行，光标横坐标恢复为 521（`refs.xml`、`caret-report.txt`）。
+2. 调用检查只列出 `8:11` 的 `loda()`，排除第 5 行局部表上的 `bad()`。定位后返回第 7 行同一列。撤销一次恢复 `lo()`，光标横坐标回到 463，检查列表增加 `7:11`（`issues.xml`、`undo-check.xml`）。原有局部同名提示仍可见。
+3. 从第 3 行条件里的 `load` 跳到模块第 15 行 `function M.load()`，再返回原字符。第 3 行顶端均为 590，光标横坐标 347 → 318，行号栏分隔线 101 → 72，相对位置一致（`loadTarget.png`、`gutter.txt`、`borders.txt`）。主文件查找前、未保存查找期间和撤销返回后磁盘哈希一致，模块前后哈希也一致。
+
+本轮通过控件树和截图核对位置，未直接读取进程内 UTF-16 偏移。冲突处理沿用[前次取证](#2026-12-13-lambda-作用域与冲突回归)，本轮未另造冲突。未测全新安装、真机、Release 或 CI。API 26 继续暂停，未改 Builder 或默认底包。
+
+## 2026-12-13 条件表达式
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-13_22_47_58.APK`，SHA-256 `bf5906ef2336fca3d445d9800a83a9290996715903e17353d94f18e69385bf3c`。证据和同哈希副本在 `D:/NeLuaJ-Test/p1-cond-1213/`。上轮包留在 `previous/`，首轮构建与测试报告留在 `intermediate/`。构建与设备任务串行，使用 `tools/with-test-temp.ps1` 和 D 盘临时目录。
+
+**语法边界**。仓库补丁编译器对 93 个探测样本只编译，57 个通过、36 个拒绝（`samples.log`、`more.log`、`prefix.log`、`boundaries.log`）。其中包括编辑器主动跳过的可编译写法。直接写在数值循环头中的条件表达式会把逗号后的值计入分支返回列表，致使循环上界缺失（`boundaries/4.lua`）。`Boundary.java` 只读编译结果，`boundary.log` 对比了调用参数列表中的两种写法。直接传条件表达式时，末尾的 `extra()` 在内层函数中，用括号包住条件表达式后，`extra()` 留在外层调用。语法复验包括 57 个正例、[HOME 示例](./HOME.md#条件表达式)、设备主文件及编辑器的 `Actions.lua` 和 `SelectMain.lua`，共 61 个通过。
+
+**回归**。改动前编辑器 90 项中有 6 个新增用例失败（`before.log`、`before.xml`）。首轮 440 项 JVM 通过，再补真分支嵌套和带 `do` 的循环、选择语句头。最终 `:app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug` 成功。442 项 JVM 测试无失败、错误或跳过，含编辑器 101 项，其中 [LuaConditionalScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaConditionalScopeTest.kt) 20 项（`gradle.log`、`jvm-reports/`）。定向 `TestDefinitionNavigation`、`TestEditorSession`、`TestModuleCompletion` 三套 Lua 行为均通过。
+
+**Android 14**。只读 AVD `NeLuaJ_UI` 覆盖安装完整 Debug 并冷启动。版本码 75，版本名 `75_20261213_2247`，Debug 签名验证通过。设备 `base.apk` 与构建产物哈希一致，已核对包内 5 个编辑器类、9 个解压脚本和资源。未注入测试代码，未执行清单模板副本 `NavCheck`。
+
+1. 主文件首行有中文与 emoji。普通 `if` 的第一支用条件表达式初始化同名局部 `Tasks`，假分支嵌套前缀 `?`。第 7 行从 `Tasks.lo()` 点选 `load` 后直接查引用，主文件命中 `4:26`、`5:11`、`7:11`、`11:9`、`13:7`，另有 `second.lua:3:3`。点选第 4 行再返回，光标回到第 7 行横坐标 521（`refs.xml`、`caret-report.txt`）。
+2. 调用检查只列出 `8:11` 的 `loda()`，未计入第 9 行局部表的 `bad()`。跳转并返回后光标仍在第 7 行同一列。撤销一次后横坐标回到 463，列表增加 `7:11` 的 `lo()`（`issues.xml`、`undo-check.xml`）。原有的局部同名提示仍可见。
+3. 第 5 行的 `load` 跳到模块第 15 行的 `function M.load()`，再返回原字符。第 5 行顶端均为 720，光标横坐标 434 → 405，行号栏分隔线 101 → 72，相对位置一致（`loadTarget.png`、`gutter.txt`、`borders.txt`）。主文件查找前、未保存期间及撤销返回后磁盘哈希一致，模块前后哈希也一致。
+
+本轮按控件树和截图核对位置，未直接读取进程内 UTF-16 偏移。冲突处理沿用[前次取证](#2026-12-13-lambda-作用域与冲突回归)，未另造冲突。未测全新安装、真机、Release 或 CI。API 26 继续暂停，Builder 和默认底包未改。
+
+## 2026-12-13 分支作用域
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-13_22_29_34.APK`，SHA-256 `834d013782cfc6a64f90b443dd8551526040969b91314ac4b37661fc0409cf37`。证据和同哈希副本在 `D:/NeLuaJ-Test/p1-branch-1213/`，上一包保存在 `previous/`。构建和设备任务串行，使用 `tools/with-test-temp.ps1` 和 D 盘临时目录。
+
+**编译器取样**。仓库补丁编译器只编译 60 个探测样本，35 个通过、25 个拒绝（`samples.log`、`extra.log`）。`Boundary.java` 读取编译结果，未执行生成的函数。`boundary.log` 显示首个分支内声明的局部变量在下一条 `case` 的匹配值、正文和 `default` 中已失效。`switch` 的返回值在当前函数，`when` 的返回值在独立的内层函数。复验 35 个正例、设备主文件、编辑器的 `Actions.lua` 和 `SelectMain.lua` 共 38 个通过（`syntax-pass.log`）。支持范围见 [switch 与 when 分支](./HOME.md#switch-与-when-分支)。
+
+**桌面回归**。先加正反例，改动前编辑器 73 项中 9 项失败（`before.log`）。实现后扩到 78 项通过，最后补齐嵌套、关键字及错误分隔符等边界。本体 `:app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug` 成功，422 项 JVM 测试无失败、错误或跳过，其中编辑器 81 项，含 [LuaBranchScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaBranchScopeTest.kt) 17 项（`gradle.log`、`jvm-reports/`）。真实编辑器保存菜单三处分支调用均可定位到局部函数 `snack`。另跑 `TestDefinitionNavigation`、`TestEditorSession`、`TestModuleCompletion` 三套 Lua 行为均通过。
+
+**Android 14**。只读 AVD `NeLuaJ_UI` 覆盖安装完整 Debug 并冷启动，版本码 75，版本名 `75_20261213_2229`。Debug 签名验证通过，设备 `base.apk` 与构建产物哈希一致。检查包内 5 个编辑器类，9 个解压脚本和资源与包内哈希一致。未注入测试代码，未运行样本工程。以下结果来自带中文和 emoji 首行的清单模板副本 `NavCheck`。
+
+1. 第 4 行的局部 `Tasks` 遮蔽外层导入。第 7 行从 `Tasks.lo()` 点选 `load`，未保存即查到 6 项。主文件位置为 `3:14`、`6:15`、`7:9`、`10:25`、`14:7`，另有 `second.lua:3:3`。选中第 6 行的匹配值后返回第 7 行，光标横坐标恢复为 463（`refs.xml`、`caret-report.txt`）。
+2. 「检查模块调用」只列出嵌套 `when` 的 `11:26` 处 `loda()`，未计入第 5 行局部表的 `bad()`。跳转返回后仍在第 7 行同一列。撤销一次恢复 `lo()`，光标横坐标回到 405，检查列表增加 `7:9` 一项（`issues.xml`、`undo-check.xml`）。编辑器原有的局部同名提示仍可见。
+3. 从第 6 行 `case 2, Tasks.load()` 的成员内跳到模块第 15 行 `function M.load()`，返回原字符。截图中第 6 行顶端均为 785，光标横坐标 550 → 521，行号栏分隔线 101 → 72，两者相对距离不变（`loadStart.png`、`loadTarget.png`、`loadReturn.png`、`gutter.txt`）。主文件在查找前、未保存查找期间及撤销返回后的磁盘哈希一致，模块前后哈希也一致。
+
+本轮按控件树与截图核对位置，未直接读取进程内 UTF-16 偏移。冲突处理沿用[上一轮取证](#2026-12-13-lambda-作用域与冲突回归)，本轮未另造冲突。未验证全新安装、真机、Release 或 CI。API 26 继续暂停，未变更 Builder 或默认底包。
+
+## 2026-12-13 Lambda 作用域与冲突回归
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-13_22_13_26.APK`，SHA-256 `8e8f1397a05373e5f44b5c5cb3186b2d09513ac56dc320ca8efbda44a7375630`。证据与同哈希副本位于 `D:/NeLuaJ-Test/p1-lambda-1213/`，上一包保存在 `previous/`。延续[完整包验收方式](#2026-12-13-编辑器完整-debug-包)，使用 D 盘临时目录和 `tools/with-test-temp.ps1`，构建与设备串行。
+
+**语法与桌面**。仓库生成的补丁编译器对 41 个探测样本只编译，接受 27 个，拒绝 14 个（`syntax.log`）。`Boundary.java` 读取编译结果中外层与内层的常量，未调用生成的函数。`boundary.log` 显示 `lambda T -> T.one() or T.two()` 的两次读取都在函数内，换成 `=>` 后第二次读取在外层。对 `->` 和 `:`，直接跟在返回值后的逗号可继续返回列表。用括号包住 lambda 才把下一实参留给外层调用。27 个可编译样本与设备主文件复验共 28 个通过（`syntax-pass.log`），可编译范围大于编辑器支持范围。
+
+改动前新增 14 项中有 13 项失败（`before.log`），接入作用域后编辑器 61 项通过。再加直接导出、文件末尾补全及表内赋值用例，最终本体 `:app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug` 成功。405 项 JVM 无失败、错误或跳过，含编辑器 64 项，其中 [LuaLambdaScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaLambdaScopeTest.kt) 17 项（`gradle.log`、`jvm-reports/`）。定向复跑 `TestDefinitionNavigation`、`TestEditorSession`、`TestModuleCompletion` 三套 Lua 行为均通过。
+
+**Android 14**。只读 `NeLuaJ_UI` 覆盖安装并冷启动。版本码 75，版本名 `75_20261213_2213`。Debug 签名验证通过。设备 `base.apk` 哈希与构建输出一致，核对 5 个编辑器类和 9 个脚本、资源的哈希或类名。直接使用包内代码，未注入测试 DEX 或脚本，未执行 `NavCheck` 样本工程。使用界面控件树、截图、光标和行号栏像素位置核对，未从进程直接读取 UTF-16 偏移。
+
+1. **过期候选**。先存 `beforeChange.png`、`candidate.xml`、`candidate-before.lua`、`module-snapshot.lua`。将样本模块中 `M.load` 等长改为 `M.read`，前后均 2397 字节。点旧候选后列表消失，光标未移动。手动保存后 `after-stale.lua` 与原件 SHA-256 一致。核对改写版本后恢复模块，移动光标刷新，点选 `load` 成功。
+2. **引用和调用检查**。第 7 行 `lambda x: Tasks.lo()` 未保存补全后，引用列表仅有 `main.lua:3:7`、`main.lua:7:27`、`main.lua:9:25` 和 `second.lua:3:3`。排除第 5 行参数上的调用。第 9 行只计 `=>` 调用语句结束后、`or` 右侧的外层读取。调用检查只列第 10 行 `loda()`，跳过第 6 行反斜杠简写的同名参数上的 `bad()`。分别选择引用和问题后返回，光标均回到第 7 行 `load` 末尾（`refs.xml`、`issues.xml`、`caret-report.txt`）。
+3. **定义和撤销**。从第 11 行的 `h({})` 跳到第 7 行局部 lambda 名称 `h`，再返回第 11 行。撤销一次回到 `Tasks.lo()`，检查列表恢复第 7、10 行两项。此阶段磁盘正文与原件一致。
+4. **源文件冲突与重试**。再次补全后先保存完整可见正文与光标 `sourceBeforeCaret.png`、引用列表、磁盘原件 `source-before.lua` 和 `target-before.lua`。根据截图和原件保存预期正文 `buffer-before-from-screen.lua`。仅在模拟器副本的首行注释追加数字 `731`，核对写入哈希后点选跨文件结果，仍在主文件，光标未动，`source-conflict.lua` 保留外部改动。比对版本并恢复磁盘原件后再查，成功切到 `second.lua`。自动保存的 `retry-saved.lua` 与冲突前预期正文逐字节一致，SHA-256 `bc9fb635348e14b37e60342fe139a77b85df9dc3163ac602a062af0f90bc8c0d`。返回主文件时行号栏和光标一起左移 29 像素，仍在第 7 行同一位置。
+
+模拟器 `emu kill` 返回 OK，进程退出码 1，已核对进程退出及临时目录回收。部分语句形式、`switch` 和 `when` 未支持。全新安装、真机和远端 CI 待验，未重跑 Standard、Builder 或 Release，API 26 仍暂停。
+
+## 2026-12-13 编辑器完整 Debug 包
+
+本体 `app/build/outputs/apk/debug/app-75-2026-12-13_22_01_07.APK`，SHA-256 `20f439ca2e710bf913069f1abb2d110e2b18f760a407a721878b5b48614ca041`。证据和同哈希副本位于 `D:/NeLuaJ-Test/p1-debug-1213/`，`previous/` 保留上一批 Debug APK 及输出元数据。此节为包内类和脚本的直接验收。此前几批通过旧宿主加载测试 DEX 的记录保留原验证条件。
+
+**构建与安装**。使用 `tools/with-test-temp.ps1`，构建与设备串行。执行本体 `:app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug` 成功。接管检查报告 12 个源码类族、移除 25 个 JAR 类，未证明 ABI 兼容。单测任务为 `UP-TO-DATE`，复用上批 388 项通过的 XML，未重新执行（`gradle.log`、`jvm-reports/`）。版本码 75，版本名 `75_20261213_2201`，Android Debug 证书的 APK v2 签名验证通过，未使用分发密钥。
+
+Android 14 只读 `NeLuaJ_UI` 覆盖安装已有本体并冷启动，设备 `base.apk` 与本地哈希一致（`install.log`）。`dexdump` 核对 `LuaDefinitions`、`LuaChunk`、`LuaReferences`、`LuaMembers` 和 `LuaScopes`。9 个编辑器脚本和资源在工作区、包内和应用解压目录的 SHA-256 一致（`assets.sha256`、`installed.sha256`）。未加载测试 DEX、替换脚本或执行样本工程。
+
+**清单副本验收**。沿用上一批的 `NavCheck`。使用界面截图和控件树核对落点，未向应用加入光标读数脚本。以下列出可见位置，精确 UTF-16 数值见[简写作用域取样](#2026-12-13-编辑器简写作用域)。
+
+1. 从第 7 行 `for Tasks : Tasks.lo()` 点选 `load`，保留括号。未保存时查引用只列出 `main.lua:3:7`、`main.lua:7:19`、`second.lua:3:3`（`refs.xml`）。跳过第 5 行的同名参数和第 8 行的循环变量。检查调用只列第 10 行 `loda()`（`issues.xml`）。分别点选第 3 行、第 10 行再返回，均回到第 7 行 `load` 后的原光标。
+2. 第 11 行 `preview({})` 跳到第 4 行简写声明并返回。一次撤销还原 `lo()`，检查列表恢复两处（`undo-check.xml`）。主文件补全前、查引用时及撤销后磁盘哈希一致。
+3. 从第 3 行 `load` 内跳到模块定义，查引用并选择 `second.lua`。连续返回两次，先回到模块声明，再回到主文件 `load` 中的 `l` 与 `o` 之间（`loadStart.png`、`loadTarget.png`、`second.png`、`moduleReturn.png`、`loadReturn.png`）。横向滚动使文字和光标同时左移一列。
+4. 在旧列表仍打开时先保留 `preConflictCaret.png`、`preConflictList.png` 和三份 `*-original.lua`。仅将设备样本 `second.lua` 中的 `L.load()` 改为 `L.loda()`，改前改后均为 52 字节。点旧结果仍在主文件，外部内容未被覆盖。重查只剩一项。核对改写版本后恢复原件，再查有两项且可跳转（`beforeConflict.xml`、`staleResult.xml`、`recheck.xml`、`postRestore.xml`、`postRestoreTarget.xml`）。三个文件最终哈希与原件一致，见 `end.sha256`。没有输入冲突标记。
+
+模拟器 `emu kill` 返回 OK，进程退出码 1，已核对进程退出和临时目录回收。本轮未测全新安装、真机、源缓冲保存冲突及候选过期。未重跑 Standard、Builder、Release 或远端 CI。API 26 继续暂停。
+
+## 2026-12-13 编辑器简写作用域
+
+证据位于 `D:/NeLuaJ-Test/p1-short-1213/`。本轮用 `tools/with-test-temp.ps1`，构建和设备串行。Android 14 只读 `NeLuaJ_UI`，使用旧 Debug 宿主 `app-75-2026-12-12_21_24_16.APK`，SHA-256 `3a93f75ff4b30baae5917d5538b96f16f14c9e45dae82f4611550f67ea6aa6fe`。沿用[独立加载方式](#2026-12-13-跨文件引用查找)，测试脚本加载本批编辑器类 `refs.jar`，SHA-256 `d897b1c8f718eae5ae466f61b203178c96cad6d486e03d1643c2c3568e1edf5d`。独立 D8 提示 Kotlin 元数据 2.5.0 高于支持的 2.4.0（`dex.log`）。未打新包，未运行样本工程。
+
+**桌面**。使用仓库生成的 LuaJ++ 补丁编译器检查简写样本，只加载编译，不调用代码。两轮共 32 例，24 例通过，8 例因缺少 `end`、参数错误或循环头无效被拒绝（`syntax.log`、`extra.log`）。24 个正例与设备主文件再跑共 25 个全部通过（`syntax-pass.log`）。
+
+最初新增 8 项 JVM 测试，改动前有 7 项失败（`before.log`）。将旧测试中完整的简写局部函数反例换为缺失 `end` 的版本，补齐嵌套 `do`、遍历冒号、普通方法、回调、同名递归参数和跨文件查找等样本。最终本体 `:app:testDebugUnitTest :app:mergeDebugAssets` 通过，388 项无失败、错误或跳过（`jvm-all.log`、`jvm-reports/`）。编辑器共 47 项，其中 [LuaShorthandScopeTest.kt](../app/src/test/java/com/nekolaska/editor/LuaShorthandScopeTest.kt) 14 项。定向复跑 `TestDefinitionNavigation`、`TestEditorSession`、`TestModuleCompletion` 均通过。
+
+**设备**。清单副本 `NavCheck` 的首行含中文和表情。先拉取 `main-before.lua` 和 `module-before.lua`。没有输入标记或制造文件冲突。11 行样本的行号栏变宽，初次点击落在前缀开头，按实际光标调整后取样。
+
+1. 第 7 行 `for Tasks : Tasks.lo()` 在前缀末尾显示 `load`（`candidate.xml`）。点选后仅补齐成员名，已有括号保留，UTF-16 光标 115 → 117（`beforeCompletion.txt`、`afterCompletion.txt`）。
+2. 在未保存的循环头查引用，`refs.xml` 只列出 `main.lua:3:7`、`main.lua:7:19` 和 `second.lua:3:3`，排除简写函数参数和循环变量上的第 5、8 行。点第 3 行再返回，位置 117 → 48 → 117。检查调用仅列第 10 行 `loda()`（`issues.xml`），定位返回 117 → 145 → 117。两次返回的光标和正文快照均与补全后逐字节一致。
+3. 第 11 行 `preview({})` 跳到第 4 行简写声明的名称开头 61，返回调用处 154（`defTarget.txt`、`defReturn.txt`）。撤销一次恢复原始正文和光标 115，再检查列出第 7 行 `lo()` 和第 10 行 `loda()`（`undoText.txt`、`undo.xml`）。
+4. 主文件操作前、查引用时和撤销后的磁盘 SHA-256 均为 `bb116d3292a1d1a0abbac6a25c2f76872d0ed761fa2644a199d0f533b0494d4c`。模块前后哈希一致。模拟器 `emu kill` 返回 OK，进程退出码 1，已核对模拟器进程退出、临时目录回收。
+
+本轮设备只取样简写局部函数和冒号遍历，其他循环变体见桌面测试。未重测文件冲突。新包直接绑定、真机和远端 CI 待验。暂不解析 `lambda`、`switch`、`when` 等作用域。未重跑 Standard 或 Builder，API 26 仍暂停。
+
+## 2026-12-13 编辑器块级作用域
+
+证据位于 `D:/NeLuaJ-Test/p1-scopes-1213/`。本批使用 `tools/with-test-temp.ps1`，构建与设备串行。未打新包。Android 14 只读 `NeLuaJ_UI` 使用旧 Debug 宿主 `app-75-2026-12-12_21_24_16.APK`，复核 SHA-256 为 `3a93f75ff4b30baae5917d5538b96f16f14c9e45dae82f4611550f67ea6aa6fe`。沿用[独立加载方式](#2026-12-13-跨文件引用查找)，在测试副本中加载 `refs.jar`，SHA-256 为 `a2c56186848939769b1f41dc7a9315e2c0fb452ea767905ac4c9a2cee21649d7`。独立 D8 有 Kotlin 元数据版本警告，见 `dex.log`。未执行样本工程。
+
+**桌面回归**。改动前新增的 8 项中有 7 项失败（`before.log`）。首次实现通过这 8 项，原有 3 项因返回表中逗号前的值被误认作写入而失败（`first.log`）。修正表字段识别并增加反例后，本体 `:app:testDebugUnitTest :app:mergeDebugAssets` 通过，374 项无失败、错误或跳过（`jvm-all.log`、`jvm-reports/`）。其中编辑器 33 项，包括 [15 项作用域测试](../app/src/test/java/com/nekolaska/editor/LuaScopeTest.kt)。覆盖参数和局部声明、初始化器、分支、循环、闭包、不同模块、同模块写入、导出、隐式接收者、环境及嵌套限制。另复跑 `TestDefinitionNavigation`、`TestEditorSession`、`TestModuleCompletion` 三套 Lua 行为，均通过。
+
+**设备取样**。清单副本 `NavCheck/main.lua` 首行含中文和表情。操作前拉取 `main-before.lua` 与 `module-before.lua`，取样脚本记录正文和 UTF-16 光标。未输入标记，未制造冲突。
+
+1. 首次自动点击未取得列表或快照。按菜单实际标签复测，`ref-list.xml` 仅列 `main.lua:3:7`、`main.lua:8:7` 和 `second.lua:3:3`，跳过 `preview(Tasks)` 内的第 5 行。点第 8 行后返回，`refBefore.txt`、`refMoved.txt`、`refReturn.txt` 读数为 49 → 126 → 49。
+2. `checks.xml` 仅列第 9 行的 `loda()`，未报第 6 行参数上的 `bogus()`。定位和返回为 49 → 139 → 49。两次列表的返回快照均与各自起点逐字节相同。
+3. 从第 8 行跳到清单副本中 [tasks.lua 模板](../app/src/main/assets/templates/list/files/app/tasks.lua.tpl)生成的模块，`load` 落点 467，返回主文件位置 127（`definitionTarget.txt`、`definitionReturn.txt`）。两个文件操作前后 SHA-256 各自一致。模拟器 `emu kill` 返回 OK，进程退出码 1，已核对模拟器进程退出及临时目录回收。
+
+本轮未在设备重测候选点选与文件冲突。新包直接绑定、真机和远端 CI 待验。尚未覆盖所有 LuaJ++ 简写、动态导出和运行时别名。未重跑 Standard 或 Builder，API 26 继续暂停。
+
+## 2026-12-13 模块成员补全与调用检查
+
+证据目录 `D:/NeLuaJ-Test/p1-members-1213/`。Android 14 只读 `NeLuaJ_UI`，清单副本 `NavCheck`，未执行工程代码。未打新包，宿主仍为 `app-75-2026-12-12_21_24_16.APK`，SHA-256 `3a93f75ff4b30baae5917d5538b96f16f14c9e45dae82f4611550f67ea6aa6fe`。沿用[上批加载方法](#2026-12-13-跨文件引用查找)，测试副本通过 `Init-test.lua`、`Actions-test.lua` 加载独立 `refs.jar`（SHA-256 `9a75779a308e03c4d085db6f9b81010a053ca6c462f94d9815c9dbd909671dce`）并取样。单独 D8 仍提示 Kotlin 元数据版本偏新。设备验证早于检查数量、相对路径显示、空结果与部分结果文案调整及成员名长度上限。完整新包直接绑定、真机和远端 CI 待验。未重跑 Standard 或 Builder，API 26 继续暂停。
+
+**桌面**。本体 `:app:testDebugUnitTest :app:mergeDebugAssets` 通过（`jvm-rerun.log`、`jvm-final.log`，完整 XML 存于 `jvm-reports/`），359 项无失败、错误或跳过，含定义与引用 12 项、[成员补全与检查](../app/src/test/java/com/nekolaska/editor/LuaMembersTest.kt) 6 项。覆盖平铺返回表、公开名、冒号调用、前缀范围、歧义与动态绑定、版本变化、路径和上限。首轮 Lua 全量只有 `TestEditorLeave` 失败，退出测试替身缺少 `clearDefinitionHistory`。补齐替身并校验四个代码菜单和退出清理顺序后，自动发现的 64 套行为测试均通过（`lua-final.log`）。LuaJ++ 语法检查通过 12 个文件（`lua-check-final.log`）。以上含桌面替身，不代表服务联调或设备覆盖。
+
+**设备取样**。首行含中文和表情，光标、正文从测试副本直接读取。构建与设备串行，使用 `tools/with-test-temp.ps1` 和 D 盘临时目录。模拟器 `emu kill` 返回 OK，前台程序退出码 1，已核对进程退出和临时目录回收。
+
+1. `Tasks.lo()` 光标位于前缀末尾时只显示 `load`。先保存 `before-change.txt`、`main-before.lua` 和 `module-before.lua`，再将模块 `M.load` 等长改为 `M.read`。点旧候选未进入替换回调，列表消失，手动保存后 `after-stale.lua` 与原件一致。
+2. 恢复模块后移动光标刷新，点选 `load` 保留两侧内容和已有括号，UTF-16 偏移 50 → 52。未自动写盘，撤销一次后保存，`undo.lua` 与原件 SHA-256 均为 `e86c37232c9a3a6b8e8ef16f24217bf6a47f5fbb8dd8c23f7c1084fd1ab5ae47`。删掉前缀留下 `Tasks.()`，`dot.xml` 同时显示 `load`、`save` 和原语法提示。点选后 `filledDot.txt` 与 `completed.txt` 完全相同。
+3. 未保存的第三行调用已补齐。菜单「代码 → 检查模块调用」仅列出第四行 `Tasks.loda()`（`issues.xml`），定位和返回 52 → 61 → 52，`issueBefore.txt` 与 `issueReturn.txt` 一致。磁盘仍为原件。再从 `load` 跳到模块 467，从导出端查到两个引用，加入 524,290 字节的独立样本后 `partial.xml` 提示不完整且仍可选择。选第二项并连续返回，记录 38 → 467 → 52。
+
+**Windows 目录夹具**。首轮全量 JVM 359 项中 `ScopedFileMutationBackendTest.checksProjectIdentityAtTheFirstFileMove` 预期 `SCOPE_REVOKED`，实际回滚并返回 `IO_ERROR`（`fail.xml`）。D 盘独立试验 `DirectoryTimes.java` 在 Windows JDK 17 得到空 `fileKey`，64 对目录中 17 对在替换前后创建时间相同。旧失败未记录时间，不能确认当次两目录的时间。三个目录替换测试共用[桌面夹具](../app/src/test/java/com/nekolaska/io/ProjectDirectoryFixture.kt)，Windows 空键时显式设置不同创建时间，保留撤权和内容断言。将测试夹具的系统属性读取改为显式处理空值后，定向复跑两组共 25 项通过（`fixture-check.log`）。未改运行时，测试不证明相同创建时间可区分，也不证明 Android 文件系统行为。
+
+## 2026-12-13 跨文件引用查找
+
+证据在 `D:/NeLuaJ-Test/p1-refs-1213/`。本次未生成或签名新 APK。Android 14 只读 `NeLuaJ_UI` 使用原 `app-75-2026-12-12_21_24_16.APK`（SHA-256 `3a93f75ff4b30baae5917d5538b96f16f14c9e45dae82f4611550f67ea6aa6fe`）。**该包本身不含引用查找。** 在一次性模拟器的 Debug 私有目录换入菜单、导航与字符串，通过 `Actions-loader.lua` 的测试加载器加载 `refs.jar`（SHA-256 `29966b25afe006e4a942f03d963669fa94a2321e9a06958cd65aa8aae20b7e29`）。仅测试副本将新编译的 `LuaDefinitions`、`LuaChunk` 改名以免与包内旧类冲突，并在弹列表和移动光标时保存快照。直接用旧包的 `bindClass` 找不到新增类，改用测试 DEX 的 `loadClass`。独立 D8 提示 Kotlin 元数据版本偏新。完整新 APK 的装配和直接绑定仍待验。
+
+**桌面**。先写正反例，后实现。[LuaDefinitionsTest](../app/src/test/java/com/nekolaska/editor/LuaDefinitionsTest.kt) 12 项通过，无失败、错误或跳过，`:app:mergeDebugAssets` 成功（`jvm-pass.log`）。含原始清单模板第 66 行、不同目录同名模块、别名导出、未保存调用和导出、遮蔽、动态写入、版本变化、结果上限和越界拒绝。双重导入用例曾漏掉紧跟导入的 `X[k]`，修正后通过。符号链接分支依赖宿主允许创建链接。`TestDefinitionNavigation`、`TestEditorSession` 通过，LuaJ++ 检查菜单、动作、导航和五份字符串共 8 个文件通过。未跑全套、远程 CI 或 Standard，未改编译边界。
+
+**设备**。清单模板副本 `NavCheck` 用短 `main.lua` 和 `second.lua`，另加参数遮蔽和动态键写入文件。未执行工程。首次数字落在行首，撤销后重新定位，最终以快照核对输入。
+
+1. 在中文和表情注释中输入数字 `7`。在 `Tasks.load()` 内选择「代码 → 查找引用」，`results.xml` 只有 `main.lua:3:7` 和 `second.lua:3:3` 两项。弹窗时 `disk-list.lua` 与 `disk-before.lua` 一致，先拉取 `conflict-before.txt` 核对 UTF-16 光标 50 和正文仅增加数字，再外部改写源文件。
+2. 点选第二项后仍为 `main.lua`，`conflict-after.lua` 与 `external.lua` 哈希相同。恢复磁盘原件重查，`retried.lua` 与冲突前缓冲正文逐字一致。落在 `second.lua` 的 `load` 开头 38，返回 50，`returned.txt` 和 `conflict-before.txt` 的 SHA-256 均为 `2796e4b25d7900c7d20f2bba02da32d92dfc291b7cff6d5afe8e4091f49eba6e`。
+3. 再次取样后将目标换成同字节数的不同内容，点选仍留在源文件，`second-actual.lua` 与改写版一致。导出端发起和不完整列表仅桌面覆盖。API 26 继续暂停。
+
+构建和设备串行使用 `tools/with-test-temp.ps1`。两次 Gradle 退出时 JNA DLL 仍占用，进程退出后已逐项清理当次残留。最终定向任务用 `--no-daemon -Pkotlin.compiler.execution.strategy=in-process` 并在前台等待 5 秒再清理。AVD 的临时目录位于 D 盘，`emu kill` 返回 OK，前台进程结束码为 1，已核对模拟器退出且本次临时目录消失。
+
+## 2026-12-12 编辑器与临时目录
+
+**交接时的本地包**（均未正式发布）。本体和 Standard 在本体 `app/build/outputs/apk/debug/`、`app/build/outputs/apk/standard/`，Builder 在相邻仓库 `app/build/outputs/apk/debug/`。路径会被下一次构建替换，按哈希区分证据。
+
+| 文件 | SHA-256 | 覆盖范围 |
+|---|---|---|
+| `app-75-2026-12-12_20_47_30.APK` | `2d6d396b48ad6832c489e98cbd128bac9e8137362287117939fa4c2517018021` | 本体 Debug，包含第一批定义跳转 |
+| `NeLuaJ-Standard-75-2026-12-12_20_47_30.APK` | `e54cc9b23099be884b3900b4ad93d38e34e86997667dacb8151eba4b7bf35495` | 同批隔离检查通过，无 IDE 编辑器包 |
+| `Builder-2026-12-12_19_22_06-1.3.3.APK` | `e38433bd0325a9e9609de3f30ed94e4f161fded9bb917dbb652897e787c63d79` | [R1 扩展验收](./RUNTIME_INVENTORY.md#r1-扩展验收)使用，早于 APKEditor 句柄修复；需要验证最新 Builder 时重新构建 |
+
+**桌面证据**：`D:/NeLuaJ-Test/nav-3861e6f2/`。两仓 JVM 报告分别为 345 / 103 项，均无失败、错误或跳过；Builder 用 19:54 Standard 做真实重建。本体整轮外层命令提前退出，`ide-2.log` 不含成功结尾，随后 `nav-final.log` 定向复跑 `LuaDefinitionsTest` 4 项通过。定向任务会替换测试报告。`TestDefinitionNavigation` 行为与三个改动入口的 LuaJ++ 语法检查通过；当时文档清单发现 63 套，未整跑这 63 套。`check_standard.py` 核对的是 20:47 两底包，未用其重跑整组模板。远程 CI 待验。
+
+**菜单到编辑器**：`D:/NeLuaJ-Test/p1-nav-1212/`，Android 14 只读 AVD，20:47 Debug。清单模板副本 `NavCheck` 的 `main.lua` 开头另加含中文、表情、`require` 和 `Tasks.load()` 的短片段，未运行工程。首次跳转前编辑器输入的 `X` 随切换保存。分别在源、目标和返回位置插入 `QZX`、保存取样、撤销并比对原文，记录 UTF-16 偏移：`load` 49 → [清单模块](../app/src/main/assets/templates/list/files/app/tasks.lua.tpl)的 467（`function M.load` 的 `load`）→ 49，`Tasks` 44 → 0 → 44，路径 28 → 0 → 28。改名后 `afterRename.xml` 的前台文件仍是 `main.lua`。取样位置由测试副本决定，不是模板原始行号。详情见[定义跳转与返回](./HOME.md#定义跳转与返回)。
+
+**21:24 Debug**：`app-75-2026-12-12_21_24_16.APK`，SHA-256 `3a93f75ff4b30baae5917d5538b96f16f14c9e45dae82f4611550f67ea6aa6fe`。同一证据目录，Android 14 只读 AVD。第一次点击未跳转，未确认光标；重新打开后先在 `load` 前插入标记并撤销校准。`M.load = read` 和 `return { load = read }` 均定位到 `local function read`，实际偏移 36、23，插入标记后的全文与预期一致。外部改写源文件后跳转被拦截，前台仍为 `main.lua`，磁盘哈希与外部版本一致。恢复原版本后再次保存，`conflictRetry.lua` 的注释多出 `until`，其余正文与 `second.lua` 一致。脚本预期字面 `U`，该断言未通过；文件证明修改保留，未单独取样冲突前的输入。此批只重建本体 Debug。
+
+**定向验证**：`LuaDefinitionsTest` 7 项通过，覆盖直接导出、局部函数改名导出、平铺返回表、动态键、条件写入、重复定义和遮蔽；`TestEditorSession` 经实际 `EditorUtil.load` 和模拟磁盘覆盖保存冲突、目标版本变化、删除和重试；`TestDefinitionNavigation` 覆盖新请求抢先、页面销毁、失效历史和切标签。两套 Lua 行为测试均通过。
+
+**2026-12-13 初次交接边界。** 当时定义跳转与两种静态导出已完成，后续[引用查找验收](#2026-12-13-跨文件引用查找)复用解析、版本和历史入口。设备复测须先保存冲突前快照；输入标记不能触发编辑器补全，`until` 是上次自动化输入与预期不符的实例，不代表保存逻辑失败。
+
+**临时目录**：本轮将已确认的 21 个 Builder 测试工作区和 47 个 `NeLuaJ_UI` 临时磁盘校验后移到 `D:/NeLuaJ-Test/temp-recovery-20261212/`，合计约 6.2 GiB。仅归档本项目已停用文件；LuaJ++ 历史分析资料保留。两仓 JVM 改用专用子目录与完成清理任务。[前台测试脚本](../tools/with-test-temp.ps1) 已验证成功及非零退出码 7 均清空本次目录；强制终止仍可能留下空目录，本次已清掉。自动化模拟器需通过前台脚本启动并等待退出，尚未验证模拟器临时磁盘重定向。API 26 按用户要求暂停。
+
+## 2026-12-12 本地回归
+
+Android 14 的只读 `NeLuaJ_UI`，证据目录 `D:/NeLuaJ-Test/neluaj-ui-avd-20261207/review-dec12-candidate`。最终联验使用以下本地 Debug 包，正式分发包仍见[发版记录](./AGENT_REFACTORING_MASTER.md#本地-apk)。
+
+- 本体 `app-75-2026-12-12_14_53_13.APK`，SHA-256 `9628c210b5436000d60b1617bd4f4453b26a790868346d301bb41d9b8b6430c4`。
+- Builder `Builder-2026-12-12_14_53_20-1.3.3.APK`，SHA-256 `092609ef6aae1b8f614eb9b192c1f1ba6c19b6b0620b8588dcb459b8d7022b34`。
+- 62 套 Lua、339 项本体 JVM 和 102 项 Builder JVM 测试通过，JVM 零跳过。覆盖 5,000 轮会话的最新目标和工具结果、104 个模板与主题组合、真实底包重建及同长度缓存损坏恢复。文档清单通过。
+
+- 清单勾选、设置大号文字在重启进程后恢复；导航详情收到默认文本并能返回，WebView 点击后计数为 1。早期测试工程模拟首次读取失败，320dp、深色、1.5 倍字体下清单与设置都能重试。
+- `demo2/res/layout/audit.lua` 缺少可选的 `res/string/default.lua` 时，兼容入口原先抛出 `FileNotFoundException`。修复后两个入口分别确认执行，均显示两行文字，控件宽度与行高一致。深色短窗另核对选择模式和属性区。该样例不代表所有项目布局等价。
+- 最终包在 320dp、深色、1.5 倍字体下复验布局助手，文件名和属性页签完整显示。首页、编辑器和 Builder 的深色确认、普通导出截图来自较早的本体 `14_29_41` 与 Builder `14_22_00`，不是最终包的导出验收。
+- 从编辑器授权 `demo2`，在隔离模拟器内以只读、免令牌模式开启入站 MCP。本机 HTTP 客户端经 ADB 转发完成握手，列出 12 个工具，读取模拟器工程中的 `demo2/res/layout/audit.lua`，传入非法行号收到工具错误后仍可检查语法。转发已移除。本次不覆盖令牌、写入、外部模型或出站服务。
+- 完整本体底包从确认到类选择器：最终包冷启动 142.6 秒（解码 131.5 秒、缓存写入 4.1 秒），热启动 10.5 秒（缓存恢复 4.9 秒）；两次按返回都停在等待。测量含自动化开销，未计后续重建和导出。早期 `14_29_41` 底包下，Builder `4b6e77e` Debug 为 152.6／9.3 秒，候选 `14_22_00` 为 163.4／11.1 秒。最终包换过底包，单次记录只用于定位耗时，不能据此认定性能提升或回退。
+
+## 2026-12-12 视觉对照
+
+以 12 月 9 日正式签名 75／1.3.3 为旧版、上节最终 Debug 包为当前版，在同一 Android 14 只读 AVD 上按版本分别生成示例。17 组静态画面覆盖明暗首页与编辑器、Agent 空会话、布局助手及控件树、Builder 选项和确认、清单、设置、双页导航和 WebView。截图目录 `D:/NeLuaJ-Test/neluaj-ui-avd-20261207/compare75-dbe8b61`，`overview.png` 每组左旧右新，WebView 以正文加载完成后的 `web-ready` 为准。
+
+未发现整体样式退化。编辑器标签按屏幕顺序恢复；布局助手在大字体下改用单行文件名和不带勾的属性页签，解决裁切和断字，但弱化了页面标题和选中标记。Builder 底包版本和证书文本有差异。此轮未逐帧对照动效，也未覆盖真机和有消息的 Agent 面板。
+
 ## 2026-12-07 工作台与 Builder 模拟器联验
 
 在本机 Android SDK 上启动单独建立的 `NeLuaJ_UI` 临时 AVD（Android 14 / API 34，AOSP x86_64，1080×2340、420dpi，三键导航、1.2× 字体）。模拟器已经关闭；既有 AVD 和实体设备未安装这些包。本机复测目录是 `D:/NeLuaJ-Test/neluaj-ui-avd-20261207`，保留 AVD、测试工程、截图及脚本。已验证从 D 盘镜像冷启动，旧临时路径通过目录联接继续指向同一份证据。后续大型测试镜像和数据盘放在 D 盘。

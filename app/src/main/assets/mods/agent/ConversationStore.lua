@@ -160,6 +160,23 @@ local function makeId(used)
   end
 end
 
+local function validId(id)
+  return type(id) == "string" and id ~= "" and trim(id) == id
+    and id ~= "_index" and id ~= "_legacy_migration"
+end
+
+-- ipairs stops at the first hole. Never normalize a damaged history into a
+-- shorter list and then persist that list over the only recoverable copy.
+local function validMessages(messages)
+  if type(messages) ~= "table" then return false end
+  local count, last = 0, 0
+  for key, message in pairs(messages) do
+    if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or type(message) ~= "table" then return false end
+    count, last = count + 1, math.max(last, key)
+  end
+  return count == last
+end
+
 local function normalizeMessages(value)
   if type(value) ~= "table" then return {}, true end
   local result = {}
@@ -244,9 +261,9 @@ local function readDiskIndex()
   end
   for position = 1, count do
     local entry = decoded[position]
-    if type(entry) == "table" and entry.id ~= nil and tostring(entry.id) ~= "" and entry.messages == nil then
-      local id = tostring(entry.id)
-      if byId[id] or id == "_index" or id == "_legacy_migration" then return nil, "index_corrupt" end
+    if type(entry) == "table" and validId(entry.id) and entry.messages == nil then
+      local id = entry.id
+      if byId[id] then return nil, "index_corrupt" end
       byId[id] = position
       entries[position] = entry
     else return nil, "index_corrupt" end
@@ -264,7 +281,9 @@ local function readRecord(id)
     if err == "missing" then return nil end
     if err == "read_failed" then return nil, "record_read_failed:" .. id end
   end
-  if type(record) ~= "table" then return nil, "record_corrupt:" .. id end
+  if type(record) ~= "table" or record.id ~= id or not validMessages(record.messages) then
+    return nil, "record_corrupt:" .. id
+  end
   return record
 end
 
@@ -272,7 +291,6 @@ local function readIndexedRecord(id, entry)
   if not entry then return nil, "record_missing:" .. id end
   local record, readError = readRecord(id)
   if not record then return nil, readError or ("record_missing:" .. id) end
-  if trim(record.id) ~= id then return nil, "record_corrupt:" .. id end
   local path = projectPath(record.projectPath or entry.projectPath)
   if entry.projectPath ~= nil and projectPath(entry.projectPath) ~= path then
     return nil, "record_scope_changed:" .. id
@@ -373,7 +391,7 @@ local function persistConversationsLocked(value, removedIds, createdIds, migrati
       if createdSet[id] and position and not migrating then return false, "record_id_conflict:" .. id end
       local previous, readError
       if position then previous, readError = readRecord(id) end
-      if readError and not createdSet[id] then return false, readError end
+      if readError then return false, readError end
       if previous or createdSet[id] then
         inheritCheckpoint(record, previous, migrating)
         seen[id] = true
@@ -396,8 +414,6 @@ local function persistConversationsLocked(value, removedIds, createdIds, migrati
     end
   end
 
-  local ok = true
-  local writeError
   local indexEntries = {}
   for _, record in ipairs(kept) do
     if record.seq == nil then
@@ -405,24 +421,20 @@ local function persistConversationsLocked(value, removedIds, createdIds, migrati
       record.seq = maxSeq
     end
     if record.seq > maxSeq then maxSeq = record.seq end
-    local id = tostring(record.id)
-    if KV.set(CONV_KV_NS, id, record) then
-      indexEntries[#indexEntries + 1] = indexEntry(record)
-    else
-      ok = false
-      writeError = writeError or ("record_write_failed:" .. id)
-    end
+    indexEntries[#indexEntries + 1] = indexEntry(record)
   end
   for _, entry in ipairs(preservedEntries) do indexEntries[#indexEntries + 1] = entry end
+  local encodedIndex = encode(indexEntries)
+  if type(encodedIndex) ~= "string" or encodedIndex == "" then return false, "index_encode_failed" end
+  for _, record in ipairs(kept) do
+    if not KV.set(CONV_KV_NS, record.id, record) then return false, "record_write_failed:" .. record.id end
+  end
   -- 记录文件还在时不能先改索引，否则列表里没了、json 还留在目录里。
   for _, id in ipairs(removedIds or {}) do
     if not KV.delete(CONV_KV_NS, tostring(id)) then
       return false, "record_delete_failed:" .. tostring(id)
     end
   end
-  local encodedIndex = encode(indexEntries)
-  if not ok then return false, writeError end
-  if not encodedIndex then return false, "index_encode_failed" end
   if not KV.writeAtomic(root .. "/_index.json", encodedIndex) then return false, "index_write_failed" end
   for _, record in ipairs(preserved) do
     kept[#kept + 1] = record
@@ -522,7 +534,8 @@ local function loadRecordsLocked(force, legacyRaw)
     source = decoded.id and { decoded } or decoded
     local count = 0
     for key, value in pairs(source) do
-      if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or type(value) ~= "table" then
+      if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or type(value) ~= "table"
+          or (value.messages ~= nil and not validMessages(value.messages)) then
         loadError = "legacy_corrupt"; return {}, loadError
       end
       count = count + 1
@@ -537,11 +550,6 @@ local function loadRecordsLocked(force, legacyRaw)
       local id = tostring(entry.id)
       local record, readError = readRecord(id)
       if record then
-        local storedId = trim(record.id)
-        if storedId ~= "" and storedId ~= trim(id) then
-          loadError = "record_corrupt:" .. id
-          return {}, loadError
-        end
         source[#source + 1] = record
       elseif readError then
         loadError = readError
@@ -588,8 +596,8 @@ local function loadRecordsLocked(force, legacyRaw)
       for key, record in pairs(journal.records) do
         count = count + 1
         if type(key) ~= "number" or key < 1 or key % 1 ~= 0 or type(record) ~= "table"
-            or type(record.id) ~= "string" or record.id == "" or ids[record.id]
-            or type(record.messages) ~= "table" or type(record.projectPath) ~= "string" then
+            or not validId(record.id) or ids[record.id]
+            or not validMessages(record.messages) or type(record.projectPath) ~= "string" then
           valid = false
         elseif record then ids[record.id] = true end
       end
@@ -996,7 +1004,7 @@ local function editConversation(id, path, update, ...)
 
   disk.entries[position] = indexEntry(target)
   local encodedIndex = encode(disk.entries)
-  if type(encodedIndex) ~= "string" then return false, "index_encode_failed" end
+  if type(encodedIndex) ~= "string" or encodedIndex == "" then return false, "index_encode_failed" end
 
   if not KV.set(CONV_KV_NS, id, target) then return false, "record_write_failed:" .. id end
   if not KV.writeAtomic(KV.nsPath(CONV_KV_NS) .. "/_index.json", encodedIndex) then
@@ -1007,7 +1015,8 @@ local function editConversation(id, path, update, ...)
 end
 
 local function updateHistory(target, messages, updates)
-  local nextMessages = type(messages) == "table" and messages or {}
+  if not validMessages(messages) then return false end
+  local nextMessages = messages
   local allowEmpty = type(updates) == "table" and updates.__allow_empty == true
   -- A stale lifecycle callback can reach the store with the module's initial
   -- empty table. Never let that erase a previously persisted conversation.

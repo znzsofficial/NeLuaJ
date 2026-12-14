@@ -121,6 +121,23 @@ end
 print("PASS lazy tree rows, immutable scan results, cached reopening, and same-project navigation")
 
 do
+    local browser, reads, _, latest, readAt, delays = deferred()
+    local a, nested, sibling = entry("/p/a", true), entry("/p/a/src", true), entry("/p/ab", true)
+    local old, new = entry("/p/a/src/old.lua"), entry("/p/a/src/new.lua")
+    browser.show("/p", "/p", "tree", { "a/src", "ab" })
+    readAt(1, "/p", "/p")({ a, sibling })
+    readAt(2, a.path, "/p")({ nested })
+    readAt(3, nested.path, "/p")({ old })
+    readAt(4, sibling.path, "/p")({})
+    assert(browser.toggle(a.path) and browser.toggle(a.path))
+    readAt(5, a.path, "/p")({ nested })
+    assert(row(latest(), old.path) and #delays == 4, "keep warm descendants while reopening")
+    readAt(6, nested.path, "/p")({ new })
+    assert(row(latest(), new.path) and not row(latest(), old.path) and #reads == 6)
+end
+print("PASS reopening revalidates expanded descendants without touching siblings")
+
+do
     local browser, reads, events, latest, readAt = deferred()
     local a, b = entry("/p/a", true), entry("/p/b", true)
     local file = entry("/p/a/file.lua")

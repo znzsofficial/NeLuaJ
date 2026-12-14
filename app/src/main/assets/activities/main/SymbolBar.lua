@@ -84,6 +84,59 @@ end
 
 local _M = {}
 
+-- Preserve the controller's original edits and module identities. The view
+-- receives only display data and reports a one-based index after selection.
+local function popupRows(list)
+  local rows = {}
+  for i, item in ipairs(list) do
+    if type(item) == "table" then
+      rows[i] = {
+        label = item.label, detail = item.detail, active = item.active, index = item.index,
+        selectable = item.insert ~= nil,
+        kind = item.kind or (not item.insert and "signature" or item.label:find("(", 1, true) and "method" or "field"),
+      }
+    else
+      rows[i] = {label = item, selectable = true, kind = list.vocabulary and "word" or "module"}
+    end
+  end
+  return rows
+end
+
+function _M.showMembers(list, choose)
+  member_choices.removeAllViews()
+  local pane = mLuaEditor
+  if pane and pane.caretOffset then
+    member_scroll.setVisibility(8)
+    if not list or #list == 0 then
+      pane.hideCompletionRows()
+      return
+    end
+    local rows = popupRows(list)
+    pane.showCompletionRows(rows, function(i)
+      if pane == mLuaEditor and rows[i] and rows[i].selectable then choose(list[i]) end
+    end)
+    return
+  end
+  if not list or #list == 0 then
+    member_scroll.setVisibility(8)
+    return
+  end
+  local size = BarTextSize.read("symbol_bar_text_size")
+  local primary = activity.themeUtil.getColorPrimary()
+  for _, item in ipairs(list) do
+    member_choices.addView(loadlayout {
+      TextView, singleLine = true, text = item, textColor = primary, textSize = size .. "sp",
+      layout_width = "wrap", layout_height = "wrap",
+      minHeight = "40dp", minWidth = "48dp",
+      paddingLeft = "14dp", paddingRight = "14dp",
+      gravity = "center", clickable = true, backgroundResource = rippleRes,
+      onClick = function() choose(item) end,
+    })
+  end
+  member_scroll.scrollTo(0, 0)
+  member_scroll.setVisibility(0)
+end
+
 function _M.init(ps_bar)
   local symbols = parseSymbolBar(this.getSharedData("symbol_bar", nil)) or DEFAULT_SYMBOL_BAR
   local twoRows = isSharedTruthy(this.getSharedData("symbol_bar_two_rows", false))

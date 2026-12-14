@@ -36,21 +36,19 @@ end
 
 --- 收集当前工作区：只收该工程目录下的标签，避免切工程时把别的工程文件写进这份记录
 local function collect(key)
-    local tabs, seen = {}, {}
-    for _, p in ipairs(Session.recent()) do
-        p = normalize(p)
-        if underProject(p, key) and not seen[p] and TabUtil.Table[p] and File(p).isFile() then
-            seen[p] = true
-            tabs[#tabs + 1] = p
+    -- Recent files are ordered by activity, not by their position in the tab strip.
+    local tabs, positions = {}, {}
+    for path, entry in pairs(TabUtil.Table) do
+        local p = normalize(path)
+        if underProject(p, key) and not positions[p] and entry.obj and File(p).isFile() then
+            local position = entry.obj.getPosition()
+            if position >= 0 then
+                positions[p] = position
+                tabs[#tabs + 1] = p
+            end
         end
     end
-    for p in pairs(TabUtil.Table) do
-        p = normalize(p)
-        if underProject(p, key) and not seen[p] and File(p).isFile() then
-            seen[p] = true
-            tabs[#tabs + 1] = p
-        end
-    end
+    table.sort(tabs, function(a, b) return positions[a] < positions[b] end)
     local active = normalize(EditorUtil.currentFile and EditorUtil.currentFile() or "")
     if not underProject(active, key) then active = "" end
     local select = nil
@@ -112,22 +110,29 @@ function _M.restoreCurrent()
         Session.importCursors(cursors)
     end
 
-    -- 非活动文件只挂标签，不读进唯一的缓冲区。
-    for _, p in ipairs(ws.tabs or {}) do
-        p = normalize(p)
-        if underProject(p, key) and p ~= active and File(p).isFile() then
+    local seen, loaded = {}, false
+    local function restoreTab(path)
+        if type(path) ~= "string" then return end
+        local p = normalize(path)
+        if not underProject(p, key) or seen[p] or not File(p).isFile() then return end
+        seen[p] = true
+        if p == active then
+            EditorUtil.fromRecy = true
+            loaded = EditorUtil.load(p) and EditorUtil.currentFile() == p
+            restored = restored or loaded
+        else
             TabUtil.add(p, { select = false })
             restored = true
         end
     end
-    -- 活动文件最后载入并选中其标签，恢复光标
-    if active ~= "" and File(active).isFile() then
-        EditorUtil.fromRecy = true
-        if EditorUtil.load(active) and EditorUtil.currentFile() == active then
-            if ws.select then EditorUtil.setSelection(tonumber(ws.select) or 0) end
-            TabUtil.revealRestored(active)
-            restored = true
-        end
+    if type(ws.tabs) == "table" then
+        for _, path in ipairs(ws.tabs) do restoreTab(path) end
+    end
+    restoreTab(active) -- Older records may only have the active file.
+    if loaded then
+        local position = tonumber(ws.select)
+        if position and position >= 0 then EditorUtil.setSelection(position) end
+        TabUtil.revealRestored(active)
     end
     return restored
 end

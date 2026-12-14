@@ -31,7 +31,7 @@ class McpProtocolAdapter(private val backend: Backend) {
         } catch (_: Exception) { return error(null, -32700, "Parse error", 400) }
         val id = message.opt("id")
         val requestId = normalizeId(id)
-        if (message.opt("jsonrpc") != "2.0" ||
+        if (message.opt("jsonrpc") != "2.0" || message.has("result") || message.has("error") ||
             (message.has("id") && requestId == null)) {
             return error(null, -32600, "Invalid request", 400)
         }

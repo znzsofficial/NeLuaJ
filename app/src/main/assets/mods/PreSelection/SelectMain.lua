@@ -210,7 +210,7 @@ function _M.Obtain(code)
   end)
 end
 
-function _M.addView(text, view, list, parent)
+function _M.addView(text, view, list, parent, valid)
   return pcall(function()
     ViewId[#ViewId + 1] = {}
     local Item = loadlayout({
@@ -234,23 +234,31 @@ function _M.addView(text, view, list, parent)
         backgroundResource = rippleRes,
         text = text,
         onClick = function(v)
+          if valid and not valid() then return end
           local popupMenu = PopupMenu(activity, v)
           local menu = popupMenu.menu
-          menu.add("复制导入类代码")
-          menu.add("查看Api")
+          menu.add(0, 1, 0, res.string.editor_copy_import)
+          menu.add(0, 2, 0, res.string.editor_view_api)
           popupMenu.onMenuItemClick = function(item)
-            ;(mLuaEditor or view).selectText(false)
-            switch item.title
-             case "复制导入类代码"
+            if valid and not valid() then return end
+            local editor = mLuaEditor or view
+            if editor.caretOffset then
+              local caret = editor.caretOffset()
+              editor.selectOffsets(caret, caret)
+              editor.notifyIMEExternalCursorChange()
+            else
+              editor.selectText(false)
+            end
+            local id = item.getItemId()
+            if id == 1 then
               local shortName = match(text, ".*%.(.*)$")
               if shortName then
                 copy(format('local %s = luajava.bindClass "%s"', shortName, text))
                else
                 copy(format('luajava.bindClass "%s"', text))
               end
-              --mLuaEditor.paste(v)
               if MainActivity and MainActivity.Public then MainActivity.Public.snack(res.string.copy_success) end
-             case "查看Api"
+            elseif id == 2 then
               activity.newActivity(require("mods.utils.ActivityUtil").assetsRoot() .. "/activities/api/sub/main", { text })
             end
           end

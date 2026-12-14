@@ -109,7 +109,11 @@ function _M.refresh(full)
         end
     })
     if attached ~= mLuaEditor then
-        mCodeMinimap.attachToEditor(mLuaEditor)
+        if mLuaEditor.minimapViewport then
+            mCodeMinimap.attachViewport(mLuaEditor.minimapViewport())
+        else
+            mCodeMinimap.attachToEditor(mLuaEditor)
+        end
         attached = mLuaEditor
     end
     mCodeMinimap.scheduleCodeRefresh(full and 0 or 120)
@@ -119,7 +123,11 @@ end
 function _M.syncVisibility()
     if not mCodeMinimap then return end
     local visible = canShow()
-    if visible ~= (attached ~= nil) then _M.refresh(true) else updateEditorInset(visible) end
+    if visible ~= (attached ~= nil) or (visible and attached ~= mLuaEditor) then
+        _M.refresh(true)
+    else
+        updateEditorInset(visible)
+    end
 end
 
 function _M.setSpaceAvailable(value)

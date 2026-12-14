@@ -5,9 +5,8 @@ local TextView = bindClass "com.google.android.material.textview.MaterialTextVie
 local Button = bindClass "com.google.android.material.button.MaterialButton"
 local InputLayout = bindClass "com.google.android.material.textfield.TextInputLayout"
 local Input = bindClass "com.google.android.material.textfield.TextInputEditText"
-local Screen = require "app.screen"
 
-return Screen.wrap({
+return {
   ScrollView, layout_width = "match", layout_height = "match", fillViewport = true,
   { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap", padding = "20dp",
     { TextView, text = res.string.list_title, textSize = "24sp", textColor = "?attr/colorOnSurface" },
@@ -29,4 +28,4 @@ return Screen.wrap({
     { LinearLayout, id = "rows", orientation = "vertical",
       layout_width = "match", layout_height = "wrap" },
   },
-})
+}

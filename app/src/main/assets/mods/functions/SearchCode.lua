@@ -63,7 +63,7 @@ local function atOrAfter(starts, offset)
 end
 
 local function selectedMatch(scan)
-  local start, finish = mLuaEditor.getSelectionStart(), mLuaEditor.getSelectionEnd()
+  local start, finish = EditorUtil.adapter().selection()
   local index = atOrAfter(scan.starts, start)
   if scan.starts[index] == start and scan.ends[index] == finish then return index end
 end
@@ -123,13 +123,13 @@ local function move(direction)
   if index then
     index = index + direction
   elseif direction == 1 then
-    index = atOrAfter(scan.starts, mLuaEditor.getSelectionStart())
+    index = atOrAfter(scan.starts, EditorUtil.adapter().selection())
   else
-    index = atOrAfter(scan.starts, mLuaEditor.getSelectionStart()) - 1
+    index = atOrAfter(scan.starts, EditorUtil.adapter().selection()) - 1
   end
   index = (index - 1) % #scan.starts + 1
   local start = scan.starts[index]
-  mLuaEditor.setSelection(start, scan.ends[index] - start)
+  EditorUtil.adapter().setSelection(start, scan.ends[index])
   updateCount(scan)
 end
 
@@ -139,7 +139,7 @@ local function replace(all)
   local starts, ends = scan.starts, scan.ends
   local first, last = 1, #starts
   if not all then
-    first = selectedMatch(scan) or atOrAfter(starts, mLuaEditor.getSelectionStart())
+    first = selectedMatch(scan) or atOrAfter(starts, EditorUtil.adapter().selection())
     if first > last then first = 1 end
     last = first
   end
@@ -161,7 +161,8 @@ local function replace(all)
     return
   end
   local parts, cursor = {}, start
-  local caret, delta = mLuaEditor.getSelectionEnd(), 0
+  local _, caret = EditorUtil.adapter().selection()
+  local delta = 0
   for index = first, last do
     local from, to = starts[index], ends[index]
     if from > cursor then parts[#parts + 1] = tostring(text.substring(cursor, from)) end

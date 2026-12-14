@@ -76,16 +76,53 @@ callbacks.onDone("headless", false)
 assert(Session.messages()[2].content == "headless" and saved > 0)
 print("PASS request lifecycle works without a stream renderer")
 
--- Stop keeps this generation alive long enough to save partial text.
+-- Stop must not rely on a transport delivering a cancellation callback.
 reset(nil)
 callbacks.onChunk("partial")
 local generation = turn.generation()
 turn.requestStop()
 assert(turn.generation() == generation)
+assert(#Session.messages() == 2 and not turn.isActive() and turn.activeStream() == nil)
 callbacks.onError("cancelled")
+assert(#Session.messages() == 2)
 assert(Session.messages()[2].content == "partial" and Session.messages()[2].continuation_state == "stopped")
 assert(turn.activeStream() == nil)
 print("PASS stop saves partial output")
+
+reset(nil)
+callbacks.onChunk("interrupted answer")
+callbacks.onRetry()
+assert(turn.activeStream().text == "")
+turn.requestStop()
+assert(Session.messages()[2].content == "interrupted answer" and not turn.isActive())
+reset(nil)
+callbacks.onChunk("discarded attempt")
+callbacks.onRetry()
+callbacks.onChunk("replacement")
+turn.requestStop()
+assert(Session.messages()[2].content == "replacement")
+print("PASS stop during retry retains the last attempt without merging answers")
+
+do
+  reset(nil)
+  local original = Session.messages()
+  local wiring = options(nil)
+  local writes, recorded, running = 0
+  wiring.saveHistory = function(updates)
+    writes = writes + 1
+    recorded, running = Session.messages()[2], updates and updates.running
+  end
+  wiring.setConversationRunning = function() writes = writes + 1 end
+  wiring.onTurnSettled = function()
+    Session.activate({ id = "after-settle", messages = {} }, "/other")
+  end
+  turn.configure(wiring)
+  callbacks.onDone("belongs to original", false)
+  assert(writes == 1 and recorded == original[2] and running == false)
+  assert(#Session.messages() == 0 and original[2].content == "belongs to original")
+  turn.configure(options(nil))
+end
+print("PASS completion commits to its owner before settlement changes the active conversation")
 
 turn.invalidate()
 Session.activate({ id = "preparing", messages = { { role = "user", content = "prepare" } } }, "/proj")
@@ -120,6 +157,17 @@ old.onChunk("stale")
 old.onDone("stale", false)
 assert(#Session.messages() == 1 and Session.messages()[1].content == "other")
 print("PASS session change rejects callbacks without waiting for generation")
+
+reset(nil)
+old = callbacks
+Session.activate({ id = "rebound", messages = { { role = "user", content = "other" } } }, "/proj")
+turn.sendRaw(Session.messages(), false)
+current = turn.activeStream().id
+old.onDone("previous session", false)
+assert(turn.isActive() and turn.activeStream().id == current and #Session.messages() == 1)
+callbacks.onDone("rebound response", false)
+assert(Session.messages()[2].content == "rebound response")
+print("PASS a new request in another session cannot revive an old callback in the same generation")
 
 reset(function(snapshot)
   if snapshot then published[#published + 1] = snapshot.text end
@@ -506,9 +554,9 @@ callbacks.onChunk("partial native response")
 turn.requestStop()
 assert(requestCancellations == 1)
 callbacks.onDone("late answer", false)
-assert(#Session.messages() == 1)
+assert(#Session.messages() == 2 and Session.messages()[2].content == "partial native response")
 callbacks.onError("cancelled")
-assert(Session.messages()[2].continuation_state == "stopped")
+assert(#Session.messages() == 2 and Session.messages()[2].continuation_state == "stopped")
 
 local stoppedSummary
 local saves, applied = 0, nil
@@ -692,4 +740,22 @@ do
     and history[10].content == res.string.ai_tool_skipped_repeated_failure)
   print("PASS MCP duplicate failures ignore formatting and object key order, preserve wire arguments, and close the batch")
 end
+do
+  reset(nil)
+  agent.classifyParallelBatch = function() return nil end
+  local dispatched, original = 0, callbacks
+  agent.executeToolAsync = function(_, _, done)
+    dispatched = dispatched + 1
+    done("check remote state", false, nil, { resultUnconfirmed = true })
+    done("late answer", true)
+  end
+  callbacks.onToolCalls({ { id = "remote", name = "mcp__demo__tool", arguments = "{}" },
+    { id = "dependent", name = "create_file", arguments = "{}" } }, "")
+  local history = Session.messages()
+  assert(dispatched == 1 and not turn.isActive() and callbacks == original)
+  assert(#history == 4 and history[3].content == "check remote state" and history[3].tool_state == "unconfirmed")
+  assert(history[4].tool_call_id == "dependent" and history[4].tool_state == "not_run")
+  assert(history[4].continuation_state == "stopped")
+end
+print("PASS unknown remote outcome stops dependent calls without model continuation")
 print("ALL-PASS")

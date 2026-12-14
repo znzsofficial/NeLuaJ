@@ -40,10 +40,12 @@ function M.create(http, protocol, nextRequestId, clock)
     local info = { httpStatus = code, receivedAt = receivedAt }
     if not code or code < 200 or code >= 300 then
       local read, raw = pcall(function() return response.body() end)
-      local rejection = read and protocol.decodeResponse(raw, payload.id, true)
+      local rejection, resultSeen
+      if read then rejection, resultSeen = protocol.decodeResponse(raw, payload.id) end
       -- A session-bearing 404 expires the session even when the server sends
       -- a JSON-RPC error. A contradictory success result must not be replayed.
-      if code == 404 and session and (not rejection or rejection.error) then
+      if code == 404 and session then
+        if not read or resultSeen then return nil, "MCP_HTTP_ERROR", info end
         return nil, "MCP_SESSION_EXPIRED", info
       end
       if rejection and rejection.error then return rejection, nil, info end

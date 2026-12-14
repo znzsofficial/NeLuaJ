@@ -568,6 +568,7 @@ function _M.buildCompressedApiMessages(history, onResult, force, options)
   local sent, stream = pcall(sendStream, input.messages, {
     disableTools = true,
     requestSnapshot = summaryOptions.requestSnapshot,
+    validateRequest = options.isScopeCurrent,
     modelOverride = summaryOptions.modelOverride,
     maxTokens = maxTokens,
     onPrepared = summaryOptions.onPrepared,

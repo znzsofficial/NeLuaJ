@@ -1,7 +1,7 @@
 local bindClass = luajava.bindClass
 local WebViewClient = bindClass "android.webkit.WebViewClient"
 local Screen = require "app.screen"
-local views = Screen.show("res.layout.main")
+local views = Screen.show(require "res.layout.main")
 local web = views.web
 local settings = web.getSettings()
 settings.setJavaScriptEnabled(true)

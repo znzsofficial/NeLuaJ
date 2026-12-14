@@ -6,10 +6,10 @@
 Run `main.lua` in NeLuaJ+, then package/install the APK including the `web/` directory.
 
 ## 文件 / Files
-- `main.lua`: opens the native layout with `Screen.show("res.layout.main")`, then inlines bundled CSS and JavaScript into the HTML and loads it with `loadDataWithBaseURL`. JavaScript runs only inside WebView; there is **no `addJavascriptInterface` native bridge**. If you rename the CSS or JavaScript file, update the replacement patterns too.
+- `main.lua`: opens the native layout with `Screen.show(require "res.layout.main")`, then inlines bundled CSS and JavaScript into the HTML and loads it with `loadDataWithBaseURL`. JavaScript runs only inside WebView; there is **no `addJavascriptInterface` native bridge**. If you rename the CSS or JavaScript file, update the replacement patterns too.
 - `web/index.html`: page structure and content (English teaching sample); `web/style.css`: light/dark colors and responsive layout; `web/app.js`: bounded counter and reset. You can also serve `web/` with a local development server to preview it in a desktop browser.
-- `res/layout/main.lua`: native status text and WebView. The included `app/screen.lua` uses `res.string.app_title` by default. Native translations are in `res/string/{init,zh,en}.lua`; localize the HTML copy directly.
-- `init.lua`: name, package, version, theme and permissions. Rename both `app_name` and `app_title` for a consistent label. Native colors follow the theme; web colors are CSS tokens and follow system light/dark preference, not Android dynamic accent colors.
+- `res/layout/main.lua`: native status text and WebView. Native translations are in `res/string/{init,zh}.lua`; localize the HTML copy directly.
+- `init.lua`: name, package, version, theme and permissions. The title follows `app_name`. Native colors follow the theme; web colors are CSS tokens and follow system light/dark preference, not Android dynamic accent colors.
 
 ## 权限与数据 / Permissions & data
 默认无权限，禁止网络加载、WebView 文件/content 访问与跨文件源访问；Lua 只读取项目自带的三个文件。DOM storage 关闭。计数只保存在网页内存，重新加载归零。点击页内链接后，系统返回先走网页历史，历史为空时结束 Activity。

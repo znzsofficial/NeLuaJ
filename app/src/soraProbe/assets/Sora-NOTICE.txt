@@ -1,0 +1,10 @@
+sora-editor (editor 0.24.7)
+Copyright (C) 2020-2024 Rosemoe
+GNU Lesser General Public License version 2.1 or later. See Sora-LICENSE.txt.
+Upstream: https://github.com/Rosemoe/sora-editor
+Unmodified library source: https://repo.maven.apache.org/maven2/io/github/rosemoe/editor/0.24.7/editor-0.24.7-sources.jar
+The library is provided without warranty. The IDE uses the unmodified editor artifact. NeLuaJ+ adapters are separate.
+IDE and IDE-based APKs: see res/raw/sora_license.txt for the license.
+To replace the library, change editorCore in app/build.gradle.kts and rebuild
+the IDE from the corresponding NeLuaJ+ sources. Rebuild IDE-based exports
+with that IDE as their base. Keep the notices with redistributed copies.

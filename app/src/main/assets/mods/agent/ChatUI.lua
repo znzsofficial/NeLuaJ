@@ -1691,7 +1691,7 @@ function _M.show(startDraft)
     views.btnStop.onClick = function()
       if not AgentTurn.isActive() then return end
       views.btnStop.setEnabled(false)
-      -- Keep this generation alive until the cancel callback stores partial text.
+      -- The turn saves the partial response before cancelling its transport.
       AgentTurn.requestStop()
     end
   end

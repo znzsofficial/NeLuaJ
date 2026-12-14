@@ -200,6 +200,7 @@ local current, buffer, saves, closes = activePath, "user input", 0, {}
 mLuaEditor = { getText = function() return { toString = function() return buffer end } end }
 EditorUtil = {
     currentFile = function() return current end,
+    bufferText = function() return buffer end,
     save = function(_, _, _, token)
         assert(held and token == "editor-token", "save and cut must share the same writer token")
         saves = saves + 1
@@ -348,6 +349,28 @@ end
 assert(table.concat(opened, ",") == "/dest/A.java,/dest/B.JAVA")
 assert(table.concat(external, ",") == "/dest/C.class,/dest/D.jar")
 assert(drawerCloses == 2, "only successful source opens close the drawer")
+do
+    local original = listed
+    listed = { "/dest/a.TS", "/dest/b.CPP", "/dest/c.markdown", "/dest/d.jsonc", "/dest/e.svg", "/dest/f.bin" }
+    local function actions(entries)
+        local result = {}
+        for _, item in ipairs(entries.read("/dest", nil, "/dest", nil, "")) do
+            result[#result + 1] = item.openAction
+        end
+        return table.concat(result, ",")
+    end
+    local name = "activities.main.FileBrowserEntries"
+    local ordinary = require(name)
+    assert(actions(ordinary) == "external,external,external,external,image,external")
+    package.loaded[name] = nil
+    activity.getPackageName = function() return "github.znzsofficial.neluaj" end
+    assert(actions(require(name)) == "editor,editor,editor,editor,image,external")
+    package.loaded[name] = nil
+    activity.getPackageName = function() return "github.znzsofficial.neluaj.ideprobe.workbench" end
+    assert(actions(require(name)) == "editor,editor,editor,editor,image,external")
+    package.loaded[name], activity.getPackageName, listed = ordinary, nil, original
+    print("PASS extra source extensions open in the IDE and workbench")
+end
 scanFails = true
 browser.update()
 assert(fileListStatusBar.visibility == 0 and fileListStatus.label == "Couldn't open folder"

@@ -1,4 +1,3 @@
-app_title = {{appNameLua}}
 blank_message = "Your next idea starts here."
 form_title = "Make a greeting"
 form_description = "Enter your name, then create a greeting. Nothing is sent or saved."
@@ -21,6 +20,7 @@ delete_task = "Delete task: "
 saved = "Saved on this device."
 save_failed = "Could not save. Check device storage and try again."
 load_failed = "Could not read saved data. Existing data has not been replaced."
+retry_load = "Try again"
 navigation_title = "Two pages, one project"
 navigation_description = "Send a message to the detail page. Use Back to return here."
 message_hint = "Message for the detail page"

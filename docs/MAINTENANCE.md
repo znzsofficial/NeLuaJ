@@ -11,6 +11,23 @@
 - 不撤销其他人的未提交改动；共享 checkout 的 Gradle 命令串行运行。下列命令是维护配方，不代表已在本次变更中全部运行。
 - 构建转入后台或会话重连后，等原命令退出再启动下一次。若重叠构建导致 Kotlin 报 `Storage is already registered` 或 `Storage corrupted`，没有其他构建写入时，用 `--no-daemon -Pkotlin.incremental=false -Pkotlin.compiler.execution.strategy=in-process` 单次重跑所需任务，无需改项目配置。
 
+## 编辑器按改动范围验证
+
+按[开发批次](./DEVELOPMENT_ROADMAP.md#p1-编辑器开发批次)合并验证。先看工作区差异和上次记录，选覆盖改动路径的最小集合。跨层改动合并相关检查，同一套件在同一修订上只跑一次。修复失败后重跑失败项和受影响的关联项。
+
+| 变更 | 开发时 | 何时扩大验证 |
+|---|---|---|
+| 只改文档、计划、链接 | 文档清单和差异检查 | 不构建、不启动设备 |
+| 词法、作用域、位置映射、诊断规则 | 先写正反例，按受影响类筛选 JVM 测试。Sora 映射直接用[Debug 测试](../tests/README.md#sora-语言功能) | 变更公共作用域规则时补覆盖定义、引用、补全和调用的相关套件。纯计算变更无需单独发包 |
+| Lua 适配、菜单、回调 | 仓库 LuaJ++ 语法检查与相关行为套件。切换、过期回调和撤销优先用桌面模拟 | 实际手势、输入法、控件渲染或跨层绑定留到本批工作台合测 |
+| 试验工作台交互 | 合并需要设备的变更，默认一次构建 `:app:assembleIdeProbe`，使用[独立工作台开关 `-PideStandaloneWorkbench=true`](../tools/runtime-audit/README.md#sora-工作台试验)。在同一只读 Android 14 会话用工程副本走受影响路径 | 普通包行为也改变时补对应 Debug 验证。仅试验控件变化时不例行重建普通包、Standard 或导出成品 |
+| 保存、冲突、草稿、恢复、跨文件回写 | 立即覆盖失败、过期和重试路径，核对正文与磁盘版本 | 有丢字或覆盖风险时优先做[冲突取证](./HOME_VALIDATION.md#2026-12-13-lambda-作用域与冲突回归)，修复后再推进依赖该路径的工作 |
+| 依赖、源码集、资源打包、清单、运行时或底包边界 | 依影响范围重查依赖图、隔离标记及相关产物 | 新增或升级候选库、改变默认或导出路径时按[产物对照](./IDE_DEPENDENCIES.md#第一批工作)检查受影响的包及导出链 |
+
+测试可按触及的路径选取。分支和表达式看 `LuaQuestionStatementTest`、`LuaConditionalScopeTest`、`LuaBranchScopeTest`，函数与遮蔽看 `LuaLambdaScopeTest`、`LuaShorthandScopeTest`、`LuaScopeTest`。定义、成员与导航看 `LuaDefinitionsTest`、`LuaMembersTest`、`TestModuleCompletion`、`TestDefinitionNavigation`、`TestEditorSession`。改动编译边界时对照 [Standard APK 检查](../tools/runtime-audit/README.md#standard-门禁)。
+
+取证按实际运行的构建记录 APK 文件名、SHA-256、样本和设备条件。同包同路径的已有结果可直接引用，换包后注明哪些结果来自旧包。桌面通过、设备通过、尚未验证分开写。仅在改动涉及相关路径、结果失效或定位失败时复测。共享构建目录和设备任务串行，开发、测试用例编写及只读评审可按文件并行。提交前全量检查和正式发布条件保持原约定。
+
 ## 从项目根目录验证
 
 只改文档、文件名、套件或工具清单时先运行（无需 JDK/设备）：
@@ -27,7 +44,7 @@ Lua 改动使用相关套件；提交前运行当前 runner 自动发现的全�
 .\tests\run_tests.ps1
 ```
 
-需要 JDK（当前构建工具链为 17）；Android 构建还需项目配置要求的 SDK 与依赖。Kotlin/Java/manifest/资源或跨层集成改动，由持有构建目录的维护者串行执行：
+需要 JDK（当前构建工具链为 17）；Android 构建还需项目配置要求的 SDK 与依赖。下方是普通 Debug 的完整验证命令。编辑器日常按[改动范围](#编辑器按改动范围验证)选取任务，由持有构建目录的维护者串行执行。
 
 ```powershell
 .\gradlew.bat :app:compileDebugKotlin :app:testDebugUnitTest :app:mergeDebugAssets

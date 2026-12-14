@@ -1,6 +1,7 @@
 local res = res
 local TabUtil = require "mods.utils.TabUtil"
 local Session = require "mods.editor.EditorSession"
+local Adapter = require "mods.editor.EditorAdapter"
 local Minimap = require "mods.editor.EditorMinimap"
 local Completion = require "mods.editor.EditorCompletion"
 local Selection = require "mods.editor.EditorSelection"
@@ -55,11 +56,17 @@ local function readDraftSlot(slot)
     return decode(text)
 end
 
+local function validDraft(draft)
+    return type(draft) == "table" and type(draft.path) == "string" and draft.path ~= ""
+        and type(draft.text) == "string" and type(draft.created) == "number"
+        and (draft.order == nil or type(draft.order) == "number")
+end
+
 function _M.listDrafts()
     local list = {}
     for slot = 1, 8 do
         local ok, draft = pcall(readDraftSlot, slot)
-        if ok and draft then draft.slot = slot; list[#list + 1] = draft end
+        if ok and validDraft(draft) then draft.slot = slot; list[#list + 1] = draft end
     end
     table.sort(list, function(a, b)
         if a.created ~= b.created then return a.created > b.created end
@@ -71,6 +78,7 @@ end
 function _M.readDraft(slot)
     assert(type(slot) == "number" and slot >= 1 and slot <= 8 and slot % 1 == 0)
     local ok, draft = pcall(readDraftSlot, slot)
+    if ok and draft ~= nil and not validDraft(draft) then return nil, "草稿内容损坏" end
     if ok then return draft end
     return nil, tostring(draft)
 end
@@ -86,13 +94,33 @@ function _M.listExternalDrafts(path)
     return list
 end
 
---- getText() 返回的是文档对象，不是字符串。toString() 才是正文，并且不含内部 EOF。
-local function editorText(editor)
-    local text = editor.getText()
-    if text == nil then return "" end
-    -- Copy the document's text in one pass. Its length excludes the internal EOF.
-    if text.subSequence then return tostring(text.subSequence(0, text.length())) end
-    return tostring(text.toString())
+local boundView, boundEditor
+local function onEdit(text, fromInput)
+    if text ~= nil then _M.refreshBufferState(text) end
+    -- Wait past the next 250 ms tick during sustained typing.
+    Minimap.noteEdit(fromInput and 320 or 60)
+end
+
+function _M.adapter(view)
+    view = view or mLuaEditor
+    local create = view.caretOffset and Adapter.sora or Adapter.luaEditor
+    if view ~= mLuaEditor then return create(view, Session) end
+    if boundView ~= view then
+        if boundEditor then boundEditor.dispose() end
+        boundView, boundEditor = view, create(view, Session, onEdit)
+        boundEditor.listen()
+    end
+    return boundEditor
+end
+
+function _M.releaseAdapter()
+    if boundView and boundView.caretOffset then Selection.clearHints() end
+    if boundEditor then boundEditor.dispose() end
+    boundView, boundEditor = nil, nil
+end
+
+local function editorText(view)
+    return _M.adapter(view).text()
 end
 
 function _M.bufferText()
@@ -106,7 +134,7 @@ function _M.refreshBufferState(text)
     end
 end
 
-local function preserveDraft(target, replacementText)
+local function preserveDraft(target, replacementText, restoringSlot)
     local path, text = Session.current(), editorText(mLuaEditor)
     Session.observeText(text)
     if text == replacementText or (loadedPath == path and text == loadedText) then return true end
@@ -115,10 +143,13 @@ local function preserveDraft(target, replacementText)
         local list, used, slot, order = _M.listDrafts(), {}, nil, 0
         for _, item in ipairs(list) do used[item.slot] = true; order = math.max(order, item.order or 0) end
         for index = 1, 8 do if not used[index] then slot = index; break end end
-        slot = slot or list[#list].slot
+        if not slot then
+            local oldest = list[#list]
+            slot = oldest.slot == restoringSlot and list[#list - 1].slot or oldest.slot
+        end
         local draft = { path = target or path, originalPath = path, text = text, created = os.time(), order = order + 1,
             documentId = Session.identity().documentId, diskVersion = diskVersion,
-            cursor = mLuaEditor.getSelectionEnd() }
+            cursor = _M.adapter().selectionEnd() }
         if testStorage then assert(testStorage.writeDraft(slot, draft)); return end
         assert(LuaFileUtil.replaceText(draftFile(slot), require("json").encode(draft)), "写入或同步草稿失败")
     end)
@@ -130,15 +161,22 @@ function _M.restoreDraft(slot)
     local draft, err = _M.readDraft(slot)
     if not draft then return false, err or "草稿不存在" end
     if Session.current() ~= draft.path then return false, "请先打开草稿对应文件" end
-    local ok, warning = preserveDraft(nil, draft.text)
-    if not ok then return false, warning end
     local latest, readError = observe(draft.path)
     if not latest then return false, readError end
-    loadedPath, loadedText, diskVersion = draft.path, latest.text, latest.version
-    mLuaEditor.setText(draft.text)
-    Session.observeText(draft.text)
+    -- Restoring a draft is a buffer edit, not approval to overwrite a newer file.
+    if loadedPath ~= draft.path or latest.version ~= diskVersion then
+        return false, "磁盘文件已变化，请先重新载入再恢复草稿"
+    end
+    local ok, warning = preserveDraft(nil, draft.text, slot)
+    if not ok then return false, warning end
+    local applied, shown = pcall(function()
+        _M.adapter().loadText(draft.text)
+        return editorText(mLuaEditor)
+    end)
+    if not applied or shown ~= draft.text then return false, "编辑器无法载入草稿" end
     saveFailed = false
     if mLuaEditor.setEdited then mLuaEditor.setEdited(draft.text ~= latest.text) end
+    Session.observeText(draft.text)
     _M.refreshBufferState(draft.text)
     return true
 end
@@ -158,60 +196,95 @@ local function parseSharedColor(data, key, fallback)
     return fallback
 end
 
---- 选中区域切换 --[[ ... ]] 多行注释；无选区时注释当前行
-function _M.toggleBlockComment(editor)
-    if editor == nil then editor = mLuaEditor end
-    local doc = editor.getText()
-    local len = doc.length()
-    if len <= 0 then return false end
-
-    local a = editor.getSelectionStart()
-    local b = editor.getSelectionEnd()
-    if a > b then a, b = b, a end
-    if a < 0 then a = 0 end
-    if b > len then b = len end
-
-    -- 无选区：整行（按 \n 边界）；setSelection(start, length)
-    if a == b then
-        local lineStart = a
-        while lineStart > 0 and doc.charAt(lineStart - 1) ~= 10 do
-            lineStart = lineStart - 1
-        end
-        local lineEnd = b
-        while lineEnd < len and doc.charAt(lineEnd) ~= 10 do
-            lineEnd = lineEnd + 1
-        end
-        a, b = lineStart, lineEnd
-        if a == b then return false end
-        editor.setSelection(a, b - a)
+local function blockComment(selected, style)
+    if style ~= "lua" then
+        local open, close
+        if style == "c" then open, close = "/*", "*/"
+        elseif style == "xml" then open, close = "<!--", "-->"
+        else return end
+        local unwrap = #selected >= #open + #close and selected:sub(1, #open) == open
+            and selected:sub(-#close) == close
+        local body = unwrap and selected:sub(#open + 1, -#close - 1) or selected
+        -- A nested opener may consume the closing delimiter in Kotlin.
+        if style == "c" then
+            if body:find("/*", 1, true) or body:find("*/", 1, true) or body:sub(-1) == "/" then return end
+        elseif body:find("--", 1, true) or body:sub(-1) == "-" then return end
+        return unwrap and body or open .. body .. close
     end
-
-    local selected = tostring(editor.getSelectedText())
-    if selected == "" then return false end
-
-    local JString = bindClass "java.lang.String"
     local out
-    -- 解包：整段为 --[==[...]==]（含 0 个 =）
-    local openEq, body = selected:match("^%-%-%[(=*)%[(.-)%]%1%]$")
-    if openEq ~= nil then
-        out = body
-    else
-        -- 内容含 ]] 时升级等号
-        local n = 0
+    -- Unwrap only a single complete comment, never two adjacent blocks.
+    local openEq = selected:match("^%-%-%[(=*)%[")
+    if openEq then
+        local close = "]" .. openEq .. "]"
+        local first, last = selected:find(close, 5 + #openEq, true)
+        if last == #selected then out = selected:sub(5 + #openEq, first - 1) end
+    end
+    if not out then
+        -- Record conflicting delimiters in one pass. A trailing ] or ]=
+        -- can also close the comment across the new wrapper boundary.
+        local used, pos = {}, 1
         while true do
-            local close = "]" .. string.rep("=", n) .. "]"
-            if not selected:find(close, 1, true) then break end
-            n = n + 1
+            local first, last = selected:find("]=*", pos)
+            if not first then break end
+            if last == #selected or selected:byte(last + 1) == 93 then used[last - first] = true end
+            pos = last + 1
         end
+        local n = 0
+        while used[n] do n = n + 1 end
         local eq = string.rep("=", n)
         out = "--[" .. eq .. "[" .. selected .. "]" .. eq .. "]"
     end
 
-    editor.paste(out)
+    return out
+end
+
+--- 切换选区的块注释，无选区时处理当前行。
+function _M.toggleBlockComment(editor)
+    if editor == nil then editor = mLuaEditor end
+    local sora = editor.caretOffset
+    if sora and (editor ~= mLuaEditor or not Session.current() or editor.hasComposingText()) then return false end
+    local style = sora and editor.blockCommentStyle and tostring(editor.blockCommentStyle()) or "lua"
+    if style == "" then return false end
+    local doc = editor.getText()
+    local len = doc.length()
+    if len <= 0 then return false end
+
+    local adapter = _M.adapter(editor)
+    local a, b = adapter.selection()
+    if a < 0 then a = 0 end
+    if b > len then b = len end
+
+    -- Keep the entire line separator outside a current-line comment.
+    local reverse = sora and a ~= b and adapter.caret() == a
+    if a == b then
+        local function lineBreak(index)
+            local ch = doc.charAt(index)
+            return ch == 10 or ch == 13
+        end
+        while a > 0 and not lineBreak(a - 1) do a = a - 1 end
+        while b < len and not lineBreak(b) do b = b + 1 end
+        if a == b then return false end
+        if not sora then adapter.setSelection(a, b) end
+    end
+
+    local selected = sora and tostring(doc.subSequence(a, b)) or tostring(editor.getSelectedText())
+    if selected == "" then return false end
+
+    local JString = bindClass "java.lang.String"
+    local out = blockComment(selected, style)
+    if not out then return false end
+
     local outLen = JString(out).length()
-    local start = editor.getCaretPosition() - outLen
+    if sora then
+        local snapshot = adapter.snapshot()
+        local anchor, active = a, a + outLen
+        if reverse then anchor, active = active, anchor end
+        return adapter.replace(snapshot, snapshot.text, a, b - a, out, anchor, active)
+    end
+    editor.paste(out)
+    local start = adapter.caret() - outLen
     if start < 0 then start = 0 end
-    editor.setSelection(start, outLen)
+    adapter.setSelection(start, start + outLen)
     return true
 end
 
@@ -245,13 +318,22 @@ function _M.currentFile()
     return Session.current() or ""
 end
 
+local function bindLanguage(path)
+    if mLuaEditor and mLuaEditor.setSourcePath then
+        Selection.clearHints()
+        mLuaEditor.setSourcePath(path or "", res.string.compile_error_line)
+    end
+end
+
 local function commitFile(path)
     Session.setCurrent(path)
+    bindLanguage(path)
     PathManager.updateFile(path)
 end
 
 local function clearFile()
     Session.setCurrent(nil)
+    bindLanguage(nil)
     PathManager.updateFile("")
 end
 
@@ -295,7 +377,7 @@ end
 --- 把已经读到的文本载入编辑器。失败时不改当前文件。
 local function bindFile(path, text, version)
     if text == nil then return false end
-    mLuaEditor.setText(text)
+    _M.adapter().loadText(text)
     commitFile(path)
     loadedPath, loadedText = path, text
     diskVersion = version
@@ -316,7 +398,7 @@ function _M.enterEmptyState()
     saveFailed = false
     clearFile()
     if mLuaEditor then
-        mLuaEditor.setText("")
+        _M.adapter().loadText("")
         mLuaEditor.setVisibility(4)
         mLuaEditor.clearFocus()
     end
@@ -371,8 +453,7 @@ local function initTab()
 end
 
 function _M.setSelection(i, editor)
-    editor = editor or mLuaEditor
-    editor.setSelection(i)
+    _M.adapter(editor).setSelection(i)
 end
 
 local function backupPrevious(path, disk)
@@ -412,7 +493,7 @@ local function committedVersion(result, path)
 end
 
 local function rememberPosition(path, editor)
-    local selectionEnd = editor.getSelectionEnd()
+    local selectionEnd = _M.adapter(editor).selectionEnd()
     Session.setCursor(path, selectionEnd)
     this.setSharedData("lastFile", path)
     this.setSharedData("lastSelect", selectionEnd)
@@ -449,6 +530,13 @@ function _M.save(path, str, editor, token)
     if loadedPath ~= path or not diskVersion then return failedSave("missing_baseline") end
     local result, reason = writeText(path, str, diskVersion, token)
     if not result then return failedSave(reason) end
+    if result.outcome == "partial" then
+        -- Keep reporting the late error, but allow a retry against our own
+        -- published bytes. Never adopt a subsequent writer's version.
+        local actual = observe(path)
+        if actual and actual.text == str then loadedText, diskVersion = str, actual.version end
+        return failedSave(result.error or "save_rejected")
+    end
     if result.outcome ~= "committed" and result.outcome ~= "unchanged" then
         return failedSave(result.error or "save_rejected")
     end
@@ -468,45 +556,8 @@ end
 
 --- Apply a validated UTF-16 range to the same live document in one undo batch.
 function _M.replaceBufferRange(binding, original, start, length, replacement, caret)
-    if not mLuaEditor or not Session.isBinding(binding) then return false, "stale" end
-    local current = _M.bufferText()
-    if current ~= original or Session.observeText(current) ~= binding.bufferRevision then return false, "stale" end
-    local document = mLuaEditor.getText()
-    local size = document.length()
-    if start < 0 or length < 0 or start % 1 ~= 0 or length % 1 ~= 0 or start + length > size then
-        return false, "range"
-    end
-    local selected = tostring(document.subSequence(start, length))
-    if selected ~= replacement then
-        -- The native undo stack can merge adjacent timed deletes across batches.
-        -- A separate timestamp keeps this edit apart from preceding and subsequent typing.
-        local isolated = luajava.bindClass("java.lang.Long").MIN_VALUE
-        local chars = luajava.newInstance("java.lang.String", replacement).toCharArray()
-        mLuaEditor.selectText(false)
-        mLuaEditor.moveCaret(start) -- finish IME composition before changing document length
-        if not Session.isBinding(binding) or _M.bufferText() ~= original then return false, "stale" end
-        if document.isBatchEdit() then document.endBatchEdit() end
-        document.beginBatchEdit()
-        local ok = pcall(function()
-            if length > 0 then document.deleteAt(start, length, isolated) end
-            if replacement ~= "" then document.insertBefore(chars, start, isolated) end
-        end)
-        document.endBatchEdit()
-        if not ok then
-            if _M.bufferText() ~= original then mLuaEditor.undo() end
-            return false, "editor"
-        end
-        mLuaEditor.setEdited(true)
-        mLuaEditor.respan()
-        mLuaEditor.invalidate()
-        current = _M.bufferText()
-        Session.observeText(current)
-        _M.refreshBufferState(current)
-        Minimap.noteEdit()
-    end
-    mLuaEditor.selectText(false)
-    mLuaEditor.moveCaret(math.min(caret, mLuaEditor.getText().length()))
-    return true
+    if not mLuaEditor then return false, "stale" end
+    return _M.adapter().replace(binding, original, start, length, replacement, caret)
 end
 
 function _M.captureLayoutEdit()
@@ -515,7 +566,7 @@ function _M.captureLayoutEdit()
     local text = editorText(mLuaEditor)
     if text ~= loadedText then return nil end
     local snapshot = Session.identity(text)
-    snapshot.text, snapshot.diskVersion, snapshot.cursor = text, diskVersion, mLuaEditor.getSelectionEnd()
+    snapshot.text, snapshot.diskVersion, snapshot.cursor = text, diskVersion, _M.adapter().selectionEnd()
     return snapshot
 end
 
@@ -588,7 +639,7 @@ function _M.applyLayoutEdit(snapshot, version, text)
     end
 
     -- The candidate is not the editor buffer yet. A rejected write must leave its revision alone.
-    local cursor = editor.getSelectionEnd()
+    local cursor = _M.adapter(editor).selectionEnd()
     local result = writeText(path, text, version)
     if not result then return false, "save_failed" end
     local publishedVersion
@@ -613,18 +664,7 @@ function _M.applyLayoutEdit(snapshot, version, text)
     -- replaceText is one undo batch in LuaEditor. Keep the caret and the tab.
     local ok, refreshed = pcall(function()
         if layoutEditor(snapshot, version) ~= editor then return false end
-        pcall(function()
-            -- The editor's range replacement first deletes any active selection.
-            editor.selectText(false)
-            editor.replaceText(0, editor.getText().length(), text)
-        end)
-        local shown = editorText(editor)
-        if shown == before then
-            editor.setText(text)
-            shown = editorText(editor)
-        end
-        Session.observeText(shown)
-        return shown == text
+        return _M.adapter(editor).applyCommitted(before, text)
     end)
     if not ok or not refreshed then
         -- Keep a stale save baseline if the editor failed to adopt the committed source.
@@ -634,7 +674,7 @@ function _M.applyLayoutEdit(snapshot, version, text)
     loadedText, diskVersion = text, actual.version
     saveFailed = false
     _M.refreshBufferState(text)
-    pcall(function() editor.setSelection(math.min(cursor, editor.getText().length())) end)
+    pcall(function() _M.setSelection(cursor, editor) end)
     if result.outcome ~= "unchanged" then pcall(rememberPosition, path, editor) end
     return true
 end
@@ -656,9 +696,9 @@ function _M.refreshCleanInit()
         _M.refreshBufferState(text)
         return true
     end
-    local cursor = mLuaEditor.getSelectionEnd()
+    local cursor = _M.adapter().selectionEnd()
     if not bindFile(path, text, version) then return false end
-    mLuaEditor.setSelection(math.min(cursor, mLuaEditor.getText().length()))
+    _M.setSelection(cursor)
     return true
 end
 
@@ -672,8 +712,9 @@ function _M.prepareExternalWrite(path, token)
     if saved ~= true and saved ~= "same" then
         error("当前编辑器内容无法保存或与磁盘冲突，AI 写入未执行")
     end
-    local snapshot = Session.identity(editorText(mLuaEditor))
-    snapshot.text, snapshot.cursor, snapshot.diskVersion = editorText(mLuaEditor), mLuaEditor.getSelectionEnd(), diskVersion
+    local text = _M.bufferText()
+    local snapshot = Session.identity(text)
+    snapshot.text, snapshot.cursor, snapshot.diskVersion = text, _M.adapter().selectionEnd(), diskVersion
     return snapshot
 end
 
@@ -714,7 +755,7 @@ function _M.finishExternalWrite(snapshot, target, force, expectedVersion)
     end
     local selected, err = quietSelect(TabUtil.Table[target] and TabUtil.Table[target].obj)
     if not selected then return false, tostring(err) end
-    pcall(function() mLuaEditor.setSelection(snapshot.cursor or 0) end)
+    pcall(function() _M.setSelection(snapshot.cursor or 0) end)
     return true
 end
 
@@ -766,7 +807,7 @@ function _M.captureRecovery(effects)
     local current = Session.current()
     if current and current ~= "" then
         snapshot.editor = Session.identity(editorText(mLuaEditor))
-        snapshot.editor.cursor = mLuaEditor.getSelectionEnd()
+        snapshot.editor.cursor = _M.adapter().selectionEnd()
     end
     return snapshot
 end
@@ -864,9 +905,9 @@ function _M.finishFileOperation(snapshot, effects)
         local currentSnapshot = snapshot.editor
         if not Session.isBinding(currentSnapshot) then
             currentSnapshot = Session.identity(editorText(mLuaEditor))
-            currentSnapshot.cursor = mLuaEditor.getSelectionEnd()
+            currentSnapshot.cursor = _M.adapter().selectionEnd()
         end
-        local expectedVersion = snapshot.recovery and publication.afterKind == "file" and publication.afterVersion or nil
+        local expectedVersion = publication.afterKind == "file" and publication.afterVersion or nil
         local refreshed, reason = _M.finishExternalWrite(currentSnapshot, target, true, expectedVersion)
         if not refreshed then return false, withRecoveryWarning(reason) end
     end
@@ -900,6 +941,35 @@ function _M.applyEditorPrefs(editor)
     editor = editor or mLuaEditor
     if not editor then return false end
     local data = this.sharedData
+
+    if editor.caretOffset then
+        local theme = this.themeUtil
+        local primary = theme.getColorPrimary()
+        local caret = primary
+        if isSharedTruthy(this.getSharedData("editor_custom_caret", false)) then
+            local key = this.isNightMode() and "Caret_Dark" or "Caret_Light"
+            caret = parseSharedColor(data, key, primary)
+        end
+        editor.applyWorkbenchColors(theme.getColorBackground(), theme.getColorOnSurface(),
+            theme.getColorOnSurfaceVariant(), primary, caret)
+        local dark = this.isNightMode and this.isNightMode()
+        local function ink(key, light, night)
+            return parseSharedColor(data, key, Color.parseColor(dark and night or light))
+        end
+        editor.applyLuaColors(ink("KeyWord", "#923271", "#F2ACDD"),
+            ink("String", "#226444", "#9CD6AC"), ink("Comment", "#62717C", "#A6B6BF"),
+            ink("UserWord", "#90500B", "#FFBC77"), ink("BaseWord", "#205BA4", "#A2C6FF"),
+            theme.getColorOnSurfaceVariant())
+        editor.applyNameColors(ink("Global", "#86520D", "#F3C17C"),
+            ink("Local", "#145F71", "#8FD4E4"), ink("Upval", "#68409B", "#CFB2FA"))
+        editor.setWordwrap(isSharedTruthy(this.getSharedData("editor_word_wrap", false)))
+        editor.setShowWhitespace(isSharedTruthy(this.getSharedData("editor_show_whitespace", false)))
+        local spaces = tonumber(this.getSharedData("editor_tab_spaces", 4)) or 4
+        editor.setTabWidth(math.max(1, math.min(16, math.floor(spaces + 0.5))))
+        Selection.applySoraComment(editor, _M.toggleBlockComment)
+        Minimap.refresh(false)
+        return true
+    end
 
     editor.basewordColor = parseSharedColor(data, "BaseWord", Color.argb(255, 0x44, 0x77, 0xe0))
     editor.keywordColor = parseSharedColor(data, "KeyWord", Color.argb(255, 0xb4, 0x00, 0x2d))
@@ -954,11 +1024,26 @@ end
 function _M.init()
     Selection.init()
     initTab()
+    _M.initControl()
+    _M.adapter()
+end
+
+function _M.refreshSelection()
+    Selection.javaClassAnalyse(mLuaEditor, mLuaEditor.isSelectText())
+end
+
+function _M.initControl()
     _M.applyEditorPrefs(mLuaEditor)
-    mLuaEditor.setTypeface(res.font.code)
+    if mLuaEditor.caretOffset then
+        mLuaEditor.setTypefaceText(res.font.code)
+        bindLanguage(Session.current())
+        Completion.install(mLuaEditor.wordList(), true)
+    else
+        mLuaEditor.setTypeface(res.font.code)
+        Completion.install(mLuaEditor)
+    end
+    Selection.install(mLuaEditor, _M.toggleBlockComment)
     Minimap.refresh(true)
-    Selection.install(mLuaEditor, function(view) return _M.toggleBlockComment(view) end)
-    Completion.install(mLuaEditor)
 end
 
 local function savedEnough(result)
@@ -1008,7 +1093,7 @@ function _M.load(path, expectedVersion)
     quietSelect(TabUtil.Table[path] and TabUtil.Table[path].obj)
     local cursor = Session.cursor(path)
     if type(cursor) == "number" then
-        mLuaEditor.setSelection(cursor)
+        _M.setSelection(cursor)
     end
     Session.remember(path)
     _M.fromRecy = false

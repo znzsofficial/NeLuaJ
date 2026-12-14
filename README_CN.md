@@ -16,7 +16,26 @@
 
 **NeLuaJ+** 是一个在手机上用 Lua 构建 Android 应用的 IDE，并把 AI 编码代理内建进了开发流程。用 Lua 表声明式写界面、在设备上直接运行，还有一个面向当前工程的智能体，能随你一起读写、打补丁、搜索、运行乃至打包代码。
 
+## NeLuaJ+ 76
+
+[更新日志](./CHANGELOG.md) · [发版说明](./docs/RELEASE_NOTES.md) · [Builder 1.3.4](https://github.com/znzsofficial/NeLuaJ-Builder)
+
+| 安装包 | 适用场景 |
+|---|---|
+| NeLuaJ+ 本体 | 在 Android 上编写、运行工程。默认使用 Sora，可在「代码 → 切换 · LuaEditor」回退。 |
+| Builder | 将工程打包为签名 APK，默认使用已安装的本体作为底包。 |
+| Standard Runtime（可选） | 在打包设备上安装，在「Builder → 打包选项 → 底包」中选择。此底包排除了 Sora、Agent 和 MCP 实现。 |
+
+两种底包均要求 API 26 或更高版本。导出的应用可以独立运行。切换编辑器不会移除默认底包中的 IDE 类，详见[底包对照](./docs/RUNTIME_INVENTORY.md#签名版-76-的底包边界)。
+
 ## ✨ 核心亮点
+
+### 编辑与导航
+
+- 从 `require` 或模块成员跳转到定义、查找跨文件引用，再返回原光标位置。
+- 在光标旁查看 Lua 模块成员、Java 导入路径、字段、方法和重载参数。点按波浪线查看诊断详情。
+- 支持常见源码和配置文件高亮。切换编辑器前自动保存，切换成功后清空撤销历史，保存冲突时保留原编辑器。
+- 静态分析使用未保存正文和项目内的有限文件读取。遇到动态路径或有歧义的赋值时可能没有结果。
 
 ### 🤖 内建 AI 代理（`mods/agent`）
 
@@ -71,11 +90,12 @@ end
 
 ## 🛠️ 快速开始
 
-使用 JDK 17 和仓库内 Gradle wrapper。当前源码以 Android SDK 37 编译、target API 33，设备最低支持 API 26，三者含义不同；Android Studio 需兼容仓库锁定的插件版本。环境、验证、版本号与签名边界见[构建说明](./docs/BUILDING.md)。
+使用 JDK 17 和仓库内 Gradle wrapper。当前源码以 Android SDK 37.2 编译、target API 33，设备最低支持 API 26，三者含义不同；Android Studio 需兼容仓库锁定的插件版本。环境、验证、版本号与签名边界见[构建说明](./docs/BUILDING.md)。
 
 ```bash
 git clone https://github.com/znzsofficial/NeLuaJ.git
 cd NeLuaJ
+chmod +x gradlew
 ./gradlew :app:assembleDebug
 ```
 
@@ -125,7 +145,7 @@ Lua 运行时保留了熟悉的声明式开发体验——`loadlayout`、`luajav
 
 ## 📄 许可证
 
-本项目基于 [Apache License 2.0](LICENSE) 开源。
+本项目基于 [Apache License 2.0](LICENSE) 开源。Sora Editor 0.24.7 采用 [LGPL 2.1 或后续版本](./app/src/soraProbe/assets/Sora-LICENSE.txt)。本体及使用本体底包的成品参见[源码和替换说明](./app/src/soraProbe/assets/Sora-NOTICE.txt)。
 
 ---
 **注**：项目处于活跃开发中，API 可能随版本变化；请以源码与上述文档为准。

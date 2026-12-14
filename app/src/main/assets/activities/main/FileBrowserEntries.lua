@@ -26,6 +26,13 @@ local typesByAction = {
         mp4 = "file_video", m3u8 = "file_video", avi = "file_video", mkv = "file_video",
     },
 }
+-- Keep SVG preview and external binary handlers when exposing source files.
+local packageName = activity and activity.getPackageName and activity.getPackageName()
+if packageName == "github.znzsofficial.neluaj" or packageName == "github.znzsofficial.neluaj.ideprobe.workbench" then
+    local editor = typesByAction.editor
+    for _, ext in ipairs({ "htm", "groovy", "ts", "c", "h", "cpp", "hpp" }) do editor[ext] = "file_code" end
+    editor.jsonc, editor.markdown = "file_json", "file_text"
+end
 local fileTypes = {}
 for action, extensions in pairs(typesByAction) do
     for extension, icon in pairs(extensions) do

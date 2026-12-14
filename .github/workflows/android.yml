@@ -20,6 +20,9 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
+      - name: Install Android SDK Platform 37.2
+        run: sdkmanager "platforms;android-37.2"
+
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
@@ -36,7 +39,10 @@ jobs:
         run: ./tests/run_tests.ps1
 
       - name: Verify runtime JAR takeover, run JVM tests and build APKs
-        run: ./gradlew --no-daemon :app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease
+        run: ./gradlew --no-daemon :app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug :app:assembleStandard :app:assembleRelease
+
+      - name: Verify IDE and Standard APK boundaries
+        run: python3 -B tools/runtime-audit/check_standard.py --analyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
 
       - name: Upload JVM test reports
         if: always()

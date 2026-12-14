@@ -73,7 +73,8 @@ activity = { setTitle = function() end, getSupportActionBar = function() return 
 this = { setSharedData = function() end }
 mLuaEditor = {
   setText = function(text) buffer = text end,
-  getText = function() return { toString = function() return buffer end } end,
+  getText = function() return { toString = function() return buffer end,
+    length = function() return java.newInstance("java.lang.String", buffer).length() end } end,
   setVisibility = function() end,
   clearFocus = function() end,
   getSelectionEnd = function() return 2 end,
@@ -142,6 +143,25 @@ assert(buffer == "second AI update" and editor.save() == "same", "forced refresh
 local savedDrafts = editor.listExternalDrafts("/project/a.lua")
 assert(#savedDrafts == 1 and editor.readDraft(savedDrafts[1].id).text == "manual during AI")
 buffer = "new input before draft restore"
+do
+  local path, writes = "/project/a.lua", draftWrites
+  drafts[8] = {path = path, created = "broken", text = false}
+  assert(#editor.listExternalDrafts(path) == 1 and not editor.restoreExternalDraft(8))
+  drafts[8] = nil
+  disk[path] = "unseen external version"
+  assert(not editor.restoreExternalDraft(savedDrafts[1].id))
+  assert(buffer == "new input before draft restore" and draftWrites == writes)
+  assert(not editor.save() and disk[path] == "unseen external version", "restore must not accept an unseen save baseline")
+  disk[path] = "second AI update"
+  local originalDrafts, setText = drafts, mLuaEditor.setText
+  drafts = {}
+  for slot = 1, 8 do drafts[slot] = {path = path, text = "draft " .. slot, created = slot} end
+  mLuaEditor.setText = function() error("editor unavailable") end
+  assert(not editor.restoreExternalDraft(1) and buffer == "new input before draft restore")
+  assert(editor.readDraft(1).text == "draft 1" and editor.readDraft(2).text == buffer,
+    "a failed restore from a full ring must leave both the requested draft and current input recoverable")
+  drafts, mLuaEditor.setText = originalDrafts, setText
+end
 assert(editor.restoreExternalDraft(savedDrafts[1].id) and buffer == "manual during AI")
 local protected = false
 for _, draft in ipairs(editor.listExternalDrafts("/project/a.lua")) do
@@ -149,6 +169,14 @@ for _, draft in ipairs(editor.listExternalDrafts("/project/a.lua")) do
 end
 assert(protected, "restoring a draft must protect the current buffer")
 assert(editor.save() == true)
+buffer, writeFault = "save reached disk before error", "late_error"
+assert(editor.save() == false and disk["/project/a.lua"] == buffer)
+writeFault = nil
+assert(editor.captureLayoutEdit().text == buffer, "the verified disk baseline must track the published text")
+buffer = "manual during AI"
+assert(not editor.captureLayoutEdit(), "undo after a late error leaves a dirty buffer")
+buffer = "save reached disk before error"
+assert(editor.save() == "same", "a verified late publication must not conflict with its own retry")
 snapshot = editor.prepareExternalWrite("/project/a.lua", "shared-lock")
 assert(lastToken == "shared-lock")
 buffer, disk["/project/a.lua"], failDraft = "draft failing", "second AI update", true
@@ -203,6 +231,20 @@ assert(session.current() == nil and buffer == "" and not tabs.Table["/project/a.
 print("PASS parent-directory rename maps editor and tabs; deletion clears them without recreating files")
 disk["/project/a.lua"], disk["/project/b.lua"] = "A", "B"
 editor.load("/project/a.lua")
+do
+  local a, b = "/project/a.lua", "/project/b.lua"
+  buffer, disk[a] = "manual", "external"
+  local opened, failure = editor.load(b, "B")
+  assert(not opened and failure == "save_failed" and session.current() == a)
+  assert(buffer == "manual" and disk[a] == "external")
+  disk[a], disk[b] = "A", "changed after lookup"
+  assert(not editor.load(b, "B") and session.current() == a and buffer == "manual")
+  disk[b] = nil
+  assert(not editor.load(b, "B") and session.current() == a and buffer == "manual")
+  disk[b], buffer = "B", "A"
+  assert(editor.load(b, "B") and buffer == "B")
+  assert(editor.load(a) and buffer == "A")
+end
 local cursor, selected = 4, nil
 mLuaEditor.getSelectionEnd = function() return cursor end
 mLuaEditor.setSelection = function(value) selected = value end
@@ -215,8 +257,13 @@ cursor = 19
 buffer = "manual on new A binding"
 disk["/project/a.lua"] = "AI on A"
 local writeEffects = {outcome="committed", changes={{kind="write",path="/project/a.lua",afterKind="file"}}}
+writeEffects.changes[1].afterVersion = "superseded AI update"
+assert(not editor.finishFileOperation(operation, writeEffects))
+assert(buffer == "manual on new A binding" and disk["/project/a.lua"] == "AI on A")
+writeEffects.changes[1].afterVersion = "AI on A"
 assert(editor.finishFileOperation(operation, writeEffects))
-assert(buffer == "AI on A" and selected == 19, "new binding must not reuse old cursor")
+writeEffects.changes[1].afterVersion = nil
+assert(buffer == "AI on A" and selected == 7, "clamp new binding cursor to the shortened document, never reuse the old cursor")
 local foundNewDraft = false
 for _, draft in ipairs(editor.listExternalDrafts("/project/a.lua")) do
   if draft.text == "manual on new A binding" then foundNewDraft = true end

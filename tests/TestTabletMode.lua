@@ -167,10 +167,20 @@ do
   mLuaEditor.lp.setMarginEnd = function(value) margin = value end
   mCodeMinimap.lp.width = 52
   mCodeMinimap.configure = function(value) config = value end
-  for _, method in ipairs({ "setScale", "setScaleListener", "attachToEditor", "detachEditor",
+  for _, method in ipairs({ "setScale", "setScaleListener",
       "scheduleCodeRefresh", "syncVisibleRangeFromEditor" }) do
     mCodeMinimap[method] = function() end
   end
+  local oldEditor, viewport, binding, changes = mLuaEditor, {}, nil, 0
+  mCodeMinimap.attachToEditor = function(editor)
+    assert(editor == oldEditor)
+    binding, changes = editor, changes + 1
+  end
+  mCodeMinimap.attachViewport = function(adapter)
+    assert(adapter == viewport)
+    binding, changes = adapter, changes + 1
+  end
+  mCodeMinimap.detachEditor = function() binding = nil end
 
   local minimap = assert(loadfile(assets .. "mods/editor/EditorMinimap.lua"))()
   minimap.setSpaceAvailable(true)
@@ -181,8 +191,18 @@ do
   mCodeMinimap.lp.width = 72
   minimap.setSpaceAvailable(true)
   assert(margin == 72, "resizing updates the inset without detaching the minimap")
+  assert(binding == oldEditor and changes == 1)
+  mLuaEditor = view()
+  mLuaEditor.lp = oldEditor.lp
+  mLuaEditor.minimapViewport = function() return viewport end
+  minimap.syncVisibility()
+  minimap.refresh()
+  assert(binding == viewport and changes == 2, "a different editor supplies its own viewport once")
+  mLuaEditor = oldEditor
+  minimap.syncVisibility()
+  assert(binding == oldEditor and changes == 3, "switching back restores the native binding")
   file = nil
   minimap.syncVisibility()
-  assert(margin == 0 and mCodeMinimap.visibility == 8, "closing the file removes the minimap and its inset")
+  assert(not binding and margin == 0 and mCodeMinimap.visibility == 8, "closing the file removes the minimap and its inset")
 end
 print("ALL-PASS")

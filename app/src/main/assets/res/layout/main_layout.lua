@@ -371,6 +371,21 @@ return {
           },
           {
             HorizontalScrollView,
+            id = "member_scroll",
+            visibility = 8,
+            layout_width = "match",
+            layout_height = "wrap",
+            backgroundColor = ColorUtil.getColorSurface(),
+            {
+              LinearLayout,
+              id = "member_choices",
+              orientation = "horizontal",
+              layout_width = "wrap",
+              layout_height = "wrap",
+            },
+          },
+          {
+            HorizontalScrollView,
             horizontalScrollBarEnabled = false,
             layout_width = "match",
             backgroundColor = ColorBackground,

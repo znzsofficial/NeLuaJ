@@ -295,6 +295,39 @@ assert(memory.writes == 1 and memory.records[ticket].session.version == "before"
 assert(newerEnv.res ~= newer.resource and newerEnv.package.loaded.res ~= newer.resource)
 print("PASS actual workspace host preserves pending input, offers a copy for stale drafts and gates the project resource scope")
 
+do
+  local files = { ["/minimal/res/string/init.lua"] = 'title = "Minimal"' }
+  local env = setmetatable({
+    LayoutHelperActivity = { data = { this_project_lua_dir = "/minimal" } },
+    activity = { resources = { configuration = { orientation = 1 } } },
+    table = { const = function(value) return value end },
+    old_res = { drawable = { fallback = "packaged" } },
+    luajava = { bindClass = function(name)
+      if name == "java.io.File" then
+        return function(path) return { isFile = function() return files[path] ~= nil end } end
+      end
+      if name == "java.util.Locale" then return { ["default"] = { language = "en" } } end
+      return {}
+    end },
+    io = { open = function(path)
+      local content = assert(files[path], "unexpected open: " .. path)
+      return { read = function() return content end, close = function() end }
+    end },
+  }, { __index = _G })
+  local function resources()
+    return assert(loadfile(assets .. "activities/layouthelper/LayoutHelperActivity$res.lua", "t", env))()
+  end
+  local minimal = resources()
+  assert(minimal.string.title == "Minimal" and next(minimal.dimen) == nil)
+  assert(minimal.drawable.fallback == "packaged")
+  files["/minimal/res/string/init.lua"] = nil
+  env.activity.resources.configuration.orientation = 0
+  assert(next(resources().string) == nil)
+  files["/minimal/res/string/init.lua"] = "title = ("
+  assert(not pcall(resources), "a present but broken module must still report its syntax error")
+end
+print("PASS legacy preview skips absent optional resources without hiding invalid project Lua")
+
 local directMemory = {}
 local directEnv, direct, directState = launch(directMemory, "disk-version")
 assert(direct.handlers.canSave)
@@ -523,7 +556,10 @@ do
         assert(key == "layout_helper_canvas_ratio")
         ratioWrites, storedRatio = ratioWrites + 1, value
       end },
-    activity = { getResources = function() return { getDisplayMetrics = function() return { density = 1 } end } end,
+    activity = { getResources = function() return {
+        getDisplayMetrics = function() return { density = 1 } end,
+        getConfiguration = function() return { fontScale = 1.5 } end,
+      } end,
       getSystemService = noop, getWindow = widget, setContentView = noop },
     luajava = { bindClass = function(name) return classes[name] or name end,
       createProxy = function(_, callback) return callback end },
@@ -541,7 +577,10 @@ do
       local view = widget()
       view.id, view.text, view.children, view.visibility = node.id, node.text, {}, node.visibility or 0
       view.getWidth = function() return width end
-      view.getHeight = function() return node.id == "workspace" and workspaceHeight or height end
+      view.getHeight = function()
+        if node.id == "paneBar" then return 56 end
+        return node.id == "workspace" and workspaceHeight or height
+      end
       view.getTop = function() return 0 end
       view.getEditText, view.hasFocus = function() return view end, function() return false end
       view.getParent, view.post = function() return view.parent end, function(fn) fn() end
@@ -641,6 +680,8 @@ do
   screen.update(nextState)
   assert(views.modeBar.visibility == 0 and views.dynamicPreview.visibility == 8 and views.inspector.visibility == 0)
   assert(views.edit.text == "layout_helper_mode_pick" and views.edit.selected and views.edit.icon == "check")
+  assert(views.propertiesTab.selected == true and rawget(views.propertiesTab, "icon") == nil,
+    "large text needs the full pane label width")
   assert(views.preview.text == "layout_helper_mode_test" and not views.preview.selected)
   assert(views.actions.visibility == 0 and views.save.visibility == 8 and not reviewItem.visible)
   assert(views.splitter.visibility == 0 and views.canvas.params.height == 353)
@@ -662,7 +703,12 @@ do
   assert(views.splitter.visibility == 8 and views.canvas.params.height == 154)
   keyboardVisible, workspaceHeight = false, 220
   views.workspace.layoutChanged()
-  assert(views.canvas.visibility == 0 and views.canvas.params.height == 132 and views.inspector.visibility == 0)
+  assert(views.canvas.visibility == 0 and views.canvas.params.height == 116 and views.inspector.visibility == 0)
+  local originalPaneHeight = views.paneBar.getHeight
+  views.paneBar.getHeight = function() return 84 end
+  views.workspace.layoutChanged()
+  assert(views.canvas.params.height == 88, "larger pane labels must leave a full property row reachable")
+  views.paneBar.getHeight = originalPaneHeight
   width, workspaceHeight = 760, 600
   views.workspace.layoutChanged()
   assert(views.workspace.orientation == 0 and views.splitter.visibility == 8 and views.wideDivider.visibility == 0

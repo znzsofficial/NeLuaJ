@@ -1,0 +1,10 @@
+{
+  "classes": [
+    "com.nekolaska.ideprobe.ProbeEntry",
+    "com.nekolaska.ideprobe.direct.DirectMarker",
+    "com.nekolaska.ideprobe.leaf.LeafMarker"
+  ],
+  "packages": ["com.nekolaska.ideprobe"],
+  "resourceKeys": ["neluaj_probe_direct", "neluaj_probe_leaf"],
+  "assets": ["assets/neluaj-probe/direct.txt", "assets/neluaj-probe/leaf.txt"]
+}

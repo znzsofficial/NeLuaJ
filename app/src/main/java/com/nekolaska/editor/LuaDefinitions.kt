@@ -1,0 +1,111 @@
+package com.nekolaska.editor
+
+import com.androlua.layout.LayoutSource
+import com.androlua.layout.LayoutSource.Token
+import com.nekolaska.io.FileMutationEngine
+import org.luaj.LuaTable
+import org.luaj.LuaValue
+import java.io.File
+import java.nio.file.Files
+
+/** Static, project-local lookup. Offsets use the editor's UTF-16 coordinate system. */
+object LuaDefinitions {
+    internal const val LIMIT = 512 * 1024
+    private val moduleName = Regex("[A-Za-z0-9_-]+(?:[./][A-Za-z0-9_-]+)*")
+    internal data class Target(val path: String, val offset: Int, val version: String? = null)
+
+    @JvmStatic fun locate(root: String, path: String, source: String, caret: Int): LuaValue {
+        val target = resolve(File(root), File(path), source, caret) ?: return LuaValue.NIL
+        return LuaTable().apply {
+            set("path", target.path)
+            set("offset", target.offset)
+            target.version?.let { set("version", it) }
+        }
+    }
+
+    @JvmStatic fun inProject(root: String, path: String): Boolean = try {
+        val project = File(root)
+        val file = File(path)
+        val base = project.toPath()
+        val target = file.toPath()
+        project.isAbsolute && base.normalize() == base && target.normalize() == target && target.startsWith(base) &&
+            file.extension == "lua" && !Files.isSymbolicLink(base) &&
+            generateSequence(target) { it.parent }.takeWhile { it != base }.none { Files.isSymbolicLink(it) } &&
+            file.isFile && base.toRealPath().resolve(base.relativize(target)) == target.toRealPath()
+    } catch (_: Exception) { false }
+
+    internal fun resolve(root: File, file: File, source: String, caret: Int): Target? = try {
+        lookup(root, file, source, caret)
+    } catch (_: Exception) { null }
+
+    private fun lookup(root: File, file: File, source: String, caret: Int): Target? {
+        if (source.length > LIMIT || caret !in 0..source.length || !inProject(root.path, file.path)) return null
+        val tokens = LayoutSource.sourceTokens(source)
+        val index = tokens.indexOfFirst { caret in it.start..it.end && (it.kind == "name" || it.kind == "string") }
+        if (index < 0) return null
+        val token = tokens[index]
+        val call = when {
+            token.text == "require" -> index
+            token.kind == "string" -> index - if (tokens.at(index - 1) == "(") 2 else 1
+            else -> -1
+        }
+        val chunk = LuaChunk(tokens)
+        if (call >= 0) {
+            val module = moduleAt(tokens, call, chunk) ?: return null
+            return moduleTarget(root, file, module, null)
+        }
+        if (token.kind != "name") return null
+        val member = chunk.member(index)
+        val start = if (member) index - 2 else index
+        if (start < 0 || chunk.member(start)) return null
+        if (member) {
+            val read = chunk.memberReads(token.text).firstOrNull { it.token == token } ?: return null
+            return moduleTarget(root, file, read.module, token.text)
+        }
+        val binding = chunk.binding(start) ?: return null
+        if (chunk.localFunction(binding)) {
+            return Target(file.path, tokens[binding].start)
+        }
+        if (tokens.at(binding + 1) != "=") return null
+        if (tokens.at(binding + 2) == "function") return Target(file.path, tokens[binding].start)
+        val module = moduleAt(tokens, binding + 2, chunk) ?: return null
+        return moduleTarget(root, file, module, null)
+    }
+
+    private fun List<Token>.at(i: Int) = getOrNull(i)?.text
+
+    internal fun moduleAt(tokens: List<Token>, i: Int, chunk: LuaChunk, allowSuffix: Boolean = false): String? = with(tokens) {
+        if (at(i) != "require" || chunk.member(i)) return null
+        val grouped = at(i + 1) == "("
+        val arg = i + if (grouped) 2 else 1
+        val literal = getOrNull(arg) ?: return null
+        if (literal.kind != "string" || grouped && at(arg + 1) != ")") return null
+        if (!allowSuffix && at(arg + if (grouped) 2 else 1) in listOf("..", ":", ".", "[", "(", "or", "and")) return null
+        if (!chunk.globalRequire(i)) return null
+        (literal.literal as? String)?.takeIf { it.length <= 240 && moduleName.matches(it) }
+    }
+
+    internal fun moduleFile(root: File, file: File, module: String): File? {
+        if (module.length > 240 || !moduleName.matches(module)) return null
+        val relative = module.replace('.', '/') + ".lua"
+        val target = listOfNotNull(file.parentFile, root).distinct().map { it.resolve(relative) }
+            .filter { inProject(root.path, it.path) }.singleOrNull() ?: return null
+        return target.takeUnless { it == file }
+    }
+
+    internal data class Source(val text: String, val version: String)
+
+    internal fun read(file: File, limit: Int = LIMIT): Source? {
+        val snapshot = FileMutationEngine.inspect(file.path, null, limit, allowDirectory = false)
+        val text = snapshot.bytes?.let(FileMutationEngine::decodeUtf8) ?: return null
+        if ('\u0000' in text || text.startsWith('\u001b')) return null
+        return Source(text, snapshot.version)
+    }
+
+    private fun moduleTarget(root: File, file: File, module: String, symbol: String?): Target? {
+        val target = moduleFile(root, file, module) ?: return null
+        val snapshot = read(target) ?: return null
+        val offset = if (symbol == null) 0 else LuaChunk(LayoutSource.sourceTokens(snapshot.text)).exportOffset(symbol) ?: return null
+        return Target(target.path, offset, snapshot.version)
+    }
+}
