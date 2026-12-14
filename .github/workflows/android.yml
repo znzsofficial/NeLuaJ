@@ -21,7 +21,7 @@ jobs:
           cache: gradle
 
       - name: Install Android SDK Platform 37.2
-        run: sdkmanager "platforms;android-37.2"
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2"'
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
