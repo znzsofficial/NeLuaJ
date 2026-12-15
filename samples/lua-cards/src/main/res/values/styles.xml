@@ -1,0 +1,10 @@
+<resources>
+    <style name="Cards" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#196553</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F3F5F1</item>
+        <item name="android:navigationBarColor">#163E36</item>
+        <item name="android:windowBackground">#F3F5F1</item>
+    </style>
+</resources>

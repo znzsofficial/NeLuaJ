@@ -163,6 +163,7 @@ _M.initCheck = function()
   _M.stopCheck()
   local native = luajava.bindClass('com.nekolaska.editor.LuaMembers')
   local bridge = luajava.bindClass('com.nekolaska.editor.LuaJavaCompletion')
+  local symbols = luajava.bindClass('com.nekolaska.editor.LuaSymbolHints')
   local completion = require('mods.editor.EditorCompletion')
   members = completion.members {
     session = require('mods.editor.EditorSession'),
@@ -172,29 +173,35 @@ _M.initCheck = function()
       if mSearch.getVisibility() == VISIBLE or not mLuaEditor.hasWindowFocus()
           or not mLuaEditor.hasFocus() or mLuaEditor.isSelectText() then return end
       local sora = mLuaEditor.caretOffset
-      if sora and mLuaEditor.hasComposingText() then return end
+      local tap = sora and mLuaEditor.symbolTap() or 0
+      local composing = sora and mLuaEditor.hasComposingText()
+      if composing and tap == 0 then return end
       local at, size, tail = EditorUtil.adapter().prefix(96, 512 * 1024)
       if not tail then return end
       local member = tail:match('[%w_][%.:][%w_]*$')
+      local inspect = tap > 0 and size <= 128 * 1024
+      if composing and not inspect then return end
       local words = sora and mLuaEditor.wordsForInput()
       -- Keep the UI check bounded. Only the worker resolves classes and
       -- verifies that an unmatched parenthesis actually belongs to a Java call.
       local java = sora and size <= 128 * 1024 and (member or tail:match('%)[%.:][%w_]*$')
           or tail:gsub('%b()', ' '):match('[%w_]%s*%([^()]*$'))
       local classes
-      if sora and size <= 128 * 1024 and completion.classHint(tail) then
+      if sora and not composing and size <= 128 * 1024 and completion.classHint(tail) then
         local index = words or mLuaEditor.wordList()
         if index.isReady() then classes = index end
       end
-      if not member and not java and not classes and not (words and tail:match('[%a_][%w_]+$')) then return end
-      return at, size .. (words and ':words:' or classes and ':classes:' or ':') .. tail,
-          words, not member, java, classes
+      if not inspect and not member and not java and not classes and not (words and tail:match('[%a_][%w_]+$')) then return end
+      return at, size .. ':' .. tap .. (words and ':words:' or classes and ':classes:' or ':') .. tail,
+          words, not member, java, classes, inspect, composing
     end,
     run = function(work, done) xTask(work, done, 'io') end,
     query = function(root, path, text, caret) return native.complete(root, path, text, caret) end,
+    inspect = function(text, caret) return symbols.describe(text, caret) end,
     javaQuery = function(text, caret) return bridge.complete(text, caret) end,
     valid = function(root, path, item) return native.valid(root, path, item) end,
     show = SymbolBar.showMembers,
+    rename = Actions.renameLocal,
     replace = EditorUtil.replaceBufferRange,
   }
 

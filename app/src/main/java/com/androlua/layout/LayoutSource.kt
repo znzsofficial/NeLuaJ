@@ -1,9 +1,16 @@
 package com.androlua.layout
 
+import com.nekolaska.language.LuaLexer
+import com.nekolaska.language.LuaToken
+
 /** A bounded, non-evaluating reader for literal layout tables, not a general Lua AST. */
 internal class LayoutSource(private val source: String, private val verifyBlock: ((String) -> Unit)? = null) {
-    data class Token(val text: String, val kind: String, val line: Int, val column: Int, val literal: Any? = null,
-                     val start: Int = 0, val end: Int = 0)
+    data class Token(override val text: String, override val kind: String,
+                     override val line: Int, override val column: Int,
+                     override val literal: Any? = null, override val start: Int = 0, override val end: Int = 0) : LuaToken
+    class Unterminated(val offset: Int, val row: Int, val delimiter: String, message: String) :
+        IllegalStateException(message)
+
     data class StringCall(val callee: String, val argument: Token)
     data class Value(val token: Token, val kind: String, val literal: Any? = null,
                      val fields: List<Field> = emptyList(), val expression: String = "",
@@ -363,123 +370,12 @@ internal class LayoutSource(private val source: String, private val verifyBlock:
     }
 
     private fun tokenize() {
-        var pos = 0
-        var line = 1
-        var column = 1
-        fun newline(c: Char) = c == '\n' || editing && c == '\r'
-        fun pairedNewline(at: Int): Boolean = editing && source.getOrNull(at + 1)?.let {
-            newline(it) && newline(source[at]) && it != source[at]
-        } == true
-        fun advance(end: Int) {
-            while (pos < end) {
-                val c = source[pos]
-                if (newline(c)) {
-                    // The runtime treats a CR/LF or LF/CR pair as one line break.
-                    if (pos + 1 < end && pairedNewline(pos)) pos++
-                    line++
-                    column = 1
-                } else column++
-                pos++
-            }
-        }
-        fun longEnd(at: Int): Pair<Int, String>? {
-            if (source.getOrNull(at) != '[') return null
-            var p = at + 1
-            while (source.getOrNull(p) == '=') p++
-            if (source.getOrNull(p) != '[') return null
-            val close = "]" + "=".repeat(p - at - 1) + "]"
-            val finish = source.indexOf(close, p + 1)
-            check(finish >= 0) { "Unterminated long string/comment at $line:$column" }
-            val raw = source.substring(p + 1, finish)
-            var content = if (editing) raw.replace(EDITOR_NEWLINE, "\n") else raw.replace("\r\n", "\n").replace('\r', '\n')
-            if (content.startsWith('\n')) content = content.substring(1)
-            return finish + close.length to content
-        }
-        while (pos < source.length) {
-            check(tokens.size < 40_000) { "Layout source exceeds 40000 tokens" }
-            val c = source[pos]
-            // The LuaJ++ lexer reads bytes; Unicode whitespace/identifier rules
-            // could change positional keys. Do not infer source addresses in
-            // this case. Strings and comments are consumed as whole tokens.
-            if (editing) check(c in ' '..'~' || c in '\t'..'\r' || (pos == 0 && c == '\uFEFF')) {
-                "Cannot locate layout source safely: unsupported character at $line:$column outside a string or comment"
-            }
-            if (c.isWhitespace() || (pos == 0 && c == '\uFEFF')) {
-                advance(pos + if (pairedNewline(pos)) 2 else 1)
-                continue
-            }
-            val atChunkStart = pos == 0 || editing && pos == 1 && source[0] == '\uFEFF'
-            if (source.startsWith("--", pos) || (atChunkStart && source.startsWith("#!", pos))) {
-                val long = if (source.startsWith("--", pos)) longEnd(pos + 2) else null
-                var finish = long?.first ?: pos + 2
-                if (long == null) while (finish < source.length && !newline(source[finish])) finish++
-                advance(finish)
-                continue
-            }
-            val start = pos
-            val startLine = line
-            val startColumn = column
-            var kind = "symbol"
-            var literal: Any? = null
-            var end = pos + 1
-            val long = if (c == '[') longEnd(pos) else null
-            when {
-                long != null -> { kind = "string"; end = long.first; literal = long.second }
-                c == '\'' || c == '"' -> {
-                    kind = "string"
-                    var p = pos + 1
-                    val decoded = StringBuilder()
-                    var known = true
-                    while (p < source.length && source[p] != c) {
-                        var ch = source[p++]
-                        if (ch == '\\') {
-                            check(p < source.length) { "Unterminated string" }
-                            ch = source[p++]
-                            when (ch) {
-                                'a' -> decoded.append('\u0007'); 'b' -> decoded.append('\b')
-                                'f' -> decoded.append('\u000c'); 'n' -> decoded.append('\n')
-                                'r' -> decoded.append('\r'); 't' -> decoded.append('\t'); 'v' -> decoded.append('\u000b')
-                                '\\', '\'', '"' -> decoded.append(ch)
-                                '\n' -> decoded.append('\n')
-                                '\r' -> { if (source.getOrNull(p) == '\n') p++; decoded.append('\n') }
-                                'z' -> while (p < source.length && source[p].isWhitespace()) p++
-                                else -> if (ch in '0'..'9') {
-                                    var digits = ch.toString()
-                                    while (digits.length < 3 && source.getOrNull(p) in '0'..'9') digits += source[p++]
-                                    decoded.append(digits.toInt().toChar())
-                                } else known = false
-                            }
-                        } else decoded.append(ch)
-                    }
-                    check(p < source.length) { "Unterminated string at $line:$column" }
-                    end = p + 1
-                    if (known) literal = decoded.toString()
-                }
-                c.isLetter() || c == '_' -> {
-                    kind = "name"
-                    while (end < source.length && (!editing || source[end] <= '\u007f') &&
-                        (source[end].isLetterOrDigit() || source[end] == '_')) end++
-                }
-                c.isDigit() || (c == '.' && source.getOrNull(pos + 1)?.isDigit() == true) -> {
-                    kind = "number"
-                    // Keep non-decimal/extended numerals opaque unless they can be decoded exactly.
-                    while (end < source.length) {
-                        val ch = source[end]
-                        if (editing && ch > '\u007f') break
-                        if (ch.isLetterOrDigit() || ch == '.' && !source.startsWith("..", end) ||
-                            ch in "+-" && source[end - 1] in "eEpP") end++ else break
-                    }
-                    val raw = source.substring(start, end)
-                    literal = if (raw.startsWith("0x", true)) raw.substring(2).toLongOrNull(16)?.toDouble()
-                        else raw.toDoubleOrNull()
-                }
-                editing -> {
-                    val symbol = EDITOR_SYMBOLS.firstOrNull { source.startsWith(it, pos) }
-                    if (symbol != null) end = pos + symbol.length
-                }
-            }
-            tokens.add(Token(source.substring(start, end), kind, startLine, startColumn, literal, start, end))
-            advance(end)
+        try {
+            LuaLexer.scanLayout(source, editing, tokens, ::Token)
+        } catch (error: LuaLexer.Unterminated) {
+            throw Unterminated(error.offset, error.row, error.delimiter, error.message.orEmpty())
+        } catch (error: LuaLexer.Unsupported) {
+            throw IllegalStateException("Cannot locate layout source safely: " + error.message)
         }
     }
 
@@ -489,7 +385,5 @@ internal class LayoutSource(private val source: String, private val verifyBlock:
 
         private const val BIND_CLASS = "luajava.bindClass"
         private val BLOCK_EXPRESSIONS = setOf("function", "when", "switch", "try")
-        private val EDITOR_SYMBOLS = listOf("...", "..", "==", "->", "=>", "::")
-        private val EDITOR_NEWLINE = Regex("\r\n|\n\r|\r")
     }
 }

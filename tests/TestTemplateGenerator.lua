@@ -267,6 +267,50 @@ assert(not failedAsset and tostring(assetError):find("injected asset read except
 -- Integration: bundled manifests, every supported theme, every generated Lua file.
 local manifests = Registry.list()
 assert(manifests[1].id == "empty" and manifests[2].id == "blank")
+local preferred = Registry.list("nelua")
+assert(#preferred == #manifests and preferred[1].id == "nelua")
+assert(preferred[2].id == "empty" and preferred[3].id == "blank")
+assert(Registry.list()[1].id == "empty" and Registry.IDS[3] == "nelua")
+-- The standalone host has no legacy layout, theme, or module injection.
+do
+  local modern = table.remove(manifests, 3)
+  assert(modern.id == "nelua")
+  local disk = memory()
+  local bundled = Generator.new({ fs = disk, readAsset = FileWriter.readAsset })
+  local config = options({ templateId = modern.id })
+  local actual = bundled.generate(config)
+  assert(actual.ok and #actual.files == 5 and actual.permissions[1] == "INTERNET")
+  local project = disk.targets[actual.projectPath]
+  local info = assert(load(project["init.lua"]))()
+  assert(info.app_name == config.appName and info.package_name == config.packageName)
+  assert(info.ver_code == "1" and info.ver_name == "1.0")
+  local json = project["nelua.json"]
+  assert(json:find([=[\"quote\" {{literal}}]=], 1, true))
+  assert(json:find('"packageName": "com.example.demo"', 1, true))
+  assert(json:find('"versionCode": 1', 1, true) and json:find('"versionName": "1.0"', 1, true))
+  local main = project["main.lua"]
+  local layout = assert(project["res/layout/main.lua"])
+  assert(main:find("--!nelua", 1, true) == 1 and layout:find("--!nelua", 1, true) == 1)
+  local spec = assert(load(layout, "res/layout/main.lua", "t", {}))()
+  assert(spec[1] == "Column" and spec.id == "page" and spec[2].text == config.appName)
+  assert(spec[3][1] == "Text" and spec[3].text == "0" and spec[4][1] == "Button")
+  local rendered, click, value
+  local ui = {
+    render = function(tree) assert(tree == spec) rendered = true end,
+    click = function(id, fn) assert(rendered and id == spec[4].id) click = fn end,
+    text = function(id, text) assert(id == spec[3].id) value = text end,
+  }
+  local page = assert(load(main, "main.lua", "t", { ui = ui, require = function(name)
+    assert(name == "res.layout.main")
+    return spec
+  end }))()
+  page()
+  click()
+  click()
+  assert(value == "2")
+  errorAt(bundled.preview(options({ templateId = modern.id, modules = { "time" } })), "validate")
+  errorAt(bundled.preview(options({ templateId = modern.id, debugMode = true })), "validate")
+end
 local expectedIds = {
   empty = true, blank = true, form = true, list = true, navigation = true, settings = true, webview = true,
   network_data = true, file_transfer = true, bottom_tabs = true, offline_library = true,

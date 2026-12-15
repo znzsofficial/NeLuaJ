@@ -1,6 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <uses-permission android:name="com.nekolaska.nelua.runner.RUN" />
+    <uses-permission android:name="com.nekolaska.Builder.PACK_NELUA" />
+    <queries>
+        <package android:name="com.nekolaska.Builder" />
+        <package android:name="com.nekolaska.nelua.runner" />
+    </queries>
+
     <uses-feature
         android:name="android.hardware.camera"
         android:required="false" />

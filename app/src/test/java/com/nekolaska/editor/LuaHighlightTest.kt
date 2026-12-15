@@ -6,6 +6,36 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LuaHighlightTest {
+    @Test fun modernBindingsRemainVisibleInsideInterpolationAndAsyncArrows() {
+        val text = """--!nelua
+            -- 😀
+            local user: User? = nil
+            local load = async x => $"name {user?.name ?? x}"
+            return await load("guest")
+        """.trimIndent()
+        val tokens = LuaHighlight.scanWithScopes(text) { false }
+        fun at(offset: Int) = tokens.single { offset in it.start until it.end }
+        for (word in listOf("async", "await", "User"))
+            assertEquals(word, Kind.KEYWORD, at(text.indexOf(word)).kind)
+        for (op in listOf("=>", "?.", "??"))
+            for (i in 0..1) assertEquals(Kind.OPERATOR, at(text.indexOf(op) + i).kind)
+        assertEquals(Kind.STRING, at(text.indexOf("name")).kind)
+        assertEquals(Kind.COMMENT, at(text.indexOf("😀")).kind)
+        assertEquals(Kind.UPVALUE, at(text.lastIndexOf("user")).kind)
+        assertEquals(text.indexOf("user"), at(text.lastIndexOf("user")).binding)
+        assertEquals(text.indexOf("x"), at(text.lastIndexOf("x")).binding)
+        assertTrue(tokens.zipWithNext().all { (a, b) -> a.end <= b.start })
+    }
+
+    @Test fun modernContextWordsAndIncompleteSnapshotsKeepLexicalColors() {
+        val text = "--!nelua\nlocal async = 1 local await = async return await"
+        val tokens = LuaHighlight.scanWithScopes(text) { false }
+        assertEquals(4, tokens.count { it.kind == Kind.LOCAL })
+        val partial = "--!nelua\nlocal x = 'text'\nreturn await func("
+        assertTrue(LuaHighlight.scanWithScopes(partial) { false }.any { it.kind == Kind.STRING })
+        assertTrue(LuaHighlight.scanWithScopes(text) { true }.isEmpty())
+    }
+
     private fun tokens(text: String): List<Pair<String, Kind>> {
         var previous = 0
         return LuaHighlight.scan(text) { false }.map {

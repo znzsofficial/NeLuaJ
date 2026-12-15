@@ -1,0 +1,28 @@
+<resources>
+    <string name="editor_unused_title">未使用のローカル変数 %1$s</string>
+    <string name="editor_unused_detail">このファイルに他の参照はありません。意図的に残すには名前に _ を付けます。</string>
+    <string name="editor_unused_fix">未使用としてマーク</string>
+    <string name="editor_unused_conflict">このファイルに他の参照はありません。提案された名前は既存の識別子と重複します。</string>
+    <string name="editor_duplicate_title">テーブルキーの重複</string>
+    <string name="editor_duplicate_detail">同じテーブルの %1$d 行目にもこのキーがあります。両方の値を確認してください。</string>
+    <string name="editor_nil_title">不要な nil 初期化</string>
+    <string name="editor_nil_detail">ローカル変数の既定値は nil です。</string>
+    <string name="editor_nil_fix">初期化を削除</string>
+    <string name="editor_missing_close">%1$s がありません</string>
+    <string name="editor_missing_close_detail">%1$d 行目の %2$s に対応する %3$s が必要です。</string>
+    <string name="editor_missing_end">%1$s がありません</string>
+    <string name="editor_missing_end_detail">%1$d 行目から始まる %2$s ブロックを %3$s で閉じてください。</string>
+    <string name="editor_missing_comma">カンマがありません</string>
+    <string name="editor_missing_comma_detail">%1$d 行目付近で隣り合う項目の間にカンマを入れてください。</string>
+    <string name="editor_missing_value">式がありません</string>
+    <string name="editor_missing_value_detail">%1$d 行目付近に式が必要です。代入や演算が途中で終わっていないか確認してください。</string>
+    <string name="editor_missing_name">識別子がありません</string>
+    <string name="editor_missing_name_detail">%1$d 行目付近に名前を追加してください。英字または下線で始められます。</string>
+    <string name="editor_unexpected_close">閉じ記号が対応していません</string>
+    <string name="editor_unexpected_close_detail">%1$d 行目付近の開始記号と入れ子の順番を確認してください。</string>
+    <string name="editor_unfinished_string">文字列が閉じていません</string>
+    <string name="editor_unfinished_string_detail">%1$d 行目から始まる文字列の終端を確認してください。</string>
+    <string name="editor_insert_token">%1$s を挿入</string>
+    <string name="editor_unfinished_comment">ブロックコメントが閉じていません</string>
+    <string name="editor_unfinished_comment_detail">%1$d 行目から始まるコメントに終端の %3$s が必要です。</string>
+</resources>

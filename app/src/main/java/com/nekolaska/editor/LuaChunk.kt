@@ -3,13 +3,11 @@ package com.nekolaska.editor
 import com.androlua.layout.LayoutSource.Token
 
 /** Conservative facts about a single token stream. Ambiguous bindings never fall back to globals. */
-internal class LuaChunk(private val tokens: List<Token>) {
+internal class LuaChunk(private val tokens: List<Token>, private val scopes: LuaScopes = LuaScopes(tokens)) {
     private fun at(i: Int) = tokens.getOrNull(i)?.text
     private fun name(i: Int) = tokens.getOrNull(i)?.takeIf { it.kind == "name" }?.text
     fun member(i: Int) = scopes.field(i)
     private fun assignment(i: Int) = at(i) == "=" && at(i + 1) != "="
-    private val scopes = LuaScopes(tokens)
-    private val depth = scopes.depth
 
     fun globalRequire(i: Int) = scopes.globalRequire(i)
 
@@ -88,7 +86,7 @@ internal class LuaChunk(private val tokens: List<Token>) {
 
     fun exports(): Exports? {
         val last = tokens.lastIndex - if (at(tokens.lastIndex) == ";") 1 else 0
-        val ret = scopes.moduleReturns.singleOrNull()?.takeIf { depth[it] == 0 } ?: return null
+        val ret = scopes.moduleReturn()?.takeIf { scopes.depthAt(it) == 0 } ?: return null
         if (at(ret + 1) == "{" && at(last) == "}") return tableExports(ret, last)
         if (ret + 1 != last) return null
         if (name(last) == null) return null
@@ -104,7 +102,7 @@ internal class LuaChunk(private val tokens: List<Token>) {
             if (!writesMember(i, symbol)) continue
             val method = at(i - 1) == "function"
             val offset = when {
-                depth[if (method) i - 1 else i] != 0 -> null
+                scopes.depthAt(if (method) i - 1 else i) != 0 -> null
                 method && at(i + 3) == "(" && scopes.functionEnd(i - 1) != null -> tokens[i + 2].start
                 at(i + 1) != "." || !assignment(i + 3) -> null
                 directLambda(i + 4) -> tokens[i + 2].start

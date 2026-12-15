@@ -18,6 +18,8 @@ function M.tokens(config)
   local permissions = {}
   for _, permission in ipairs(config.permissions) do permissions[#permissions + 1] = M.luaQuote(permission) end
   return { appNameLua = M.luaQuote(config.appName), packageNameLua = M.luaQuote(config.packageName),
+    -- Validator excludes path separators and control characters from app names.
+    appNameJson = '"' .. config.appName:gsub('"', '\\"') .. '"',
     themeNameLua = M.luaQuote(config.themeName), debugModeLua = tostring(config.debugMode),
     useInternetLua = tostring(config.useInternet), hasSystemActionBarLua = tostring(config.hasSystemActionBar),
     permissionsLua = "{" .. table.concat(permissions, ", ") .. "}",
@@ -89,6 +91,13 @@ function M.files(manifest, config, readAsset, onFile)
     add("MODULES.md", "templates/shared/modules/README.md", true)
   end
   assert(hasMain, "template must produce main.lua")
+  if manifest.id == "nelua" then
+    result[#result + 1] = { path = "init.lua", content = table.concat({
+      "return {", "  app_name = " .. tokens.appNameLua .. ",", "  package_name = " .. tokens.packageNameLua .. ",",
+      '  ver_name = "1.0",', '  ver_code = "1",', "}", "",
+    }, "\n") }
+    return result
+  end
   result[#result + 1] = { path = "init.lua", content = table.concat({
     "app_name = " .. tokens.appNameLua, "package_name = " .. tokens.packageNameLua,
     'ver_name = "1.0"', 'ver_code = "1"', 'min_sdk = "26"', 'target_sdk = "33"',

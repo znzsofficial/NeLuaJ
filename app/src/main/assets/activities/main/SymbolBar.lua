@@ -89,7 +89,15 @@ local _M = {}
 local function popupRows(list)
   local rows = {}
   for i, item in ipairs(list) do
-    if type(item) == "table" then
+    if type(item) == "table" and item.kind == "local" then
+      local roles = {D=res.string.ref_declare, R=res.string.ref_read,
+        W=res.string.ref_write, ["R/W"]=res.string.ref_read_write}
+      rows[i] = {
+        kind="local", label=item.label, valueType=item.type, source=item.source,
+        origin=res.string.symbol_origin, action=item.rename and res.string.rename or nil,
+        detail=(roles[item.role] or "") .. "  ·  " .. res.string.symbol_line:format(item.line),
+      }
+    elseif type(item) == "table" then
       rows[i] = {
         label = item.label, detail = item.detail, active = item.active, index = item.index,
         selectable = item.insert ~= nil,
@@ -113,7 +121,7 @@ function _M.showMembers(list, choose)
     end
     local rows = popupRows(list)
     pane.showCompletionRows(rows, function(i)
-      if pane == mLuaEditor and rows[i] and rows[i].selectable then choose(list[i]) end
+      if pane == mLuaEditor and rows[i] and (rows[i].selectable or rows[i].action) then choose(list[i]) end
     end)
     return
   end

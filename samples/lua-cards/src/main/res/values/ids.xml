@@ -1,0 +1,20 @@
+<resources>
+    <item name="catalog" type="id"/>
+    <item name="master" type="id"/>
+    <item name="catalogList" type="id"/>
+    <item name="catalogTitle" type="id"/>
+    <item name="catalogQuestion" type="id"/>
+    <item name="catalogHeading" type="id"/>
+    <item name="catalogProgress" type="id"/>
+    <item name="catalogBack" type="id"/>
+    <item name="finish" type="id"/>
+    <item name="topic" type="id"/>
+    <item name="meter" type="id"/>
+    <item name="position" type="id"/>
+    <item name="face" type="id"/>
+    <item name="flip" type="id"/>
+    <item name="prev" type="id"/>
+    <item name="online" type="id"/>
+    <item name="next" type="id"/>
+    <item name="status" type="id"/>
+</resources>

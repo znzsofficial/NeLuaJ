@@ -61,6 +61,15 @@
       <p>Under Settings → Editor, use Toolbar Chip Text Size and Symbol Bar Text Size to adjust the two bars independently. Both default to 14 sp and support 12–24 sp. You can also enable Two-row Symbol Bar here. Selecting a Java class name shows candidates in a separate hint strip.</p>
       <p>The editor's tablet preference temporarily falls back to a drawer in compact split-screen windows, then restores columns when widened without changing the preference. Theme changes recreate pages. Tab, search and list restoration mechanisms exist, but process-death and window behavior still need device-specific verification.</p>
 
+      <h2>Try NeLua in Sora</h2>
+      <p>Put <code>--!nelua</code> alone on the first line of a .lua file. You can annotate locals and function parameters. Here a nil user skips the field read. Only nil triggers the default value.</p>
+      <pre>--!nelua
+local function label(user: table?)
+    return user?.name ?? "guest"
+end
+return label(nil)</pre>
+      <p>Use Code → Check Error for diagnostics. File → Compile opens a read-only expansion preview for marked files. You can copy it or check project dependencies. The regular Run and packaging tools still use the existing engine and do not support these extensions.</p>
+
       <h2>Next steps</h2>
       <ul>
         <li><a class="doc-link" href="init_lua_en.html">Project configuration with init.lua</a></li>

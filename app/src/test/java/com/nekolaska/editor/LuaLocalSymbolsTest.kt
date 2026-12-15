@@ -40,11 +40,27 @@ class LuaLocalSymbolsTest {
         }
     }
 
+    @Test fun tildeEqualsCanBeAnUpdateOrAComparison() {
+        val text = "local x=1; x~=2; if x~=0 then x~=3 end; print(x~=1); return x~=2"
+        val refs = LuaReferences.find(root, file, text, text.indexOf("x"))!!
+        assertEquals(listOf("D", "R/W", "R", "R/W", "R", "R"), refs.hits.map { it.role })
+    }
+
     @Test fun assignmentSourcesDoNotExposeLiterals() {
         val text = "local x=make(); x=other; x='secret'; print(x)"
         val refs = LuaReferences.find(root, file, text, text.indexOf("x"))!!
         assertEquals(listOf("make()", "other", null, null), refs.hits.map { it.source })
         assertEquals("W", refs.toLua(root).get(2).get("role").checkjstring())
+    }
+
+    @Test fun readTypeAndMultipleResultsRespectTheSelectedBinding() {
+        val source = "local x; if ok then x=1 else x='s' end; print(x)"
+        val result = LuaReferences.find(root, file, source, source.lastIndexOf("x"))!!
+        assertEquals("R · number | string", result.hits.last().role)
+        val call = "local function get() return 1,'value' end; local a,b=get(); print(b)"
+        val decl = LuaReferences.find(root, file, call, call.lastIndexOf("b"))!!.hits.first()
+        assertEquals("D · string", decl.role)
+        assertEquals("get() #2", decl.source)
     }
 
     @Test fun localListIsBoundToOneFileAndCapped() {

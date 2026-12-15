@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:name=".CardsApplication" android:allowBackup="false" android:label="Lua 卡片" android:theme="@style/Cards">
+        <activity android:name=".CatalogActivity" android:exported="false"/>
+        <activity android:name=".CardsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

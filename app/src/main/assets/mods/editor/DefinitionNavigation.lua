@@ -19,7 +19,7 @@ function M.new(env)
     history = {}
   end
 
-  local function navigate(back, mode)
+  local function navigate(back, mode, filter)
     serial = serial + 1
     local request = serial
     local checks = mode == 'diagnose'
@@ -59,6 +59,17 @@ function M.new(env)
         history[#history + 1] = { root = root, path = path, offset = offset }
         if #history > 32 then table.remove(history, 1) end
       end
+    end
+    if mode == 'outline' then
+      return env.run(function() return env.outline(text, filter) end, function(list)
+        if not current() then return end
+        if not list then return env.message('outline_unavailable') end
+        if #list == 0 then return env.message('outline_empty') end
+        env.showOutline(list, function(index)
+          local hit = list[index]
+          if hit then open({path = path, offset = hit.offset}) end
+        end)
+      end)
     end
     if mode then
       local inline = checks and editor.moduleDiagnostics
@@ -117,6 +128,7 @@ function M.new(env)
     end
   end
   function nav.jump(back) navigate(back) end
+  function nav.outline(filter) navigate(false, 'outline', filter) end
   function nav.references() navigate(false, 'references') end
   function nav.diagnose() navigate(false, 'diagnose') end
   return nav

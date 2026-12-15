@@ -54,14 +54,58 @@ final class WorkbenchIndent {
                 || !json && end.equals("("))) return true;
         if (!lua) return false;
         String first = word(beforeCaret, tokens.get(0));
+        if (first.equals("switch") && end.equals("do")) return last > 1;
+        if (first.equals("case") || first.equals("switch") || first.equals("when"))
+            return selectors(beforeCaret, tokens, 1, last, first.equals("case"));
+        int when = first.equals("return") ? 1 : first.equals("local") ? 3 : 2;
+        if (last > when && word(beforeCaret, tokens.get(when)).equals("when")
+                && (when == 1 || tokens.get(when - 2).getKind() == NAME
+                && word(beforeCaret, tokens.get(when - 1)).equals("=")))
+            return selectors(beforeCaret, tokens, when + 1, last, false);
         return switch (end) {
             case "then" -> last >= 2 && (first.equals("if") || first.equals("elseif"));
-            case "do" -> last == 0 || first.equals("for") || first.equals("while") || first.equals("switch");
-            case "else", "repeat", "try", "finally", "default" -> last == 0;
+            case "do" -> last == 0 || first.equals("for") || first.equals("while");
+            case "else", "repeat", "try", "catch", "finally", "default" -> last == 0;
             case ")" -> functionHeader(beforeCaret, tokens, last);
-            default -> last == 1 && (first.equals("case") || first.equals("switch") || first.equals("when"))
-                    && (tail.getKind() == NAME || tail.getKind() == NUMBER);
+            default -> false;
         };
+    }
+
+    // Accept simple selectors only. A token after a complete value may already be the branch body.
+    private static boolean selectors(String line, List<Token> tokens, int i, int last, boolean list) {
+        while (i <= last) {
+            Token value = tokens.get(i++);
+            if (value.getKind() == NAME || value.getKind() == FUNCTION) {
+                while (i < last && word(line, tokens.get(i)).equals(".")) {
+                    value = tokens.get(i + 1);
+                    if (value.getKind() != NAME && value.getKind() != FUNCTION) return false;
+                    i += 2;
+                }
+                if (value.getKind() == FUNCTION) {
+                    if (i >= last || !word(line, tokens.get(i)).equals("(")
+                            || !word(line, tokens.get(i + 1)).equals(")")) return false;
+                    i += 2;
+                }
+            } else if (value.getKind() == STRING) {
+                if (!closedString(word(line, value))) return false;
+            } else if (value.getKind() != NUMBER && !word(line, value).equals("true")
+                    && !word(line, value).equals("false") && !word(line, value).equals("nil")) return false;
+            if (i > last) return true;
+            if (!list || !word(line, tokens.get(i++)).equals(",")) return false;
+        }
+        return false;
+    }
+
+    private static boolean closedString(String s) {
+        if (s.charAt(0) == '[') {
+            int width = s.indexOf('[', 1);
+            return width > 0 && s.endsWith("]" + s.substring(1, width) + "]");
+        }
+        int end = s.length() - 1;
+        if (end == 0 || s.charAt(end) != s.charAt(0)) return false;
+        int i = end;
+        while (s.charAt(i - 1) == '\\') i--;
+        return (end - i) % 2 == 0;
     }
 
     private static boolean blank(String line, int from, int to) {

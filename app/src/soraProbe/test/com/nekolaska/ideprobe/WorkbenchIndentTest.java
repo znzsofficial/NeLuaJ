@@ -20,6 +20,21 @@ public class WorkbenchIndentTest {
         assertTrue(WorkbenchIndent.increase("aly", "  { TextView, {", "   \t"));
     }
 
+    @Test public void luaJBranchHeadersAndBareCatch() {
+        for (String line : new String[]{
+                "switch EditorUtil.save()", "case \"same\"", "case true", "catch -- ignored",
+                "switch state.mode", "case 2, Tasks.load()", "case 'it\\'s', false -- ok",
+                "case [=[--]=]", "local value = when state", "local Tasks = when Tasks.load()",
+                "result = when mode", "return when mode"})
+            assertTrue(line, enter("lua", line));
+        for (String line : new String[]{
+                "case \"same\" save()", "case true return false", "case 'open", "case 'escaped\\'",
+                "case [=[unfinished", "case 1,", "case 2, Tasks.load() end", "switch x case true",
+                "switch f() run()", "catch handle()", "obj.catch", "local value = when mode end",
+                "local x = 'switch a'", "-- case true", "local f = Tasks.load()"})
+            assertFalse(line, enter("lua", line));
+    }
+
     @Test public void luaIgnoresStringsCommentsAndCompletedStatements() {
         for (String line : new String[]{
                 "-- if x then", "--[=[function foo()", "local text = [=[{", "local s = 'then",

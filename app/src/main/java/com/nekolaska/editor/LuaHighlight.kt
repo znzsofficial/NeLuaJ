@@ -1,8 +1,8 @@
 package com.nekolaska.editor
 
 import com.androlua.LuaLexer
-import com.androlua.layout.LayoutSource
 import com.androlua.LuaTokenTypes as Type
+import com.nekolaska.language.NeLuaSource
 import java.io.CharArrayReader
 import java.util.function.BooleanSupplier
 
@@ -11,8 +11,8 @@ object LuaHighlight {
     const val MAX_UNITS = LuaDefinitions.LIMIT
     const val MAX_TOKENS = 40_000
 
-    private const val SCOPE_UNITS = 128 * 1024
-    private const val SCOPE_TOKENS = 12_000
+    private const val SCOPE_UNITS = LuaBufferTokens.MAX_UNITS
+    private const val SCOPE_TOKENS = LuaBufferTokens.MAX_TOKENS
 
     enum class Kind { KEYWORD, STRING, COMMENT, NUMBER, OPERATOR, FUNCTION, NAME, LOCAL, UPVALUE, GLOBAL }
     // A binding is local to this snapshot. Include function calls without changing their color.
@@ -25,17 +25,19 @@ object LuaHighlight {
 
     /** Optional scope pass for the workbench. Never replace a lexical span on a partial match. */
     @JvmStatic fun scanWithScopes(source: String, cancelled: BooleanSupplier): List<Token> {
+        if (NeLuaSource.enabled(source) && source.length <= SCOPE_UNITS)
+            return ModernHighlight(source).scan(cancelled)
         val lexical = scan(source, cancelled)
         if (lexical.isEmpty() || cancelled.asBoolean) return emptyList()
         if (source.length > SCOPE_UNITS || lexical.size > SCOPE_TOKENS || lexical.none { it.kind == Kind.NAME || it.kind == Kind.FUNCTION })
             return lexical
         return try {
-            val code = LayoutSource.sourceTokens(source)
+            val code = LuaBufferTokens.read(source)
             if (cancelled.asBoolean) return emptyList()
             if (code.size > SCOPE_TOKENS) return lexical
             val roles = arrayOfNulls<Kind>(code.size)
             val bindings = IntArray(code.size) { -1 }
-            LuaScopes(code) { index, declaration, captured ->
+            fun bind(index: Int, declaration: Int, captured: Boolean) {
                 if (declaration >= 0) bindings[index] = code[declaration].start
                 roles[index] = when {
                     declaration < 0 -> Kind.GLOBAL
@@ -43,6 +45,9 @@ object LuaHighlight {
                     else -> Kind.LOCAL
                 }
             }
+            val snapshot = LuaAstSnapshot.read(code)
+            if (cancelled.asBoolean) return emptyList()
+            if (snapshot?.visitNames(::bind) != true) LuaScopes(code, ::bind)
             if (cancelled.asBoolean) return emptyList()
             var i = 0
             lexical.map { token ->

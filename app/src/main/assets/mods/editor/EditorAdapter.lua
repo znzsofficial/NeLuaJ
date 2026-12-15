@@ -156,7 +156,16 @@ local function new(view, session, onEdit, sora)
         local binding = session.identity()
         view.checkSyntax(function()
             if not disposed and session.isBinding(binding) then
-                report(view.hasSyntaxResult(), view.getError())
+                local items = view.syntaxProblems and view.syntaxProblems()
+                local revision = session.identity().bufferRevision
+                report(view.hasSyntaxResult(), view.getError(), items, function(index)
+                    if disposed or not session.isBinding(binding) or
+                        session.identity().bufferRevision ~= revision then return false end
+                    local item = items and items[index]
+                    if not item then return false end
+                    editor.setSelection(item.offset)
+                    return true
+                end)
             end
         end)
     end

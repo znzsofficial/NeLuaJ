@@ -1,5 +1,34 @@
 # NeLuaJ+ 测试方法说明
 
+[语言前端与候选内核 JVM 对照](../docs/language-runtime/01-first-batch.md#复现) 需要单独的固定提交检出目录，仅在运行时选型时显式执行。普通单测与 APK 构建不下载候选引擎。
+
+[独立应用构建与交互回归](../samples/lua-cards/README.md) 使用 HostBundle，仅包含候选内核和宿主，不打包下节的测试夹具。
+
+## 双后端与任务宿主
+
+使用下节相同的固定上游检出、JDK 21、SDK 和缓存。串行运行以下命令。选用新输出目录。最后一步仅在已启动、无同包安装的临时只读 NeLuaJ_UI 模拟器执行，先记录安装前状态。不要在个人设备运行。
+
+```powershell
+$d='D:/NeLuaJ-Test/runtimeNext'
+New-Item -ItemType Directory -Path $d
+./tools/with-test-temp.ps1 ./gradlew.bat --offline --no-parallel :language:test :compiler:test :compiler:generateArtFixtures :compiler:installDist :runtime-core:test :runtime-async:test :runtime-host:test
+./tools/with-test-temp.ps1 pwsh -NoProfile -File tests/runtime/art/build.ps1 -Checkout D:/NeLuaJ-Test/runtimeA/luajvm -Sdk D:/Programs/AndroidSDK -OutputJar "$d/spi.jar" -ActivityBundle
+./tools/with-test-temp.ps1 ./gradlew.bat --offline --no-parallel "-PneluaProbeJar=$d/spi.jar" :runtime-probe:assembleDebug :runtime-probe:assembleMinified
+./tools/with-test-temp.ps1 pwsh -NoProfile -File tests/runtime/android/verify.ps1 -Serial emulator-5580 -Sdk D:/Programs/AndroidSDK -Evidence "$d/device1"
+```
+
+ActivityBundle 生成适配后的 Class JAR，由 AGP 统一转 DEX。仅指定 neluaProbeJar 时包含测试应用。检查两版的 JAVA_ANDROID_OK、VM_DEX_OK、PRESSURE_OK、VM_DEX_AND_HOST_OK、OLD_SCREEN_RELEASED 和 NEW_SCREEN_OK。详见[验证记录](../docs/language-runtime/06-validation.md#2026-12-15-工程编译与通用宿主)。
+
+## 独立 ART 取样
+
+[构建脚本](./runtime/art/build.ps1) 使用 JDK 21、Gradle 本机缓存中的 ASM 和 ASM Commons 9.9、SDK 37.2、Build Tools 37.0.0，以及上面锁定的 luajvm 检出目录。仅生成测试 JAR，输出路径须尚不存在。脚本不连接设备。
+
+```powershell
+./tools/with-test-temp.ps1 pwsh -NoProfile -File tests/runtime/art/build.ps1 -Checkout D:/NeLuaJ-Test/runtimeA/luajvm -Sdk D:/Programs/AndroidSDK -OutputJar D:/NeLuaJ-Test/runtimeIR/repro.jar
+```
+
+在只读测试模拟器上先记录目标目录快照，将 JAR 放入全新的临时目录并校验哈希，设为只读。使用设备 shell 执行 `timeout 25 dalvikvm -cp <测试包绝对路径> com.nekolaska.probe.ArtProbe`。每轮另起进程。见[测试条件与边界](../docs/language-runtime/06-validation.md#2026-12-15-局部-ir-与独立-art-验证)。
+
 本项目是 AndroLua 系 IDE：业务逻辑几乎全部写在 `app/src/main/assets/` 下的 Lua 模块里，
 Kotlin/Java 层承接运行时、平台传输、沙盒和布局分析等能力。测试策略围绕这个特点设计；维护约束和完整命令入口见 [docs/MAINTENANCE.md](../docs/MAINTENANCE.md)：
 
@@ -30,6 +59,26 @@ UI 套件模拟视图/宿主接口，只验证其调用与装配，不验证 And
 对外工具的 [McpProjectWorkflowTest](../app/src/test/java/com/nekolaska/mcp/server/McpProjectWorkflowTest.kt) 用同一跨文件夹具走真实桌面 loopback HTTP：路径搜索／整读和行号搜索／批量局部读取使用相同的小补丁和布局检查。统计工具往返和 UTF-8 响应体字节，另检验片段之外的变化会使旧版本写入失败。补丁使用真实 `PatchEngine` 与固定目录的原生事务，夹具不启动 Android Activity 或生产 Lua 宿主。
 
 [McpDocumentationTest](../app/src/test/java/com/nekolaska/mcp/server/McpDocumentationTest.kt) 使用随包文档验证搜索、语言回退、章节续读和真实 HTTP 工具调用。[LayoutEditorSourceTest](../app/src/test/java/com/androlua/layout/LayoutEditorSourceTest.kt) 验证布局属性局部修改、源码保真及 Lua 桥；真机上的画布手势、主题和布局效果单独验证。
+
+### 编辑器语义分析
+
+[LuaDiagnosticEngineTest](../app/src/test/java/com/nekolaska/editor/LuaDiagnosticEngineTest.kt) 覆盖多处语法错误、修复后编译、字面量隔离、可选关键字与诊断预算。LuaDiagnosticsTest 检查问题列表排序和清空。TestEditorAdapter 检查旧列表不能跳到新正文。
+
+[LuaOutlineTest](../app/src/test/java/com/nekolaska/editor/LuaOutlineTest.kt) 检查结构范围与名称筛选。[FoldRowsTest](../app/src/soraProbe/test/com/nekolaska/ideprobe/FoldRowsTest.java) 验证折叠行映射与嵌套状态。[LuaSemanticWarningsTest](../app/src/test/java/com/nekolaska/editor/LuaSemanticWarningsTest.kt) 覆盖静态表键和 nil 初始化。导航历史和菜单装配分别见 TestDefinitionNavigation 和 TestEditorSession。
+
+[LuaLocalEditsTest](../app/src/test/java/com/nekolaska/editor/LuaLocalEditsTest.kt) 对照局部重命名中的捕获、同名遮蔽、隐式导入、UTF-16、引用数上限和未使用提示。卡片回调与过期预览由 TestModuleCompletion 覆盖。
+
+[LuaAnalysisSessionTest](../app/src/test/java/com/nekolaska/editor/LuaAnalysisSessionTest.kt) 验证并发查询共享只读索引、推导预算隔离、等长编辑、恢复边界及点按局部变量时的类型和来源。`TestModuleCompletion` 检查连续点按、正文修订变化和只读提示不能写回文本。
+
+[LuaSemanticTypesTest](../app/src/test/java/com/nekolaska/editor/LuaSemanticTypesTest.kt) 核对运算、联合类型、多返回值、原型、Java 参数和注解补全。[LuaAssignmentFlowTest](../app/src/test/java/com/nekolaska/editor/LuaAssignmentFlowTest.kt) 检查分支合并与超限退出。[LuaDocTypesTest](../app/src/test/java/com/nekolaska/editor/LuaDocTypesTest.kt) 检查标记归属、伪标记和冲突。[LuaModuleChainTest](../app/src/test/java/com/nekolaska/editor/LuaModuleChainTest.kt) 检查局部包装、跨文件转发和逐层版本失效。统一包含在编辑器 JVM 测试中。
+
+### 编辑器方言对照
+
+[LuaAstParserTest](../app/src/test/java/com/nekolaska/editor/LuaAstParserTest.kt) 覆盖表达式结合方向、运算符边界、节点范围、嵌套控制流、片段隔离与资源上限。方言矩阵中的原文和格式化结果均要求 AST 完整消耗词元，编译器负责语法有效性检查。
+
+[LuaAstSnapshotTest](../app/src/test/java/com/nekolaska/editor/LuaAstSnapshotTest.kt) 比较编辑前后的语句复用、全量解析与局部解析、名称重新绑定和运算符相邻关系。[LuaAstBindingsTest](../app/src/test/java/com/nekolaska/editor/LuaAstBindingsTest.kt) 对照闭包、遮蔽和隐式绑定。[LuaAstDialectTest](../app/src/test/java/com/nekolaska/editor/LuaAstDialectTest.kt) 验证片段、错误尾段和方言分隔符。[LuaAstCorpusTest](../app/src/test/java/com/nekolaska/editor/LuaAstCorpusTest.kt) 检查随包脚本和清单模板，仅读取与编译，记录范围外或暂不支持的样本。
+
+[LuaDialectMatrixTest](../app/src/test/java/com/nekolaska/editor/LuaDialectMatrixTest.kt) 使用当前编译器，只编译样本。新增语法时同时检查词元、名字绑定、格式化及不完整输入。补全的恢复样本见 [LuaCompletionSyntaxTest](../app/src/test/java/com/nekolaska/editor/LuaCompletionSyntaxTest.kt)。[LuaFunctionFlowTest](../app/src/test/java/com/nekolaska/editor/LuaFunctionFlowTest.kt) 对照多处调用和分支返回，覆盖同名遮蔽、类型冲突、漏掉返回以及 16 与 17 条路径的边界。这些用例由 Gradle JVM 测试执行，不计入下方 Lua 脚本套件数。
 
 ## 快速开始
 

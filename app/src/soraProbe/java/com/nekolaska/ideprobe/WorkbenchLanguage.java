@@ -5,10 +5,16 @@ import android.os.Looper;
 import android.util.Log;
 
 import com.nekolaska.editor.LuaFormat;
+import com.nekolaska.editor.LuaDiagnosticEngine;
 import com.nekolaska.editor.LuaHighlight;
+import com.nekolaska.editor.ModernHighlight;
 import com.nekolaska.editor.LuaSyntax;
+import com.nekolaska.editor.LuaSemanticWarnings;
+import github.znzsofficial.neluaj.R;
+import io.github.rosemoe.sora.lang.diagnostic.DiagnosticDetail;
+import io.github.rosemoe.sora.lang.diagnostic.Quickfix;
 
-import org.luaj.LuaTable;
+import com.nekolaska.editor.EditorDiagnostics;
 
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -18,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import io.github.rosemoe.sora.lang.EmptyLanguage;
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion;
 import io.github.rosemoe.sora.lang.styling.Styles;
+import io.github.rosemoe.sora.lang.styling.inlayHint.SparseUpdateRange;
 import io.github.rosemoe.sora.lang.util.BaseAnalyzeManager;
 import io.github.rosemoe.sora.text.CharPosition;
 import io.github.rosemoe.sora.text.Content;
@@ -66,8 +73,6 @@ final class WorkbenchLanguage extends EmptyLanguage {
         private Runnable onCheck;
         // Cache only the current scoped snapshot. Moving the caret never re-lexes the file.
         private Runnable refreshReferences;
-        private boolean renderingReferences;
-        private int highlighted = -1;
 
         Analysis(SoraPane pane, String lineFormat) {
             this.pane = pane;
@@ -90,13 +95,12 @@ final class WorkbenchLanguage extends EmptyLanguage {
         private void cancel() {
             generation++;
             refreshReferences = null;
-            renderingReferences = false;
-            highlighted = -1;
             ui.removeCallbacksAndMessages(null);
             worker.getQueue().clear();
             formatting = false;
             result = null;
             diagnostics.reset();
+            pane.folds.clear();
             onCheck = null;
         }
 
@@ -126,29 +130,35 @@ final class WorkbenchLanguage extends EmptyLanguage {
             long id = generation, version = doc.getDocumentVersion();
             String ext = extension;
             String source = doc.toString();
-            int left = pane.getSelectionStart(), right = pane.getSelectionEnd();
             int tabWidth = pane.getTabWidth();
+            var snapshot = ext.equals("lua") && source.length() <= LuaSyntax.MAX_BYTES
+                    && com.nekolaska.language.NeLuaSource.enabled(source) ? new ModernHighlight(source) : null;
             worker.execute(() -> {
                 try {
-                    var tokens = FileHighlight.scan(ext, source, () -> generation != id);
+                    var tokens = snapshot != null ? snapshot.scan(() -> generation != id)
+                            : FileHighlight.scan(ext, source, () -> generation != id);
                     boolean scoped = ext.equals("lua") && tokens.stream().anyMatch(t -> t.getBinding() >= 0);
-                    int active = scoped ? LuaStyles.bindingAt(tokens, left, right) : -1;
-                    Styles ready = LuaStyles.render(source, tokens, active, () -> generation != id);
+                    var refs = scoped ? new LuaStyles.References() : null;
+                    Styles ready = LuaStyles.render(source, tokens, refs, () -> generation != id);
+                    if (generation != id) return;
                     WorkbenchStructure structure = WorkbenchStructure.scan(source, tokens, tabWidth, () -> generation != id);
                     structure.applyTo(ready);
+                    var blocks = ext.equals("lua") && generation == id
+                            ? com.nekolaska.editor.LuaOutline.blocks(source)
+                            : java.util.Collections.<com.nekolaska.editor.LuaOutline.Block>emptyList();
                     if (generation == id) ui.post(() -> {
                         if (!current(id, doc, version)) return;
                         getReceiver().updateBracketProvider(this, structure);
-                        if (scoped) {
-                            refreshReferences = () -> refresh(id, doc, version, source, tokens, structure);
-                            if (selectedBinding(tokens) != active) {
-                                // Force a fresh render even when the new caret is on whitespace.
-                                highlighted = -2;
-                                refreshReferences.run();
-                                return;
-                            }
-                            highlighted = active;
+                        if (refs != null && ready != null) {
+                            refs.select(selectedBinding(tokens), ignored -> {});
+                            refreshReferences = () -> {
+                                if (!current(id, doc, version) || pane.getStyles() != ready) return;
+                                var dirty = new SparseUpdateRange();
+                                if (refs.select(selectedBinding(tokens), dirty::addLine))
+                                    getReceiver().updateStyles(this, ready, dirty);
+                            };
                         }
+                        pane.folds.update(ready, blocks);
                         getReceiver().setStyles(this, ready);
                     });
                 } catch (RuntimeException failure) {
@@ -160,13 +170,33 @@ final class WorkbenchLanguage extends EmptyLanguage {
             });
             if (!WorkbenchCheck.supports(ext) || source.length() > LuaSyntax.MAX_BYTES) return;
             ui.postDelayed(() -> worker.execute(() -> {
-                WorkbenchCheck checked = WorkbenchCheck.run(ext, source, lineFormat, () -> generation != id);
+                WorkbenchCheck checked = WorkbenchCheck.run(ext, source, lineFormat, () -> generation != id, snapshot);
                 DiagnosticRegion region = checked.region;
+                boolean modern = com.nekolaska.language.NeLuaSource.enabled(source);
+                List<LuaDiagnosticEngine.Issue> errors = generation == id && ext.equals("lua")
+                        && !modern && checked.available && checked.error != null
+                        ? LuaDiagnosticEngine.analyze(source, () -> generation != id) : java.util.Collections.emptyList();
+                List<LuaSemanticWarnings.Issue> warnings = generation == id && ext.equals("lua")
+                        && !modern && checked.available && checked.error == null
+                        ? LuaSemanticWarnings.scan(source) : java.util.Collections.emptyList();
                 if (generation == id) ui.post(() -> {
                     if (!current(id, doc, version)) return;
                     result = checked;
-                    if (region != null) {
-                        diagnostics.setSyntax(region);
+                    if (region != null || !errors.isEmpty() || !warnings.isEmpty() || !checked.findings.isEmpty()) {
+                        // Keep compiler output for the menu and as a fallback for unrecognized errors.
+                        if (!checked.modern.isEmpty()) {
+                            for (var issue : checked.modern) diagnostics.addModern(issue);
+                        } else if (errors.isEmpty()) diagnostics.setSyntax(region);
+                        else for (var issue : errors) addSyntaxError(issue, id, doc, version);
+                        for (var finding : checked.findings) {
+                            String replacement = finding.getReplacement();
+                            var fixes = replacement == null ? null : quickfix("→ " + replacement, id, doc, version,
+                                    finding.getStart(), finding.getText(), replacement);
+                            var detail = new DiagnosticDetail(modern ? "NeLua" : "Lua", finding.getMessage(), fixes, null);
+                            diagnostics.addModern(new DiagnosticRegion(finding.getStart(), finding.getEnd(),
+                                    DiagnosticRegion.SEVERITY_WARNING, 3L * LuaSyntax.MAX_BYTES + 1 + finding.getStart(), detail));
+                        }
+                        for (var issue : warnings) addWarning(issue, id, doc, version);
                         getReceiver().setDiagnostics(this, diagnostics.snapshot());
                     }
                     Runnable reply = onCheck;
@@ -176,41 +206,111 @@ final class WorkbenchLanguage extends EmptyLanguage {
             }), 300);
         }
 
+        private void addSyntaxError(LuaDiagnosticEngine.Issue issue, long id, Content doc, long version) {
+            var context = pane.getContext();
+            int title, message;
+            switch (issue.getKind()) {
+                case MISSING_CLOSE -> {
+                    title = R.string.editor_missing_close;
+                    message = R.string.editor_missing_close_detail;
+                }
+                case MISSING_END -> {
+                    title = R.string.editor_missing_end;
+                    message = R.string.editor_missing_end_detail;
+                }
+                case MISSING_COMMA -> {
+                    title = R.string.editor_missing_comma;
+                    message = R.string.editor_missing_comma_detail;
+                }
+                case MISSING_VALUE -> {
+                    title = R.string.editor_missing_value;
+                    message = R.string.editor_missing_value_detail;
+                }
+                case MISSING_NAME -> {
+                    title = R.string.editor_missing_name;
+                    message = R.string.editor_missing_name_detail;
+                }
+                case UNEXPECTED_CLOSE -> {
+                    title = R.string.editor_unexpected_close;
+                    message = R.string.editor_unexpected_close_detail;
+                }
+                case UNFINISHED_COMMENT -> {
+                    title = R.string.editor_unfinished_comment;
+                    message = R.string.editor_unfinished_comment_detail;
+                }
+                case UNFINISHED_STRING -> {
+                    title = R.string.editor_unfinished_string;
+                    message = R.string.editor_unfinished_string_detail;
+                }
+                default -> { return; }
+            }
+            var fixes = quickfix(context.getString(R.string.editor_insert_token, issue.getExpected()),
+                    id, doc, version, issue.getEditStart(), "", issue.getReplacement());
+            var detail = new DiagnosticDetail(context.getString(title, issue.getExpected()),
+                    context.getString(message, issue.getLine(), issue.getOpener(), issue.getExpected()), fixes, null);
+            diagnostics.addLocal(new DiagnosticRegion(issue.getStart(), issue.getEnd(), DiagnosticRegion.SEVERITY_ERROR,
+                    2L * LuaSyntax.MAX_BYTES + 1 + issue.getStart(), detail));
+        }
+
+        private List<Quickfix> quickfix(String label, long id, Content doc, long version, int start,
+                                       String expected, String replacement) {
+            if (replacement == null) return null;
+            int end = start + expected.length();
+            return java.util.Collections.singletonList(new Quickfix(label, version, () -> {
+                if (!current(id, doc, version) || !pane.isEditable() || formatting
+                        || start < 0 || end > doc.length() || !expected.contentEquals(doc.subSequence(start, end))) return;
+                if (pane.replaceOffsets(start, end, replacement)) {
+                    int caret = start + replacement.length();
+                    pane.selectOffsets(caret, caret);
+                    pane.notifyIMEExternalCursorChange();
+                }
+            }));
+        }
+
+        private void addWarning(LuaSemanticWarnings.Issue issue, long id, Content doc, long version) {
+            var context = pane.getContext();
+            int from = issue.getStart(), end = issue.getEnd();
+            String title, message;
+            int action;
+            switch (issue.getKind()) {
+                case UNUSED -> {
+                    title = context.getString(R.string.editor_unused_title, issue.getExpected());
+                    message = context.getString(issue.getReplacement() == null
+                            ? R.string.editor_unused_conflict : R.string.editor_unused_detail);
+                    action = R.string.editor_unused_fix;
+                }
+                case DUPLICATE_KEY -> {
+                    title = context.getString(R.string.editor_duplicate_title);
+                    message = context.getString(R.string.editor_duplicate_detail, issue.getFirstLine());
+                    action = 0;
+                }
+                case REDUNDANT_NIL -> {
+                    title = context.getString(R.string.editor_nil_title);
+                    message = context.getString(R.string.editor_nil_detail);
+                    action = R.string.editor_nil_fix;
+                }
+                default -> { return; }
+            }
+            var fixes = action == 0 ? null : quickfix(context.getString(action), id, doc, version,
+                    issue.getEditStart(), issue.getExpected(), issue.getReplacement());
+            var detail = new DiagnosticDetail(title, message, fixes, null);
+            diagnostics.addLocal(new DiagnosticRegion(from, end, DiagnosticRegion.SEVERITY_WARNING,
+                    LuaSyntax.MAX_BYTES + 1 + from, detail));
+        }
+
         private int selectedBinding(List<LuaHighlight.Token> tokens) {
             return LuaStyles.bindingAt(tokens, pane.getSelectionStart(), pane.getSelectionEnd());
         }
 
         void selectionChanged() {
-            if (refreshReferences == null || renderingReferences) return;
+            if (refreshReferences == null) return;
             ui.removeCallbacks(refreshReferences);
             ui.postDelayed(refreshReferences, 55);
         }
 
-        private void refresh(long id, Content doc, long version, String source, List<LuaHighlight.Token> tokens,
-                             WorkbenchStructure structure) {
-            if (renderingReferences || !current(id, doc, version)) return;
-            int active = selectedBinding(tokens);
-            if (active == highlighted) return;
-            renderingReferences = true;
-            worker.execute(() -> {
-                Styles ready = LuaStyles.render(source, tokens, active, () -> generation != id);
-                structure.applyTo(ready);
-                if (generation == id) ui.post(() -> {
-                    if (!current(id, doc, version)) return;
-                    renderingReferences = false;
-                    if (selectedBinding(tokens) != active) {
-                        selectionChanged();
-                        return;
-                    }
-                    highlighted = active;
-                    getReceiver().setStyles(this, ready);
-                });
-            });
-        }
-
         // Explicit menu results arrive on the UI thread after project/version validation.
         // These use the module scanner's limit, independent of the smaller compiler budget.
-        void setModuleDiagnostics(String source, LuaTable items, String titleFormat, String messageFormat) {
+        void setModuleDiagnostics(String source, List<EditorDiagnostics.MissingMember> items, String titleFormat, String messageFormat) {
             if (!lua || getReceiver() == null || getContentRef() == null || pane.isReleased()
                     || source == null || source.length() > LuaHighlight.MAX_UNITS) return;
             Content doc = pane.getText();
@@ -238,6 +338,14 @@ final class WorkbenchLanguage extends EmptyLanguage {
         void check(Runnable reply) {
             if (!canCheck() || result != null) reply.run();
             else onCheck = reply;
+        }
+
+        List<EditorDiagnostics.Problem> problems() {
+            var index = pane.getText().getIndexer();
+            return diagnostics.problems(offset -> {
+                var point = index.getCharPosition(offset);
+                return "L" + (point.line + 1) + ":" + (point.column + 1);
+            });
         }
 
         boolean checked() {

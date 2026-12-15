@@ -40,7 +40,7 @@ object LuaDefinitions {
 
     private fun lookup(root: File, file: File, source: String, caret: Int): Target? {
         if (source.length > LIMIT || caret !in 0..source.length || !inProject(root.path, file.path)) return null
-        val tokens = LayoutSource.sourceTokens(source)
+        val tokens = LuaBufferTokens.read(source)
         val index = tokens.indexOfFirst { caret in it.start..it.end && (it.kind == "name" || it.kind == "string") }
         if (index < 0) return null
         val token = tokens[index]
@@ -49,7 +49,8 @@ object LuaDefinitions {
             token.kind == "string" -> index - if (tokens.at(index - 1) == "(") 2 else 1
             else -> -1
         }
-        val chunk = LuaChunk(tokens)
+        val symbols = LuaLocalSymbols(tokens)
+        val chunk = LuaChunk(tokens, symbols.scopes)
         if (call >= 0) {
             val module = moduleAt(tokens, call, chunk) ?: return null
             return moduleTarget(root, file, module, null)
@@ -66,7 +67,7 @@ object LuaDefinitions {
         // can still navigate to lexical storage, even after reassignment.
         fun localTarget(): Target? {
             if (tokens.at(index + 1) in listOf("(", "{") || tokens.getOrNull(index + 1)?.kind == "string") return null
-            val id = LuaLocalSymbols(tokens).declaration(index) ?: return null
+            val id = symbols.declaration(index) ?: return null
             if (id == index || tokens.at(id + 1) == "=" && tokens.at(id + 2) in listOf("require", "if", "?")) return null
             return Target(file.path, tokens[id].start)
         }

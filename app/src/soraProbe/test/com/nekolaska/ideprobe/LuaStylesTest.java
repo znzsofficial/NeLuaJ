@@ -45,7 +45,12 @@ public class LuaStylesTest {
         assertEquals(-1, LuaStyles.bindingAt(tokens, source.lastIndexOf('x'), source.lastIndexOf('x')));
         assertEquals(-1, LuaStyles.bindingAt(tokens, source.indexOf("x=x"), source.indexOf("x=x")));
         assertEquals(source.indexOf("f ="), LuaStyles.bindingAt(tokens, source.indexOf("f()"), source.indexOf("f()")));
-        var spans = LuaStyles.render(source, tokens, start, () -> false).getSpans();
+        var refs = new LuaStyles.References();
+        var spans = LuaStyles.render(source, tokens, refs, () -> false).getSpans();
+        var unchanged = spans.read().getSpansOnLine(0).get(0);
+        var dirty = new java.util.ArrayList<Integer>();
+        assertTrue(refs.select(start, dirty::add));
+        assertEquals(java.util.Arrays.asList(1, 2, 3, 4, 5), dirty);
         assertEquals(LuaStyles.UPVALUE_NAME, color(spans, 3, 28));
         int hits = 0;
         for (int i = 0; i < spans.getLineCount(); i++) {
@@ -54,8 +59,30 @@ public class LuaStylesTest {
             }
         }
         assertEquals(5, hits);
+        dirty.clear();
+        assertFalse(refs.select(start, dirty::add));
+        assertTrue(dirty.isEmpty());
+        assertTrue(refs.select(shadow, dirty::add));
+        assertEquals(java.util.Arrays.asList(1, 2, 3, 4, 5), dirty);
+        assertEquals(LuaStyles.UPVALUE_NAME, color(spans, 3, 28));
+        hits = 0;
+        for (int i = 0; i < spans.getLineCount(); i++) {
+            for (var span : spans.read().getSpansOnLine(i)) {
+                if (TextStyle.getBackgroundColorId(span.getStyle()) == LuaStyles.REFERENCE) {
+                    assertEquals(2, i);
+                    hits++;
+                }
+            }
+        }
+        assertEquals(2, hits);
+        dirty.clear();
+        assertTrue(refs.select(-1, dirty::add));
+        assertEquals(java.util.Collections.singletonList(2), dirty);
+        assertSame(unchanged, spans.read().getSpansOnLine(0).get(0));
+        for (var span : spans.read().getSpansOnLine(2))
+            assertEquals(0, TextStyle.getBackgroundColorId(span.getStyle()));
         assertEquals(-1, LuaStyles.bindingAt(FileHighlight.scan("aly", source, () -> false), start, start));
-        assertNull(LuaStyles.render(source, tokens, start, () -> true));
+        assertNull(LuaStyles.render(source, tokens, new LuaStyles.References(), () -> true));
     }
 
     @Test public void dataStylesCannotLeakIntoPlainText() {

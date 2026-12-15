@@ -24,6 +24,11 @@ local controller = nav.new {
   run = function(work, done) complete = function() done(work()) end end,
   valid = function() return exists end,
   locate = function() return {path = b, offset = 22, version = 'expected'} end,
+  outline = function(buffer, filter)
+    assert(buffer == text and filter == 'run')
+    return {{offset = 4, label = 'run()'}}
+  end,
+  showOutline = function(list, select) choose = select end,
   references = function(_, path, buffer, position)
     assert(path == a and text == buffer and caret == position)
     return results
@@ -44,6 +49,18 @@ local controller = nav.new {
     return true
   end,
 }
+controller.outline('run')
+complete()
+session.invalidateBuffer()
+choose(1)
+assert(caret == 7)
+controller.outline('run')
+complete()
+choose(1)
+assert(caret == 4)
+controller.jump(true)
+complete()
+assert(caret == 7)
 controller.jump(false)
 anchor = 1
 complete()

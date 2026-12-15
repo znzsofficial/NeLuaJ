@@ -72,15 +72,16 @@ object LuaReferences {
     private fun query(root: File, file: File, text: String, caret: Int): Result? {
         if (text.length > LIMIT || caret !in 0..text.length || !inProject(root.path, file.path)) return null
         FileMutationEngine.path(file.path)
-        val tokens = LayoutSource.sourceTokens(text)
+        val tokens = LuaBufferTokens.read(text)
         val index = tokens.indexOfFirst { it.kind == "name" && caret in it.start..it.end }
         val token = tokens.getOrNull(index) ?: return null
-        val chunk = LuaChunk(tokens)
+        val symbols = LuaLocalSymbols(tokens)
+        val chunk = LuaChunk(tokens, symbols.scopes)
         val symbol = token.text
         val result = if (chunk.export(symbol)?.key == token.start) {
             Result(file, null, null, symbol)
         } else if (!chunk.member(index)) {
-            return LuaLocalSymbols(tokens).references(file, index)
+            return symbols.references(file, index)
         } else {
             val reads = chunk.memberReads(symbol)
             val spec = reads.firstOrNull { it.token == token }?.module ?: return null

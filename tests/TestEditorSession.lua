@@ -584,6 +584,7 @@ do
   end
   package.loaded["activities.main.Actions"] = { snack = function(value) message = value end }
   local S = res.string
+  S.file_outline = "Outline"
   S.search_replaced_n, S.search_whole_word, S.search_match_case = "Replaced %d", "Word", "Case"
   S.search_empty, S.search_no_result, S.clear, S.replace = "Enter a term", "No matches", "Clear", "Replace"
   mSearch, mSearchEdit, mReplaceEdit, search_options = widget(), widget(), widget(), widget()
@@ -661,6 +662,7 @@ do
   loadBuffer("/search/d.lua", deseret .. "é 中é é_ é́ É " .. emoji .. "é")
   mSearchEdit.setText("é")
   search_options.onClick(search_options)
+  assert(popupItems.Outline and popupItems.Outline.onMenuItemClick)
   popupItems.Word.onMenuItemClick()
   assert(search_count.text == "0/2", "wrong Unicode word boundaries at UTF-16 offsets: " .. table.concat(Search.refresh().starts, ", "))
   search_options.onClick(search_options)

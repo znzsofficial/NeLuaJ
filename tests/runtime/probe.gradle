@@ -1,0 +1,17 @@
+// Export the actual unit-test classpath without adding the candidate to any app configuration.
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    def tests = app.tasks.named('testDebugUnitTest', Test)
+    def compiler = gradle.rootProject.project(':compiler').tasks.named('jar', Jar)
+    def dir = new File(app.property('probeDir'))
+    def export = app.tasks.register('exportProbeClasspath') {
+        dependsOn(compiler)
+        doLast {
+            // Keep the *unmodified* upstream core first for the differential baseline.
+            def paths = [dir, new File(dir, 'core'), compiler.get().archiveFile.get().asFile] + tests.get().classpath.files.toList()
+            def value = paths.collect { it.absolutePath.replace('\\', '/') }.join(File.pathSeparator)
+            new File(dir, 'classpath.txt').setText('-cp "' + value + '"', 'UTF-8')
+        }
+    }
+    tests.configure { finalizedBy(export) }
+}

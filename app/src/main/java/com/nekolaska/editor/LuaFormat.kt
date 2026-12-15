@@ -1,7 +1,9 @@
 package com.nekolaska.editor
 
 import com.androlua.layout.LayoutSource
-import com.androlua.layout.LayoutSource.Token
+import com.nekolaska.language.LuaToken
+import com.nekolaska.language.ModernLua
+import com.nekolaska.language.NeLuaSource
 
 /** Change horizontal whitespace only. Keep literals, comments and line separators verbatim. */
 object LuaFormat {
@@ -21,16 +23,19 @@ object LuaFormat {
         val first = if (left == right) 0 else source.lastIndexOfAny(charArrayOf('\r', '\n'), left - 1) + 1
         val limit = if (left == right) source.length else
             source.indexOfAny(charArrayOf('\r', '\n'), right - 1).takeIf { it >= 0 } ?: source.length
-        if (LuaSyntax.check(source).status != LuaSyntax.Status.OK) return null
         return try {
-            val tokens = LayoutSource.sourceTokens(source)
-            val scopes = LuaScopes(tokens)
-            val gaps = spaceBefore(tokens)
+            val modern = NeLuaSource.enabled(source)
+            if (!modern && LuaSyntax.check(source).status != LuaSyntax.Status.OK) return null
+            val layout = if (modern) modernLayout(ModernLua.analyze(source).parsed ?: return null)
+                else legacyLayout(source)
+            val tokens = layout.tokens
+            val gaps = layout.gaps
             val output = StringBuilder(source.length)
             var copied = 0
             for ((i, token) in tokens.withIndex()) {
                 if (token.start < first) continue
                 if (token.start >= limit) break
+                if (layout.verbatim[i]) continue
                 if (i > 0 && tokens[i - 1].line == token.line) {
                     // Add missing separators only. Never consume a gap containing comments
                     // or collapse spacing the author may have used to align columns.
@@ -44,9 +49,7 @@ object LuaFormat {
                 // A long string or comment can end on the same line as the
                 // first code token. Never treat its content as indentation.
                 if (start < copied || indentEnd(source, start) != token.start) continue
-                val closes = !scopes.field(i) && (token.text in outdent ||
-                    token.text == "do" && scopes.functionEnd(i) == null)
-                val depth = scopes.depth[i] - if (closes) 1 else 0
+                val depth = layout.depth(i)
                 if (depth < 0) return null
                 val width = if (tabs) depth else depth * spaces
                 if (output.length + (start - copied) + width > LuaSyntax.MAX_BYTES) return null
@@ -59,8 +62,11 @@ object LuaFormat {
             if (formatted == source) return source
             // A dialect extension not covered by the layout lexer must not turn a
             // successful parse into invalid source or change the token sequence.
-            if (LuaSyntax.check(formatted).status != LuaSyntax.Status.OK) return null
-            val checked = LayoutSource.sourceTokens(formatted)
+            val checked = if (modern) ModernLua.analyze(formatted).parsed?.tokens ?: return null
+            else {
+                if (LuaSyntax.check(formatted).status != LuaSyntax.Status.OK) return null
+                LayoutSource.sourceTokens(formatted)
+            }
             formatted.takeIf { checked.size == tokens.size && tokens.indices.all { i ->
                 tokens[i].text == checked[i].text && tokens[i].kind == checked[i].kind
             } }
@@ -72,13 +78,84 @@ object LuaFormat {
         }
     }
 
+    private class Layout(
+        val tokens: List<LuaToken>, val gaps: BooleanArray,
+        val verbatim: BooleanArray = BooleanArray(tokens.size), val depth: (Int) -> Int
+    )
+
+    private fun legacyLayout(source: String): Layout {
+        val tokens = LuaBufferTokens.read(source)
+        val scopes = LuaScopes(tokens)
+        val index = LuaAstSnapshot.read(tokens)?.index
+        val hanging = index?.let { LuaContinuationIndent.compute(tokens, scopes, it) }
+        return Layout(tokens, spaceBefore(tokens, index)) { i ->
+            val closes = !scopes.field(i) && (tokens[i].text in outdent ||
+                tokens[i].text == "do" && scopes.functionEnd(i) == null)
+            val base = scopes.depthAt(i) - if (closes) 1 else 0
+            if (base < 0) -1 else base + (hanging?.get(i) ?: 0)
+        }
+    }
+
+    /** Work on original token spans, never on the VM expansion or the legacy projection. */
+    private fun modernLayout(parsed: ModernLua.Parsed): Layout {
+        val tokens = parsed.tokens
+        val index = LuaAstIndex(parsed.tree)
+        val gaps = spaceBefore(tokens, index)
+        val depth = IntArray(tokens.size + 1)
+        val verbatim = BooleanArray(tokens.size)
+        fun nest(start: Int, stop: Int) {
+            if (start < stop) {
+                depth[start]++
+                depth[stop]--
+            }
+        }
+        index.visit { node ->
+            when (node) {
+                is LuaAst.Block -> if (node !== parsed.tree) nest(node.start, node.stop)
+                is LuaAst.Selection -> {
+                    nest(node.cases.first().start, node.stop - 1)
+                    // Synthetic return blocks include the then/default marker.
+                    // Only their values are nested inside the arm.
+                    for (arm in node.cases) {
+                        val at = arm.body.start
+                        if (tokens[at].text in setOf("then", "default")) {
+                            depth[at]--
+                            depth[at + 1]++
+                        }
+                    }
+                }
+                is LuaAst.Interpolated -> verbatim.fill(true, node.start + 1, node.stop)
+                is LuaAst.Binary -> if (node.op == "??") {
+                    gaps[node.left.stop] = true
+                    gaps[node.left.stop + 2] = true
+                }
+                else -> Unit
+            }
+        }
+        // Multi-line delimiters add one level. An inline callback already has
+        // its own block, so call(v => do ... end) needs no extra indentation.
+        val opens = ArrayDeque<Int>()
+        for ((i, token) in tokens.withIndex()) {
+            if (verbatim[i]) continue
+            when (token.text) {
+                "(", "[", "{" -> opens.addLast(i)
+                ")", "]", "}" -> {
+                    val open = opens.removeLast()
+                    if (tokens[open + 1].line != tokens[open].line || token.text == "}") nest(open + 1, i)
+                }
+            }
+        }
+        for (i in 1 until depth.size) depth[i] += depth[i - 1]
+        return Layout(tokens, gaps, verbatim) { depth[it] }
+    }
+
     private val operators = setOf("=", "==", "~=", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/",
         "%", "^", "..", "//", "<<", ">>", "&", "|", "~", "&&", "||", "->", "=>",
         "+=", "-=", "*=", "/=", "%=", "^=", "..=", "//=", "<<=", ">>=", "&=", "|=")
     private val nonValues = setOf("return", "if", "elseif", "then", "else", "while", "until",
         "do", "in", "and", "or", "not", "case", "switch", "when", "defer", "local", "for")
 
-    private fun spaceBefore(tokens: List<Token>): BooleanArray {
+    private fun spaceBefore(tokens: List<LuaToken>, index: LuaAstIndex?): BooleanArray {
         val gaps = BooleanArray(tokens.size + 1)
         var i = 0
         while (i < tokens.size) {
@@ -96,7 +173,8 @@ object LuaFormat {
                 val prev = tokens.getOrNull(i - 1)
                 val value = prev != null && (prev.kind != "symbol" && prev.text !in nonValues ||
                     prev.text in setOf(")", "]", "}", "..."))
-                if (op in operators && (op != "-" && op != "~" || value)) {
+                val unary = (op == "-" || op == "~") && (index?.isUnary(i) ?: !value)
+                if (op in operators && !unary) {
                     gaps[i] = true
                     gaps[last + 1] = true
                 }

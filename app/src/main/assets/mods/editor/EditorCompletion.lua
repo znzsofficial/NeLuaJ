@@ -29,7 +29,7 @@ function _M.members(env)
         if disposed then return end
         local path = env.session.current()
         if not path or not path:match('%.lua$') then return clear() end
-        local caret, hint, words, plain, java, classes = env.peek()
+        local caret, hint, words, plain, java, classes, inspect, composing = env.peek()
         if not caret then return clear() end
         if active and env.session.isBinding(active) and active.caret == caret and active.hint == hint
             and active.bufferRevision == env.session.identity().bufferRevision then return end
@@ -37,7 +37,7 @@ function _M.members(env)
         if busy then return end
         local root
         if not plain then root = env.root(path) end
-        if not root and not words and not java and not classes then return end
+        if not inspect and not root and not words and not java and not classes then return end
         local text = changedText or env.text()
         local request = env.session.identity(text)
         request.caret, request.hint = caret, hint
@@ -50,7 +50,9 @@ function _M.members(env)
         end
         -- A project binding wins. Never show two candidate strips for one prefix.
         env.run(function()
-            local list = root and env.query(root, path, text, caret)
+            local list = inspect and env.inspect(text, caret)
+            if composing then return list end
+            if not list and root then list = env.query(root, path, text, caret) end
             if not list and java then list = env.javaQuery(text, caret) end
             if not list and classes then list = classes.completeClass(text, caret) end
             if list then return list end
@@ -58,6 +60,13 @@ function _M.members(env)
         end, function(list)
             busy = false
             if not list or not current() then return end
+            if list[1] and type(list[1]) == "table" and list[1].kind == "local" then
+                return env.show(list, function(item)
+                    if item ~= list[1] or not item.rename or not current() then return end
+                    clear()
+                    env.rename(request, text, caret, item.label)
+                end)
+            end
             env.show(list, function(name)
                 if busy or not current() then return end
                 -- Signature rows only describe the call. A method edit can place

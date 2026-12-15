@@ -24,7 +24,6 @@ import org.luaj.LuaValue;
 
 import io.github.rosemoe.sora.widget.base.EditorPopupWindow;
 import io.github.rosemoe.sora.widget.component.EditorDiagnosticTooltipWindow;
-import io.github.rosemoe.sora.widget.schemes.EditorColorScheme;
 
 /** A view of EditorCompletion results. Never queries, validates or edits the project itself. */
 final class CompletionPopup extends EditorPopupWindow implements ViewTreeObserver.OnPreDrawListener {
@@ -37,25 +36,21 @@ final class CompletionPopup extends EditorPopupWindow implements ViewTreeObserve
     private final int[] location = new int[2];
     private final int primary, foreground, muted;
     private SoraPane.CompletionChoice choose;
+    private boolean inspection;
     private int anchor, selected, widthLimit, desiredWidth, desiredHeight, x, y;
 
     CompletionPopup(SoraPane pane) {
         // We clamp against the visible editor and IME ourselves, including while reflowing.
         super(pane, FEATURE_SHOW_OUTSIDE_VIEW_ALLOWED);
         this.pane = pane;
-        var scheme = pane.getColorScheme();
-        primary = scheme.getColor(EditorColorScheme.LINE_NUMBER_CURRENT);
-        foreground = scheme.getColor(EditorColorScheme.TEXT_NORMAL);
-        muted = scheme.getColor(EditorColorScheme.LINE_NUMBER);
-        var background = new GradientDrawable();
-        background.setCornerRadius(dp(10));
-        background.setColor(scheme.getColor(EditorColorScheme.WHOLE_BACKGROUND));
-        background.setStroke(dp(1), tint(foreground, 42));
+        var style = new PopupStyle(pane, pane.getColorScheme());
+        primary = style.primary;
+        foreground = style.foreground;
+        muted = style.muted;
         list = new LinearLayout(pane.getContext());
         list.setOrientation(LinearLayout.VERTICAL);
         scroll = new ScrollView(pane.getContext());
-        scroll.setBackground(background);
-        scroll.setPadding(dp(4), dp(4), dp(4), dp(4));
+        style.apply(scroll);
         scroll.setMinimumWidth(dp(158));
         scroll.addView(list, ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT);
         setContentView(scroll);
@@ -71,7 +66,8 @@ final class CompletionPopup extends EditorPopupWindow implements ViewTreeObserve
     private int dp(int value) { return Math.round(value * pane.getDpUnit()); }
     private static int tint(int color, int alpha) { return (alpha << 24) | (color & 0xffffff); }
 
-    void showRows(LuaTable rows, SoraPane.CompletionChoice callback) {
+    void showRows(LuaTable rows, SoraPane.CompletionChoice callback, boolean inspection) {
+        this.inspection = inspection;
         anchor = pane.caretOffset();
         selected = -1;
         widthLimit = 0;
@@ -80,7 +76,12 @@ final class CompletionPopup extends EditorPopupWindow implements ViewTreeObserve
         for (int i = 1; i <= count; i++) {
             LuaValue item = rows.rawget(i);
             if (!item.istable() || !item.rawget("label").isstring()) continue;
-            var row = row(item, i);
+            var row = inspection ? new SymbolCard(pane, item, foreground, muted, primary, () -> {
+                if (!isShowing() || choose == null || !current()) return;
+                var action = choose;
+                dismiss();
+                action.choose(1);
+            }) : row(item, i);
             if (selected < 0 && row.isClickable()) selected = list.getChildCount();
             list.addView(row, LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         }
@@ -163,7 +164,7 @@ final class CompletionPopup extends EditorPopupWindow implements ViewTreeObserve
     }
 
     private boolean current() {
-        return pane.canShowCompletions() && pane.caretOffset() == anchor
+        return pane.canShowRows(inspection) && pane.caretOffset() == anchor
                 && !pane.getComponent(EditorDiagnosticTooltipWindow.class).isShowing();
     }
 

@@ -1,0 +1,2 @@
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@id/finish,@id/topic,@id/meter,@id/position,@id/face,@id/flip,@id/prev,@id/online,@id/next,@id/status,@id/master,@id/catalog,@id/catalogList,@id/catalogTitle,@id/catalogQuestion,@id/catalogHeading,@id/catalogProgress,@id/catalogBack"/>

@@ -58,6 +58,10 @@ function M.build(id)
   elseif id == "blank" then
     panel[#panel + 1] = appBar()
     panel[#panel + 1] = text(S.project_preview_blank, muted)
+  elseif id == "nelua" then
+    panel[#panel + 1] = text("NeLua", primary)
+    panel[#panel + 1] = text("0", muted)
+    panel[#panel + 1] = action("+1", true)
   elseif id == "form" then
     panel[#panel + 1] = field(S.project_preview_name)
     panel[#panel + 1] = action(S.project_preview_greet, true)

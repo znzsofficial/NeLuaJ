@@ -1,13 +1,23 @@
 # NeLuaJ+ 文档总索引
 
-按读者与任务组织，不要求从头阅读。仓库维护文档以中文为主；应用内指南按下方目录提供中英文版本。
+## 先选工程版本
+
+| 使用场景 | 入口 | 维护范围 |
+| --- | --- | --- |
+| 新版 NeLua 工程（开发中） | [开发者手册](./manual/README.md) | 从模板到运行，按任务讲解，标明实验能力 |
+| 给代码助手提供上下文 | [AI 参考](./ai/README.md) | 可复制的最小示例、限制和常见误用 |
+| 已发布的 LuaJ++ 工程 | [版本与签名](./RELEASE_NOTES.md) · [本地封存记录](language-runtime/legacy-freeze.md) | 以发行提交内的文档为准。下方旧 API 只适用于旧宿主 |
+| 维护编译器和运行时 | [架构与验证](./language-runtime/README.md) | 语义、实现边界、测试证据与发布门槛 |
+
+新版手册和 AI 参考的 Markdown 是 IDE 内置页的源文件。用 `pwsh -File tools/render-nelua-help.ps1` 生成，再加 `-Check` 校验同步。旧文档保留原路径，避免破坏历史链接。开发次序只在路线图维护，APK 哈希与验证条件只在对应验证记录维护。
 
 ## 当前版本与后续开发
 
 | 想了解什么 | 从这里开始 |
 |---|---|
-| 本体 76、Standard 76 和 Builder 1.3.4 | [更新日志](../CHANGELOG.md) · [发版说明](./RELEASE_NOTES.md) · [签名与哈希](./HOME_VALIDATION.md#2026-12-14-本体-76-与-builder-134-签名构建) |
-| Runtime 是否含 Agent、MCP 或 Sora | [签名版底包对照](./RUNTIME_INVENTORY.md#签名版-76-的底包边界) |
+| 本体 77、Standard 77 和 Builder 1.3.4 | [更新日志](../CHANGELOG.md) · [发版说明](./RELEASE_NOTES.md) · [签名与哈希](./HOME_VALIDATION.md#2026-12-14-本体与-standard-77-签名构建) |
+| Runtime 是否含 Agent、MCP 或 Sora | [签名版底包对照](./RUNTIME_INVENTORY.md#签名版-77-的底包边界) |
+| 共享前端、新编译器和 JVM 内核 | [语言与运行时、语法及首次预览目标](./language-runtime/README.md) · [验证入口](./MAINTENANCE.md#语言模块与运行时) |
 | 变量、作用域和 AST 做到哪一步 | [现有分析能力与后续顺序](./IDE_DEPENDENCIES.md#光标处的变量分析) |
 | 后续可能使用的开源库 | [候选和选用条件](./IDE_DEPENDENCIES.md#后续选型) |
 | 恢复开发 | [路线图当前基线](./DEVELOPMENT_ROADMAP.md#压缩后从这里开始) · [按改动范围验证](./MAINTENANCE.md#编辑器按改动范围验证) |

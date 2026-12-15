@@ -36,7 +36,23 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NeLuaJ+"
-include(":app")
+if (providers.gradleProperty("neluaEmbedded").orNull == "true") {
+    require(providers.gradleProperty("neluaHostJar").isPresent) {
+        "Embedded Runner needs -PneluaHostJar pointing to the adapted Android host JAR"
+    }
+    include(":embedded-runner")
+}
+if (providers.gradleProperty("neluaHostJar").isPresent) {
+    include(":lua-cards", ":nelua-runner")
+    project(":lua-cards").projectDir = file("samples/lua-cards")
+}
+include(":app", ":application-frontend", ":language", ":runtime-core", ":compiler", ":runtime-async", ":runtime-host")
+
+// The isolated Activity consumes the already rewritten classes, never the desktop VM JAR.
+if (providers.gradleProperty("neluaProbeJar").isPresent) {
+    include(":runtime-probe")
+    project(":runtime-probe").projectDir = file("tests/runtime/android")
+}
 
 // The two local libraries are fixtures, never part of a normal IDE or runtime build.
 if (providers.gradleProperty("ideIsolationProbe").orNull == "true") {

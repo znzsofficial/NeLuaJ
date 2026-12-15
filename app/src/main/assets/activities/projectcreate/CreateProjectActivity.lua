@@ -21,7 +21,10 @@ local host, S = this, res.string
 host.setTheme(R.style.Theme_NeLuaJ_Material3_DynamicColors)
 host.dynamicColor()
 local colors = host.themeUtil
-local templates = Registry.list()
+local detected, embedded = pcall(function()
+  return luajava.bindClass("com.nekolaska.editor.NeLuaRun").embedded()
+end)
+local templates = Registry.list(detected and embedded and "nelua" or nil)
 local modules = { "time", "array", "strings", "anim", "rxlua", "vconsole" }
 local formControls = { "project_appName", "project_packageName", "project_theme_family", "project_titlebar",
   "project_internet", "project_debug_mode", "project_open_after", "project_advanced_toggle" }
@@ -129,6 +132,7 @@ local function showReview(result, template)
   binding.review_package.setText(result.config.packageName)
   binding.review_template.setText(S[template.titleKey])
   binding.review_path.setText(result.projectPath)
+  binding.review_theme_group.setVisibility(template.id == "nelua" and 8 or 0)
   binding.review_theme.setText(themeLabels[result.config.themeName])
   binding.review_permissions.setText(#result.permissions == 0 and S.project_no_permissions
     or table.concat(result.permissions, "\n"))
@@ -173,6 +177,7 @@ local function enterStep(previous, nextPage)
   view.animate().translationX(0).alpha(1).setDuration(180).setInterpolator(stepInterpolator).start()
 end
 
+local advanced = false
 local function render(state)
   local configuring, reviewing = state.page == "configuration", state.page == "review"
   local previous = shownPage
@@ -197,6 +202,10 @@ local function render(state)
     actionBar.setSubtitle(S.project_create_step:format(steps[state.page], 3))
   end
   if configuring then
+    local legacy = state.template.id ~= "nelua"
+    binding.project_theme_options.setVisibility(legacy and 0 or 8)
+    binding.project_advanced_toggle.setVisibility(legacy and 0 or 8)
+    binding.project_advanced.setVisibility(legacy and advanced and 0 or 8)
     for _, id in ipairs(formControls) do binding[id].setEnabled(not state.busy) end
     binding.project_internet.setEnabled(not state.busy and internetMode(state.template) == "optional")
     binding.project_template_summary.setText(S[state.template.titleKey])
@@ -231,7 +240,7 @@ local function selectTemplate(template)
   updating = true
   -- Forced permission values should not replace the user's choice on optional templates.
   binding.project_internet.setChecked(usesInternet(template))
-  if not flow.template then
+  if not flow.template and template.id ~= "nelua" then
     binding.project_debug_mode.setChecked(template.defaults.debugMode ~= false)
   end
   updating = false
@@ -339,7 +348,6 @@ for _, id in ipairs({ "project_debug_mode", "project_open_after" }) do
 end
 for _, id in ipairs(modules) do binding["module_" .. id].setOnCheckedChangeListener(edited) end
 
-local advanced = false
 binding.project_advanced_toggle.onClick = function()
   if flow.page ~= "configuration" or flow.busy then return end
   advanced = not advanced
@@ -357,9 +365,12 @@ binding.primary_review.onClick = function()
   local options = { templateId = flow.template.id, appName = trim(binding.project_appName.text),
     packageName = trim(binding.project_packageName.text), themeName = theme,
     rootPath = tostring(Bean.Path.app_root_pro_dir), useInternet = binding.project_internet.isChecked(),
-    debugMode = binding.project_debug_mode.isChecked(), modules = {} }
-  for _, id in ipairs(modules) do
-    if binding["module_" .. id].isChecked() then options.modules[#options.modules + 1] = id end
+    modules = {} }
+  if flow.template.id ~= "nelua" then
+    options.debugMode = binding.project_debug_mode.isChecked()
+    for _, id in ipairs(modules) do
+      if binding["module_" .. id].isChecked() then options.modules[#options.modules + 1] = id end
+    end
   end
   formPosition = { focus = host.getCurrentFocus(), scroll = binding.configuration.getScrollY() }
   hideKeyboard(formPosition.focus)

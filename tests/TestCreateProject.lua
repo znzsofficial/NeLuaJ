@@ -419,9 +419,23 @@ back()
 assert(views.templates.visibility == 0 and views.templates.enteredFrom == nil)
 motionEnabled = true
 
+views.module_time.setChecked(true)
+views.project_template_nelua.onClick()
+assert(views.project_theme_options.visibility == 8 and views.project_advanced_toggle.visibility == 8)
+views.primary_review.onClick()
+runJob()
+assert(views.review.visibility == 0 and reviewed.templateId == "nelua" and reviewed.debugMode == nil)
+assert(views.review_theme_group.visibility == 8 and #reviewed.modules == 0)
+back()
+finishTapGuard()
+back()
+assert(views.module_time.isChecked())
+views.module_time.setChecked(false)
+
 -- Exercise every dropdown combination on the blank template: exact legacy
 -- theme values and generator flags must survive the new presentation.
 views.project_template_blank.onClick()
+assert(views.project_theme_options.visibility == 0 and views.project_advanced_toggle.visibility == 0)
 assert(views.project_template_summary.text == "template_blank_title")
 assert(views.project_advanced.visibility == 8 and views.primary_review.enabled)
 for family = 0, 3 do

@@ -231,10 +231,14 @@ local checked, message, rejected, deliver, reject
 function pane.checkSyntax(callback) deliver = callback end
 function pane.hasSyntaxResult() return checked end
 function pane.getError() return message end
+function pane.syntaxProblems() return {{offset=10, label="L1:11"}} end
 function pane.formatLua(callback) reject = callback end
 local reports = 0
-local function report(ok, text)
+local problemJump
+local function report(ok, text, items, jump)
   assert(ok == checked and text == message)
+  assert(items[1].offset == 10)
+  problemJump = jump
   reports = reports + 1
 end
 checked, message = false, nil
@@ -243,6 +247,7 @@ deliver()
 checked, message = true, "3: missing end"
 sora.checkSyntax(report)
 deliver()
+assert(problemJump(1) and active == 10 and not problemJump(2))
 assert(reports == 2 and sora.format(function() rejected = true end))
 reject()
 assert(rejected)
@@ -252,6 +257,7 @@ sora.format(function() rejected = true end)
 assert(sora.format() == false)
 sora.undo()
 assert(line == beforeEdit and #changes == 2 and not sora.flushChanges())
+assert(not problemJump(1), "discard problem list after an edit")
 local ok, why = sora.replace(request, beforeEdit, 10, 2, "load", 14)
 assert(not ok and why == "stale" and writes == 1)
 sora.redo()

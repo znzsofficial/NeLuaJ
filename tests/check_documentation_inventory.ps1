@@ -55,7 +55,13 @@ $documents = @('README.md', 'README_CN.md', 'docs/README.md', 'docs/BUILDING.md'
   'docs/MAINTENANCE.md', 'docs/HOME.md', 'docs/HOME_VALIDATION.md', 'docs/PROJECT_TEMPLATES.md',
   'docs/AIAgent.md', 'docs/AGENT_REFACTORING_MASTER.md', 'docs/LuaLayout.md',
   'docs/LuaActivity.md', 'docs/LuaJRuntime.md', 'docs/BuilderHandoff.md',
-  'tests/README.md', 'app/libs/README.md')
+  'tests/README.md', 'app/libs/README.md', 'runtime-core/README.md', 'compiler/README.md', 'runtime-host/README.md', 'samples/lua-cards/README.md')
+$docSections = @(Get-ChildItem -LiteralPath (Join-Path $Root 'docs') -Directory |
+  Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'README.md') -PathType Leaf })
+foreach ($section in $docSections) {
+  $documents += @(Get-ChildItem -LiteralPath $section.FullName -Filter '*.md' -File |
+    ForEach-Object { "docs/$($section.Name)/$($_.Name)" })
+}
 $texts = @{}
 foreach ($document in $documents) {
   $text = Read-RepositoryText $document
@@ -147,6 +153,14 @@ $indexedDocs = @([regex]::Matches($texts['docs/README.md'], '\]\(\./([^)#]+\.md)
   ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
 $maintainerDocs = @(Get-ChildItem -LiteralPath (Join-Path $Root 'docs') -Filter '*.md' -File |
   Where-Object Name -ne 'README.md' | ForEach-Object { $_.Name })
+foreach ($section in $docSections) {
+  $maintainerDocs += "$($section.Name)/README.md"
+  $pages = @(Get-ChildItem -LiteralPath $section.FullName -Filter '*.md' -File |
+    Where-Object Name -ne 'README.md' | ForEach-Object { $_.Name })
+  $links = @([regex]::Matches($texts["docs/$($section.Name)/README.md"], '\]\((?:\./)?([^/)#]+\.md)(?:#[^)]*)?\)') |
+    ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+  Compare-Inventory "Section $($section.Name) vs section index" $pages $links
+}
 Compare-Inventory 'Maintainer docs vs main index' $maintainerDocs $indexedDocs
 
 $buildScript = Read-RepositoryText 'app/build.gradle.kts'

@@ -43,7 +43,7 @@ function M.build(templates, selectTemplate)
     }
   end
   local function summary(label, id, selectable, secondary)
-    return { LinearLayout, orientation = "vertical", layout_width = "match", layout_height = "wrap",
+    return { LinearLayout, id = id .. "_group", orientation = "vertical", layout_width = "match", layout_height = "wrap",
       layout_marginTop = "12dp",
       { TextView, text = label, textSize = "14sp", textColor = muted,
         layout_width = "match", layout_height = "wrap" },

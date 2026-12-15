@@ -2,6 +2,16 @@
 
 本页是维护者入口；[实现文档索引](./README.md) 说明模块设计，[测试说明](../tests/README.md) 说明桌面测试机制。历史计划及其警告保留原样；“后续方案”不是现有功能清单。重构完成须核对真实调用链、测试结果及设备验收，不能仅凭新文件存在宣称交付。
 
+## 语言模块与运行时
+
+本体、language 与 runtime-async 使用 JDK 17 工具链，compiler、runtime-core 与 runtime-host 使用 JDK 21。新内核源码和许可见 [runtime-core](../runtime-core/README.md)。在本体根目录按需执行，依赖已缓存时可加 `--offline`。
+
+```powershell
+./tools/with-test-temp.ps1 ./gradlew.bat --no-parallel :language:test :compiler:test :compiler:compileCards :compiler:generateArtFixtures :runtime-core:test :runtime-async:test :runtime-host:test :app:testDebugUnitTest
+```
+
+同步上游或修改内核时，用[固定检出目录](./language-runtime/01-first-batch.md#复现)执行 `tests/runtime/probe.ps1 -Checkout <目录> -LocalOfficialOnly`，同样通过 with-test-temp 启动 pwsh。该模式使用本地内核和上游套件。默认双引擎对照刻意使用未修改的上游源码，保留截断反例。两者不互相替代。
+
 ## 兼容性底线
 
 - 用户打包的 APK 会继承宿主 Java/Kotlin 与 manifest 层：只做 additive 兼容改动，不删除、重命名或收窄现有公开 API，不随意移除组件、权限或改变已有语义。兼容迁移必须另行确认，编译通过不是兼容性证明。

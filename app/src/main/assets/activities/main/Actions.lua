@@ -177,16 +177,84 @@ function Actions.redo()
   EditorUtil.adapter().redo()
 end
 
+local function isNeLua()
+  local file = EditorUtil.currentFile() or ""
+  return EditorUtil.bufferText and file:match("%.lua$") and luajava.bindClass("com.nekolaska.language.NeLuaSource").enabled(EditorUtil.bufferText())
+end
+
 function Actions.checkError()
   if not requireOpenFile() then return end
-  EditorUtil.adapter().checkSyntax(function(checked, message)
+  EditorUtil.adapter().checkSyntax(function(checked, message, items, jump)
     if not checked then return snack(res.string.editor_syntax_unavailable) end
-    print(message or res.string.no_error)
+    if not items or #items == 0 then return print(message or res.string.no_error) end
+    local labels = {}
+    for i, item in ipairs(items) do labels[i] = item.label end
+    local dialog = MaterialAlertDialogBuilder(activity)
+      .setTitle(res.string.check_error .. " (" .. #items .. ")")
+      .setItems(labels, function(_, which)
+        if not jump(which + 1) then snack(res.string.local_stale) end
+      end)
+      .setNegativeButton(android.R.string.cancel, nil)
+    if message then
+      dialog.setNeutralButton(EditorUtil.currentFile():match("%.json$") and "JSON" or (isNeLua() and "NeLua" or "LuaJ++"), function()
+        showCompileResult(res.string.check_error, message)
+      end)
+    end
+    dialog.show()
   end)
+end
+
+local modernJobs
+local function jobs()
+  if not modernJobs then
+    modernJobs = luajava.newInstance("com.nekolaska.editor.NeLuaEditorTasks", activity)
+  end
+  return modernJobs
+end
+
+local function consumer(fn)
+  return luajava.createProxy("java.util.function.Consumer", { accept = fn })
+end
+
+-- The experimental dialect only previews a copy. Never send its source to dumpFile.
+local function previewNeLua()
+  local editor = EditorUtil.adapter()
+  local snapshot = editor.snapshot()
+  local original = snapshot.text
+  jobs().preview(original, consumer(function(result)
+    if not editor.isCurrent(snapshot) then return snack(res.string.local_stale) end
+    if not result or not result.code then
+      return showCompileResult("NeLua", result and result.error or res.string.editor_syntax_unavailable)
+    end
+    local code = tostring(result.code)
+    local dialog = MaterialAlertDialogBuilder(activity)
+      .setTitle(res.string.nelua_preview)
+      .setMessage(code)
+      .setNegativeButton(android.R.string.cancel, nil)
+      .setPositiveButton(res.string.copy, function()
+        local ClipData = luajava.bindClass "android.content.ClipData"
+        activity.getSystemService(this.CLIPBOARD_SERVICE).setPrimaryClip(ClipData.newPlainText("Lua", code))
+      end)
+    local path = EditorUtil.currentFile()
+    local root = ProjectContext.projectKeyOf(path)
+    if root then
+      dialog.setNeutralButton(res.string.nelua_project, function()
+        if not editor.isCurrent(snapshot) then return snack(res.string.local_stale) end
+        jobs().check(root, path, original, consumer(function(report)
+          if not editor.isCurrent(snapshot) or ProjectContext.projectKeyOf(path) ~= root then
+            return snack(res.string.local_stale)
+          end
+          showCompileResult(res.string.nelua_project, report or res.string.editor_syntax_unavailable)
+        end))
+      end)
+    end
+    dialog.show()
+  end))
 end
 
 function Actions.compileCurrentFile()
   if not requireOpenFile() then return end
+  if isNeLua() then return previewNeLua() end
   local path = EditorUtil.currentFile()
   local saved = EditorUtil.save()
   if saved ~= true and saved ~= "same" then
@@ -213,11 +281,12 @@ function Actions.compileCurrentFile()
 end
 
 local definitions
-local function navigateDefinition(action)
+local function navigateDefinition(action, filter)
   if not requireOpenFile() then return end
   if not definitions then
     local native = luajava.bindClass('com.nekolaska.editor.LuaDefinitions')
     local refs = luajava.bindClass('com.nekolaska.editor.LuaReferences')
+    local outline = luajava.bindClass('com.nekolaska.editor.LuaOutline')
     local members = luajava.bindClass('com.nekolaska.editor.LuaMembers')
     definitions = require('mods.editor.DefinitionNavigation').new {
       editor = EditorUtil.adapter, current = EditorUtil.currentFile,
@@ -231,6 +300,16 @@ local function navigateDefinition(action)
       validIssue = function(root, path, hit) return members.valid(root, path, hit) end,
       issueTitle = res.string.compile_error_line,
       issueMessage = res.string.module_call_missing_detail,
+      outline = function(text, filter) return outline.list(text, filter) end,
+      showOutline = function(list, select)
+        local labels = {}
+        for i, item in ipairs(list) do labels[i] = item.label end
+        MaterialAlertDialogBuilder(activity)
+          .setTitle(res.string.file_outline .. " (" .. #list .. (list.partial and "+)" or ")"))
+          .setItems(labels, function(_, which) select(which + 1) end)
+          .setNegativeButton(android.R.string.cancel, nil)
+          .show()
+      end,
       show = function(list, select, checks)
         local labels, title = {}
         if checks then
@@ -258,11 +337,55 @@ local function navigateDefinition(action)
       run = function(work, done) xTask(work, done, 'io') end,
     }
   end
-  if action == 'references' then definitions.references()
+  if action == 'outline' then definitions.outline(filter)
+  elseif action == 'references' then definitions.references()
   elseif action == 'diagnose' then definitions.diagnose()
   else definitions.jump(action == 'back') end
 end
 
+-- A card may only start a preview. The adapter rechecks the entire buffer
+-- and its revision at confirmation and performs one native undoable replace.
+function Actions.renameLocal(binding, original, caret, name)
+  local pane = mLuaEditor
+  local function current()
+    return pane == mLuaEditor and Session.isBinding(binding)
+      and Session.observeText(EditorUtil.bufferText()) == binding.bufferRevision
+  end
+  local ids = {}
+  local form = loadlayout(res.layout.dialog_fileinput, ids)
+  ids.file_name.setHint(res.string.local_name_hint)
+  ids.file_name.setText(name)
+  local native = luajava.bindClass('com.nekolaska.editor.LuaLocalEdits')
+  MaterialAlertDialogBuilder(activity)
+    .setTitle(res.string.rename)
+    .setView(form)
+    .setNegativeButton(android.R.string.cancel, nil)
+    .setPositiveButton(res.string.local_preview, function()
+      local nextName = tostring(ids.file_name.text)
+      if nextName == name then return end
+      if not current() then return snack(res.string.local_stale) end
+      xTask(function() return native.preview(original, caret, nextName) end, function(plan)
+        if not current() then return snack(res.string.local_stale) end
+        if not plan then return snack(res.string.local_unsafe) end
+        MaterialAlertDialogBuilder(activity)
+          .setTitle(name .. " → " .. nextName)
+          .setMessage(res.string.local_changes:format(plan.count, plan.lines))
+          .setNegativeButton(android.R.string.cancel, nil)
+          .setPositiveButton(res.string.rename, function()
+            if not current() or not pane.isEditable() or not EditorUtil.replaceBufferRange(binding,
+                original, plan.start, plan.length, plan.replacement, plan.caret) then
+              snack(res.string.local_stale)
+            end
+          end)
+          .show()
+      end, 'io')
+    end)
+    .show()
+end
+
+function Actions.showOutline(filter)
+  Actions.hideSearchBar(function() navigateDefinition('outline', filter) end)
+end
 function Actions.goToDefinition() navigateDefinition('definition') end
 function Actions.findReferences() navigateDefinition('references') end
 function Actions.checkModuleCalls() navigateDefinition('diagnose') end
@@ -418,6 +541,12 @@ end
 
 function Actions.openLayoutHelper()
   if not requireOpenFile() then return end
+  if isNeLua() then
+    local preview = luajava.bindClass("com.nekolaska.editor.NeLuaLayoutPreview")
+    local message = preview.show(activity, EditorUtil.bufferText())
+    if message then showCompileResult("NeLua", tostring(message)) end
+    return
+  end
   if pendingLayoutRefresh then
     if Session.isBinding(pendingLayoutRefresh.snapshot) then
       reloadPublishedLayout(pendingLayoutRefresh)
@@ -634,15 +763,73 @@ function Actions.runButtonText()
   return action .. "\n" .. name, action .. ": " .. detail, true
 end
 
+local function runNeLua(root, pack)
+  local path = EditorUtil.currentFile()
+  if ProjectContext.projectKeyOf(path) ~= root or not isNeLua() then return snack(res.string.editor_run_target_changed) end
+  local editor = EditorUtil.adapter()
+  local snapshot = editor.snapshot()
+  local runner = luajava.bindClass("com.nekolaska.editor.NeLuaRun")
+  local function current()
+    return editor.isCurrent(snapshot) and ProjectContext.projectKeyOf(path) == root
+  end
+  jobs().prepare(root, path, snapshot.text, consumer(function(plan)
+    if not plan then return snack(res.string.compile_failed) end
+    if not current() then plan.discard() return snack(res.string.local_stale) end
+    if plan.error then return showCompileResult("NeLua", plan.error) end
+    local reply = consumer(function(message)
+      if not current() then return snack(res.string.local_stale) end
+      local hit = plan.locate(tostring(message))
+      local dialog = MaterialAlertDialogBuilder(activity)
+        .setTitle(runner.embedded() and res.string.nelua_embedded or "NeLua Runner")
+        .setMessage(tostring(message))
+        .setNegativeButton(android.R.string.cancel, nil)
+      if hit then
+        dialog.setPositiveButton(res.string.nelua_locate, function()
+          if not current() then return snack(res.string.local_stale) end
+          if hit.path ~= path and (not hit.version or not EditorUtil.load(hit.path, hit.version)) then
+            return snack(res.string.local_stale)
+          end
+          mLuaEditor.gotoLine(hit.line)
+        end)
+      end
+      dialog.show()
+    end)
+    if not runner.launch(activity, plan, pack, reply) then
+      snack(pack and res.string.nelua_builder_missing or (runner.embedded() and res.string.compile_failed or res.string.nelua_missing))
+    end
+  end))
+end
+
 function Actions.pressRun(anchor)
   local targets = runTargets()
-  if not targets.menu then
+  local modern = isNeLua() and ProjectContext.projectKeyOf(EditorUtil.currentFile())
+  if not modern and not targets.menu then
     if targets.direct then return launchTarget(targets.direct) end
     return requireOpenFile()
   end
 
   local popup = PopupMenu(activity, anchor)
   local menu = popup.getMenu()
+  if modern then
+    local embedded = luajava.bindClass("com.nekolaska.editor.NeLuaRun").embedded()
+    menu.add(embedded and res.string.nelua_embedded or res.string.nelua_run).onMenuItemClick = function()
+      if embedded then
+        MaterialAlertDialogBuilder(activity)
+          .setTitle(res.string.nelua_embedded)
+          .setMessage(modern .. "\n\n" .. res.string.nelua_trust)
+          .setNegativeButton(android.R.string.cancel, nil)
+          .setPositiveButton(res.string.nelua_trust_run, function() runNeLua(modern, false) end)
+          .show()
+      else
+        runNeLua(modern, false)
+      end
+      return true
+    end
+    menu.add(res.string.nelua_pack).onMenuItemClick = function()
+      runNeLua(modern, true)
+      return true
+    end
+  end
   for _, kind in ipairs({ "file", "project", "debug" }) do
     local target = targets[kind]
     if target then

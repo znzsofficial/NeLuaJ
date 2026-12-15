@@ -20,6 +20,7 @@ val versionProps = Properties().apply {
     versionPropsFile.asFile.inputStream().use { load(it) }
 }
 val verCode = versionProps.getProperty("VERSION_CODE").toInt()
+val embeddedRunner = providers.gradleProperty("neluaEmbedded").orNull == "true"
 val isolationProbe = providers.gradleProperty("ideIsolationProbe").orNull == "true"
 // Standalone uses the same editor sources and application ID as the workbench
 // comparison build, without registering the synthetic dependency chain.
@@ -77,7 +78,9 @@ android {
         version = release(37) { minorApiLevel = 2 }
     }
 
+    buildFeatures { buildConfig = true }
     defaultConfig {
+        buildConfigField("boolean", "NELUA_EMBEDDED", "false")
         applicationId = "github.znzsofficial.neluaj"
         minSdk = 26
         //noinspection OldTargetApi
@@ -112,10 +115,20 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
+    if (embeddedRunner) {
+        buildTypes.getByName("debug").buildConfigField("boolean", "NELUA_EMBEDDED", "true")
+    }
     // Keep IDE scripts at their established paths for the desktop runner and docs.
     // Standard starts from its own two assets; Builder replaces them with the project.
     sourceSets {
         getByName("main").assets.directories.clear()
+        // Share only signature shape rules with the experimental runtime.
+        getByName("main").java.directories.add("../runtime-core/src/main/java/com/nekolaska/rules")
+        getByName("main").java.directories.add("../runtime-host/src/main/java/com/nekolaska/layout")
+        // Embedded Debug already gets the Android renderer from :embedded-runner.
+        val layoutViews = "../runtime-host/src/android/java/com/nekolaska/layout"
+        if (!embeddedRunner) getByName("main").java.directories.add(layoutViews)
+        else getByName("release").java.directories.add(layoutViews)
         getByName("test").java.directories.add("src/soraProbe/test")
         if (editorVariant) {
             // The private sample and workbench have different entry scripts and data directories.
@@ -385,6 +398,21 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(project(":language"))
+    implementation(project(":application-frontend"))
+    if (embeddedRunner) {
+        add("debugImplementation", project(":embedded-runner"))
+        // The IDE already compiles JavaArity and JavaIntegral from the same source tree.
+        // Keep the VM off the IDE compiler classpath and retain notices and thread SPI.
+        val host = rootProject.file(providers.gradleProperty("neluaHostJar").get())
+        val embeddedRuntime = tasks.register<Jar>("embeddedRunnerRuntime") {
+            archiveFileName.set("nelua-embedded-runtime.jar")
+            from(zipTree(host)) {
+                exclude("com/nekolaska/rules/**", "com/nekolaska/layout/**", "META-INF/MANIFEST.MF")
+            }
+        }
+        add("debugRuntimeOnly", files(embeddedRuntime))
+    }
     if (isolationProbe) add("ideProbeImplementation", project(":probe-direct"))
     val editorCore = "io.github.rosemoe:editor:0.24.7"
     add("debugImplementation", editorCore)

@@ -14,6 +14,9 @@ import android.widget.LinearLayout;
 
 import com.androlua.MinimapViewport;
 import com.nekolaska.editor.LuaVocabulary;
+import com.nekolaska.editor.EditorDiagnostics;
+import com.nekolaska.editor.LegacyDiagnostics;
+import java.util.List;
 
 import org.luaj.LuaTable;
 
@@ -41,10 +44,11 @@ public final class SoraPane extends CodeEditor {
     private DrawerLayout drawer;
     private CompletionPopup completions;
     private Runnable completionRequest;
+    private boolean caretTapped;
+    private long tapSequence;
     private final Runnable requestAfterInput = () -> {
-        if (completionRequest != null && canShowCompletions()) completionRequest.run();
+        if (completionRequest != null && canShowRows(caretTapped)) completionRequest.run();
     };
-    private boolean tappedDiagnostic;
     private final DrawerLayout.DrawerListener drawerListener = new DrawerLayout.SimpleDrawerListener() {
         @Override public void onDrawerSlide(View view, float offset) {
             if (offset > 0 && !disposed) {
@@ -59,6 +63,7 @@ public final class SoraPane extends CodeEditor {
     private final SoraSelection selection = new SoraSelection();
     private ImageButton commentButton;
     private Runnable commentAction;
+    final EditorFolds folds;
     private boolean disposed;
     private WorkbenchLanguage.Analysis analysis;
     private boolean indentWithTabs;
@@ -91,14 +96,22 @@ public final class SoraPane extends CodeEditor {
         }
     }
 
+    @Override protected void createLayout(boolean clearCache) {
+        // CodeEditor also calls this during construction and when changing wrap mode.
+        if (folds != null) folds.expand();
+        super.createLayout(clearCache);
+    }
+
     public SoraPane(Context context) {
         super(context);
         setTypefaceText(Typeface.MONOSPACE);
         setTextSize(16);
         setLineNumberEnabled(true);
+        folds = new EditorFolds(this);
+        getComponent(EditorDiagnosticTooltipWindow.class).setLayout(new DiagnosticCard(this));
         changes = subscribeEvent(ContentChangeEvent.class, (event, unsubscribe) -> {
             hideCompletionRows();
-            tappedDiagnostic = false;
+            caretTapped = false;
             wordEnd = -1;
             if (analysis != null && !replacing && event.getAction() == ContentChangeEvent.ACTION_INSERT
                     && !event.isCausedByUndoManager() && event.getChangedText().length() <= 80) {
@@ -116,7 +129,9 @@ public final class SoraPane extends CodeEditor {
         });
         selections = subscribeEvent(SelectionChangeEvent.class, (event, receipt) -> {
             if (completions != null && completions.isShowing()) hideCompletionRows();
-            tappedDiagnostic = event.getCause() == SelectionChangeEvent.CAUSE_TAP;
+            caretTapped = event.getCause() == SelectionChangeEvent.CAUSE_TAP;
+            if (caretTapped) tapSequence++;
+            folds.revealSelection();
             if (analysis != null) analysis.selectionChanged();
             queueCompletion();
             // Moving away and back must not reopen a suggestion for an old insertion.
@@ -190,9 +205,11 @@ public final class SoraPane extends CodeEditor {
         void choose(int index);
     }
 
-    boolean canShowCompletions() {
+    // LatinIME can mark an existing word as composing just after a tap.
+    // A read-only inspection survives until the first actual content change.
+    boolean canShowRows(boolean inspection) {
         return !disposed && isAttachedToWindow() && isShown() && hasWindowFocus() && hasFocus()
-                && isEditable() && !isSelectText() && !hasComposingText()
+                && isEditable() && !isSelectText() && (inspection ? caretTapped : !hasComposingText())
                 && (drawer == null || !drawer.isDrawerVisible(Gravity.START))
                 && !getComponent(EditorTextActionWindow.class).isShowing();
     }
@@ -200,14 +217,19 @@ public final class SoraPane extends CodeEditor {
     /** One-based row indices go back to the Lua controller for final version checks. */
     public void showCompletionRows(LuaTable rows, CompletionChoice callback) {
         hideCompletionRows();
-        if (rows == null || rows.rawlen() == 0 || !canShowCompletions()) return;
+        if (rows == null || rows.rawlen() == 0) return;
+        var first = rows.rawget(1);
+        boolean inspection = rows.rawlen() == 1 && first.istable()
+                && "local".equals(first.rawget("kind").optjstring(""))
+                && !first.rawget("selectable").toboolean();
+        if (!canShowRows(inspection)) return;
         var diagnostic = getComponent(EditorDiagnosticTooltipWindow.class);
         if (diagnostic.isShowing()) {
-            if (tappedDiagnostic) return;
+            if (caretTapped) return;
             diagnostic.dismiss();
         }
         if (completions == null) completions = new CompletionPopup(this);
-        completions.showRows(rows, callback);
+        completions.showRows(rows, callback, inspection);
     }
 
     // One pending request for both selection and text changes. The slower shared
@@ -233,12 +255,18 @@ public final class SoraPane extends CodeEditor {
     }
 
     @Override protected void onFocusChanged(boolean gain, int direction, Rect previous) {
-        if (!gain) hideCompletionRows();
+        if (!gain) {
+            caretTapped = false;
+            hideCompletionRows();
+        }
         super.onFocusChanged(gain, direction, previous);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
-        if (!hasFocus) hideCompletionRows();
+        if (!hasFocus) {
+            caretTapped = false;
+            hideCompletionRows();
+        }
         super.onWindowFocusChanged(hasFocus);
     }
 
@@ -246,6 +274,16 @@ public final class SoraPane extends CodeEditor {
         removeCallbacks(requestAfterInput);
         hideCompletionRows();
         super.onDetachedFromWindow();
+    }
+
+    /** Distinguish repeated taps at the same offset from text input or navigation. */
+    public long symbolTap() {
+        if (!caretTapped || !canShowRows(true)) return 0;
+        int at = caretOffset();
+        var text = getText();
+        boolean adjacent = at > 0 && Character.isJavaIdentifierPart(text.charAt(at - 1))
+                || at < text.length() && Character.isJavaIdentifierPart(text.charAt(at));
+        return adjacent ? tapSequence : 0;
     }
 
     public LuaVocabulary wordsForInput() {
@@ -294,11 +332,20 @@ public final class SoraPane extends CodeEditor {
     }
 
     public String getError() { return analysis == null ? null : analysis.error(); }
+    /** A missing check result is distinct from a completed check with no findings. */
+    public List<EditorDiagnostics.Problem> problemSnapshot() {
+        return !disposed && hasSyntaxResult() ? analysis.problems() : null;
+    }
+
+    public LuaTable syntaxProblems() {
+        return LegacyDiagnostics.problems(problemSnapshot());
+    }
+
     public boolean hasSyntaxResult() { return analysis != null && analysis.checked(); }
 
     public void setModuleDiagnostics(String source, LuaTable items, String titleFormat, String messageFormat) {
         if (!disposed && analysis != null) {
-            analysis.setModuleDiagnostics(source, items, titleFormat, messageFormat);
+            analysis.setModuleDiagnostics(source, LegacyDiagnostics.members(items), titleFormat, messageFormat);
         }
     }
 
@@ -455,6 +502,7 @@ public final class SoraPane extends CodeEditor {
         selectionListener = null;
         commentAction = null;
         if (commentButton != null) commentButton.setOnClickListener(null);
+        folds.dispose();
         changes.unsubscribe();
         selections.unsubscribe();
         release();

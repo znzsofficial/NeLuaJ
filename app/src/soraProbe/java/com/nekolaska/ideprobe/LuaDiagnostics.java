@@ -3,8 +3,10 @@ package com.nekolaska.ideprobe;
 import com.nekolaska.editor.LuaHighlight;
 import com.nekolaska.editor.LuaSyntax;
 
-import org.luaj.LuaTable;
-import org.luaj.LuaValue;
+import com.nekolaska.editor.EditorDiagnostics;
+import com.nekolaska.editor.EditorDiagnostics.MissingMember;
+import com.nekolaska.editor.EditorDiagnostics.Problem;
+import java.util.List;
 
 import java.util.ArrayList;
 import java.util.Locale;
@@ -16,11 +18,20 @@ import io.github.rosemoe.sora.lang.diagnostic.DiagnosticsContainer;
 
 /** UI-owned diagnostics for one document revision. Never retain the Lua report or source. */
 final class LuaDiagnostics {
-    // LuaMembers.diagnose bounds its report to 64 issues and 128-character names.
-    private static final int MAX_ISSUES = 64;
-    private static final Pattern NAME = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]{0,127}");
+    private static final Pattern NAME = Pattern.compile("[a-zA-Z_][a-zA-Z_0-9]*");
     private final ArrayList<DiagnosticRegion> modules = new ArrayList<>();
+    private final ArrayList<DiagnosticRegion> locals = new ArrayList<>();
     private DiagnosticRegion syntax;
+    private final java.util.IdentityHashMap<DiagnosticRegion, String> descriptions = new java.util.IdentityHashMap<>();
+
+    void addModern(DiagnosticRegion issue) {
+        locals.add(issue);
+        descriptions.put(issue, issue.detail.getDetailedMessage().toString());
+    }
+
+    void addLocal(DiagnosticRegion region) {
+        locals.add(region);
+    }
 
     void setSyntax(DiagnosticRegion region) {
         syntax = region;
@@ -28,6 +39,8 @@ final class LuaDiagnostics {
 
     void reset() {
         syntax = null;
+        locals.clear();
+        descriptions.clear();
         clearModules();
     }
 
@@ -35,26 +48,22 @@ final class LuaDiagnostics {
         modules.clear();
     }
 
-    void setModules(String source, LuaTable items, String lineFormat, String messageFormat) {
+    void setModules(String source, List<MissingMember> items, String lineFormat, String messageFormat) {
         clearModules();
-        if (items == null || source.length() > LuaHighlight.MAX_UNITS) return;
-        // A partial report may still have proven issues. Do not infer any others.
-        int count = Math.min(items.rawlen(), MAX_ISSUES);
-        for (int i = 1; i <= count; i++) {
-            LuaValue item = items.rawget(i);
-            if (!item.istable()) continue;
-            LuaValue position = item.rawget("offset"), row = item.rawget("line");
-            LuaValue name = item.rawget("symbol"), path = item.rawget("relative");
-            if (!position.isint() || !row.isint() || name.type() != LuaValue.TSTRING
-                    || path.type() != LuaValue.TSTRING || path.rawlen() == 0 || path.rawlen() > 4096) continue;
-            int start = position.toint(), line = row.toint();
-            String symbol = name.tojstring();
+        if (source.length() > LuaHighlight.MAX_UNITS) return;
+        int count = Math.min(items.size(), EditorDiagnostics.MAX_MODULE_ISSUES);
+        for (int i = 0; i < count; i++) {
+            var item = items.get(i);
+            int start = item.getOffset(), line = item.getLine();
+            String symbol = item.getSymbol();
+            if (symbol.length() > EditorDiagnostics.MAX_SYMBOL || item.getRelative().isEmpty()
+                    || item.getRelative().length() > 4096) continue;
             if (line < 1 || line > source.length() || start < 1 || !NAME.matcher(symbol).matches()
                     || !source.startsWith(symbol, start)) continue;
             int end = start + symbol.length();
             if (word(source.charAt(start - 1)) || end < source.length() && word(source.charAt(end))) continue;
             String title = String.format(Locale.ROOT, lineFormat, line, "LuaJ++");
-            String message = String.format(Locale.ROOT, messageFormat, path.tojstring(), symbol);
+            String message = String.format(Locale.ROOT, messageFormat, item.getRelative(), symbol);
             var detail = new DiagnosticDetail(title, message, null, null);
             // Syntax ids are positive line numbers. Module ids are negative offsets.
             modules.add(new DiagnosticRegion(start, end, DiagnosticRegion.SEVERITY_ERROR, -start, detail));
@@ -65,11 +74,28 @@ final class LuaDiagnostics {
         return c == '_' || Character.isLetterOrDigit(c);
     }
 
+    // Export positions and titles only. Do not pass live Quickfix callbacks to Lua.
+    List<Problem> problems(java.util.function.IntFunction<String> location) {
+        var items = new ArrayList<>(locals);
+        if (syntax != null) items.add(syntax);
+        items.addAll(modules);
+        items.sort(java.util.Comparator.comparingInt(r -> r.startIndex));
+        var result = new ArrayList<Problem>(items.size());
+        for (var item : items) {
+            if (item.detail == null) continue;
+            String message = descriptions.get(item);
+            result.add(new Problem(item.startIndex, location.apply(item.startIndex) + "    " +
+                    (message != null ? message : item.detail.getBriefMessage())));
+        }
+        return java.util.Collections.unmodifiableList(result);
+    }
+
     DiagnosticsContainer snapshot() {
-        if (modules.isEmpty() && syntax == null) return null;
+        if (modules.isEmpty() && locals.isEmpty() && syntax == null) return null;
         // An edit discards both sources. Never shift old diagnostics into the new text.
         var all = new DiagnosticsContainer(false);
         if (syntax != null) all.addDiagnostic(syntax);
+        if (!locals.isEmpty()) all.addDiagnostics(locals);
         if (!modules.isEmpty()) all.addDiagnostics(modules);
         return all;
     }

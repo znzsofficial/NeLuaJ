@@ -21,6 +21,14 @@ local function section(zh, en, ja, items)
 end
 
 local catalog = {
+  section("NeLua 新引擎", "NeLua preview", "NeLua プレビュー", {
+    { title = localize("NeLua 语言入门", "NeLua guide (Chinese)", "NeLua 入門（中国語）"),
+      desc = localize("类型、空安全、函数与异步示例", "Types, functions and async", "型・関数・非同期"),
+      file = "nelua_language.html", tags = "NeLua 语法 async await type" },
+    { title = localize("NeLua AI 速查", "NeLua AI reference (Chinese)", "NeLua AI リファレンス（中国語）"),
+      desc = localize("复制 Markdown 给代码助手", "Copy Markdown for coding assistants", "AI 用 Markdown をコピー"),
+      file = "nelua_ai.html", tags = "NeLua AI Markdown" },
+  }),
   section("Agent 与 MCP", "Agent and MCP", "Agent と MCP", {
     bilingual { title = S.ai_chat or localize("AI 助手", "AI Chat", "AI チャット"), routeAlias = "agent",
       desc = localize("模型、会话、Agent 工具与 MCP 连接", "Models, conversations, Agent tools, and MCP connections", "モデル、会話、Agent ツール、MCP 接続"),

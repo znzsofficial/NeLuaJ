@@ -1,6 +1,7 @@
 package com.nekolaska.ideprobe;
 
 import com.nekolaska.editor.LuaMembers;
+import com.nekolaska.editor.LegacyDiagnostics;
 import com.nekolaska.editor.LuaSyntax;
 import io.github.rosemoe.sora.lang.diagnostic.DiagnosticRegion;
 import org.junit.Rule;
@@ -34,6 +35,29 @@ public class LuaDiagnosticsTest {
         assertNull(error.detail.getQuickfixes());
     }
 
+    @Test public void menuOrdersProblemsAndDropsCallbacksOnReset() {
+        var state = new LuaDiagnostics();
+        var second = region("print(1)\nlocal x=)", LuaSyntax.check("print(1)\nlocal x=)"));
+        var first = region("local y=)", LuaSyntax.check("local y=)"));
+        state.addLocal(second);
+        state.addLocal(first);
+        var rows = state.problems(i -> "offset " + i);
+        assertEquals(2, rows.size());
+        assertEquals(0, rows.get(0).getOffset());
+        assertTrue(rows.get(0).getLabel().startsWith("offset 0"));
+        assertThrows(UnsupportedOperationException.class, rows::clear);
+        state.reset();
+        assertEquals(2, rows.size());
+        assertTrue(state.problems(i -> "").isEmpty());
+
+        var legacy = LegacyDiagnostics.problems(rows);
+        assertEquals(2, legacy.rawlen());
+        assertEquals(rows.get(0).getOffset(), legacy.get(1).get("offset").checkint());
+        assertEquals(rows.get(1).getLabel(), legacy.get(2).get("label").checkjstring());
+        assertNull(LegacyDiagnostics.problems(null));
+        assertEquals(0, LegacyDiagnostics.problems(state.problems(i -> "")).rawlen());
+    }
+
     @Test public void trailingBlankLineAnchorsAtLastCompleteCodePoint() {
         String source = "a\r\n😀 \n\t\n";
         var result = new LuaSyntax.Result(LuaSyntax.Status.ERROR, 4, "unexpected EOF");
@@ -61,7 +85,19 @@ public class LuaDiagnosticsTest {
     }
 
     private static void publish(LuaDiagnostics state, String source, LuaTable issues) {
-        state.setModules(source, issues, "第 %d 行：%s", "%s 未导出函数 %s");
+        state.setModules(source, LegacyDiagnostics.members(issues), "第 %d 行：%s", "%s 未导出函数 %s");
+    }
+
+    @Test public void moduleBoundaryCopiesOnlyRawConfirmedRows() {
+        var rows = new LuaTable();
+        var original = issue(6, "loda", 1);
+        rows.set(1, original);
+        rows.set(2, issue(6, "x".repeat(129), 1));
+        var decoded = LegacyDiagnostics.members(rows);
+        original.set("symbol", "other");
+        assertEquals(1, decoded.size());
+        assertEquals("loda", decoded.get(0).getSymbol());
+        assertTrue(LegacyDiagnostics.members(null).isEmpty());
     }
 
     @Test public void realModuleReportUsesUnsavedSourceAndTemplateExports() throws IOException {

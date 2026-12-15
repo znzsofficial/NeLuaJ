@@ -251,4 +251,50 @@ session.invalidateBuffer()
 classLookup.tick()
 assert(classQueries == acceptedQueries + 1 and shown)
 classLookup.dispose()
+-- A tap uses the same stale-result checks as edits but never offers a replacement.
+local tap, previews = 1, 0
+source, caret = 'local x=1; return x', 19
+session.invalidateBuffer()
+local hints = completion.members {
+  session = session,
+  peek = function() return caret, tostring(tap), nil, true, true, nil, true, true end,
+  javaQuery = function() error('no editable rows during composition') end,
+  text = function() return source end,
+  run = function(work, done) pending = function() pending = nil; done(work()) end end,
+  inspect = function(text, at)
+    assert(text == 'local x=1; return x' and at == 19)
+    return {{kind='local', label='x', rename=true}}
+  end,
+  show = function(list, choose) shown, selectName = list, choose end,
+  rename = function(binding, text, at, name)
+    assert(session.isBinding(binding) and text == source and at == caret and name == 'x')
+    previews = previews + 1
+  end,
+  replace = function() error('read-only hint inserted text') end,
+}
+hints.tick()
+tap = 2
+pending()
+assert(not shown)
+hints.tick()
+session.invalidateBuffer()
+pending()
+assert(not shown)
+hints.tick()
+pending()
+assert(shown[1].label == 'x')
+selectName('x')
+assert(not pending)
+hints.tick()
+assert(not pending)
+local stalePreview, staleItem = selectName, shown[1]
+session.invalidateBuffer()
+stalePreview(staleItem)
+assert(previews == 0)
+hints.tick()
+pending()
+selectName(shown[1])
+assert(previews == 1 and not shown)
+hints.dispose()
+assert(not shown)
 print('ALL-PASS: scoped member completion and Sora vocabulary')

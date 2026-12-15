@@ -5,6 +5,88 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class LuaFormatTest {
+    @Test fun modernAsyncAndProtectedArmsUseOriginalSyntax() {
+        val input = """
+            --!nelua
+            local async function load(id: Int=1)
+            try
+            defer do
+            clean(id)
+            end
+            local code=await Task.request("code",id)
+            return when code
+            case 200,201 then "ok"
+            default "failed"
+            end
+            catch(e)
+            return e?.message??"?"
+            finally
+            done()
+            end
+            end
+        """.trimIndent()
+        val expected = """
+            --!nelua
+            local async function load(id: Int = 1)
+              try
+                defer do
+                  clean(id)
+                end
+                local code = await Task.request("code", id)
+                return when code
+                  case 200, 201 then "ok"
+                  default "failed"
+                end
+              catch(e)
+                return e?.message ?? "?"
+              finally
+                done()
+              end
+            end
+        """.trimIndent()
+        assertEquals(expected, LuaFormat.format(input, 2))
+        assertEquals(expected, LuaFormat.format(expected, 2))
+    }
+
+    @Test fun modernSelectionLeavesStringsCommentsAndTemplatesIntact() {
+        val message = "\$\"值😀 {x+1} {{ok}}\""
+        val input = "--!nelua\r\nrun(x=>do\r\n  -- tail\r\nlocal msg=$message\r\n" +
+            "local raw=[=[\n  end\n]=]\r\nend)"
+        val expected = input.replace("x=>do", "x => do")
+            .replace("local msg=", "\tlocal msg = ").replace("local raw=", "\tlocal raw = ")
+        assertEquals(expected, LuaFormat.format(input, 4, 0, 0, true))
+        assertEquals(expected, LuaFormat.format(expected, 4, 0, 0, true))
+        val from = input.indexOf("msg")
+        assertEquals(input.replace("local msg=", "  local msg = "), LuaFormat.format(input, 2, from, from + 1))
+        assertEquals(expected.indexOf("😀"), LuaFormat.mapOffset(input, expected, input.indexOf("😀")))
+        assertNull(LuaFormat.format("--!nelua\nlocal async function f()\ntry\nawait Task.", 2))
+        assertNull(LuaFormat.format("--!nelua\nlocal s=\$\"{x", 2))
+    }
+
+    @Test fun wrappedExpressionsUseOneHangingIndentAndReturnToBlockDepth() {
+        val source = "do\nlocal total=\na+\nb*c\n+ d\nprint(total)\nend"
+        val expected = "do\n  local total =\n    a +\n    b * c\n    + d\n  print(total)\nend"
+        assertEquals(expected, LuaFormat.format(source, 2))
+        assertEquals(expected, LuaFormat.format(expected, 2))
+        val left = source.indexOf("b*c")
+        assertEquals(source.replace("b*c", "    b * c"),
+            LuaFormat.format(source, 2, left, source.indexOf("+ d")))
+    }
+
+    @Test fun chainedMethodsKeepMultilineArgumentsAndClosersAligned() {
+        val source = "local data=builder\n:load(\nx+\ny\n)\n:finish()\nreturn data"
+        val expected = "local data = builder\n\t:load(\n\t\tx +\n\t\t\ty\n\t)\n\t:finish()\nreturn data"
+        assertEquals(expected, LuaFormat.format(source, 4, 0, 0, true))
+        assertEquals(expected, LuaFormat.format(expected, 4, 0, 0, true))
+    }
+
+    @Test fun conditionsAlreadyIndentedAndNamedFieldsWithWrappedValues() {
+        val source = "if ready\nand valid then\nreturn {\nkey=\nmake(\n42\n),\nnextKey=true\n}\nend"
+        val expected = "if ready\n  and valid then\n  return {\n    key =\n      make(\n        42\n      ),\n    nextKey = true\n  }\nend"
+        assertEquals(expected, LuaFormat.format(source, 2))
+        assertEquals(expected, LuaFormat.format(expected, 2))
+    }
+
     @Test fun tabIndentPreservesLiteralsAndSelection() {
         val source = "if ok then\n  print('  x')\n  print(2)\nend"
         val expected = "if ok then\n\tprint('  x')\n\tprint(2)\nend"

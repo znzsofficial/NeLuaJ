@@ -1,6 +1,7 @@
 package com.nekolaska.editor
 
 import com.androlua.layout.LayoutSource.Token
+import com.nekolaska.rules.JavaArity
 
 /** Prove a receiver from this buffer only. The caller decides which classes are available. */
 internal class LuaJavaReceiver(
@@ -61,14 +62,15 @@ internal class LuaJavaReceiver(
         val parent = resolve(member - 2, steps - 1) ?: return null
         val arity = when {
             open == null -> null
-            open + 1 == last -> 0
-            else -> 1 + (open + 1 until last).count { at(it) == "," && scopes.depth[it] == scopes.depth[open] + 1 }
+            else -> scopes.syntax.call(open)?.arguments?.size ?: return null
         }
         // No runtime dispatch. All plausible overloads must agree, and a bridge
         // conversion to a Lua scalar or an erased Object does not prove a Java type.
         val type = catalog.members(parent.name, parent.static).asSequence()
-            .filter { it.name == at(member) && (it.parameters?.size == arity ||
-                arity != null && it.varargs && arity >= checkNotNull(it.parameters).size - 1) }
+            .filter {
+                it.name == at(member) && if (arity == null) it.parameters == null
+                else it.parameters != null && JavaArity.accepts(it.parameters.size, it.varargs, arity)
+            }
             .map { it.type }.distinct().singleOrNull() ?: return null
         if (!binaryName.matches(type) || type in uncertainReturns) return null
         return Target(type, false)
@@ -107,7 +109,17 @@ internal class LuaJavaReceiver(
         kind(next) == "name" && at(next) != "and" && at(next) != "or"
 
     private fun bound(index: Int, allowConstructor: Boolean, hops: Int): Target? {
-        val id = scopes.binding(index) ?: return null
+        val id = scopes.binding(index)
+        if (id == null) {
+            if (!allowConstructor || hops == 0) return null
+            val assignment = scopes.reachingAssignment(index) ?: return null
+            if (assignment.target == scopes.declaration(index)) return null
+            return commonInstance(assignment.paths, hops, false)
+        }
+        if (allowConstructor && hops > 0 && (at(id - 1) == "," || at(id + 1) == ",")) {
+            val slots = scopes.flow.multiple(id)
+            if (slots != null) return commonInstance(slots, hops, true)
+        }
         if (localValue(id)) {
             val rhs = id + 2
             if (kind(rhs) == "name" && boundary(rhs + 1)) {
@@ -115,6 +127,10 @@ internal class LuaJavaReceiver(
                 return if (allowConstructor) direct(rhs, hops - 1) else bound(rhs, false, hops - 1)
             }
             return call(rhs, null, allowConstructor, hops)
+        }
+        if (allowConstructor && hops > 0) {
+            val args = scopes.flow.parameter(id)
+            if (args != null) return commonInstance(args, hops, true)
         }
         val source = when {
             kind(id) == "string" -> id
@@ -182,24 +198,25 @@ internal class LuaJavaReceiver(
     private fun factory(start: Int, hops: Int): Target? {
         if (hops == 0) return null
         val id = scopes.binding(start) ?: return null
-        val function = when {
-            at(id - 2) == "local" && at(id - 1) == "function" -> id - 1
-            localValue(id) && at(id + 2) == "function" -> id + 2
-            at(id - 1) == "local" && at(id + 1) == "(" -> id - 1
-            else -> return null
+        val fn = scopes.flow.function(id) ?: return null
+        if (fn.end >= start) return null
+        val argument = scopes.flow.returnedArgument(fn, start + 1)
+        if (argument != null) return commonInstance(listOf(argument), hops, true)
+        return commonInstance(scopes.flow.returns(fn) ?: return null, hops, true)
+    }
+
+    private var remaining = 128
+
+    private fun commonInstance(expressions: List<LuaValueSyntax.Expr>, hops: Int, allowName: Boolean): Target? {
+        var common: Target? = null
+        for ((start, stop) in expressions) {
+            if (--remaining < 0 || kind(start) != "name") return null
+            val result = if (allowName && stop == start + 1) direct(start, hops - 1)
+                else call(start, stop - 1, true, hops - 1)
+            if (result == null || result.static || common != null && common != result) return null
+            common = result
         }
-        val end = scopes.functionEnd(function) ?: return null
-        if (end >= start || at(end) != "end" || function > id && !boundary(end + 1)) return null
-        val open = maxOf(id, function) + 1
-        if (at(open) != "(") return null
-        val body = (scopes.functionEnd(open) ?: return null) + 1
-        if (at(body) != "return") return null
-        val first = body + 1
-        val last = if (at(end - 1) == ";") end - 2 else end - 1
-        if (first > last || kind(first) != "name") return null
-        val result = if (first == last) direct(first, hops - 1)
-            else call(first, last, true, hops - 1)
-        return result?.takeUnless { it.static }
+        return common
     }
 
     private fun bindClass(i: Int): Boolean {

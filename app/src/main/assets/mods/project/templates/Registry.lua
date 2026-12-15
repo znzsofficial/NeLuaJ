@@ -1,7 +1,7 @@
 -- Only bundled, declarative manifests are registered; no user-supplied Lua is loaded.
 local M = {}
 M.IDS = {
-  "empty", "blank", "form", "list", "navigation", "settings", "webview",
+  "empty", "blank", "nelua", "form", "list", "navigation", "settings", "webview",
   "network_data", "file_transfer", "bottom_tabs", "offline_library",
 }
 M.MODULES = {
@@ -42,9 +42,12 @@ function M.get(id)
   return nil
 end
 
-function M.list()
+function M.list(preferredId)
   local list = {}
-  for _, id in ipairs(M.IDS) do list[#list + 1] = M.get(id) end
+  for _, id in ipairs(M.IDS) do
+    if id == preferredId then table.insert(list, 1, M.get(id))
+    else list[#list + 1] = M.get(id) end
+  end
   return list
 end
 

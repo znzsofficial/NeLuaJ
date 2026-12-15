@@ -11,6 +11,13 @@ local.properties
 
 # Build output directories
 /build/
+/language/build/
+/compiler/build/
+/runtime-core/build/
+/runtime-async/build/
+/runtime-host/build/
+/tests/runtime/android/build/
+/samples/lua-cards/build/
 /captures/
 /.externalNativeBuild/
 /cxx/
@@ -31,3 +38,6 @@ app/libs/mao.dex
 /tests/out/
 
 /ref/
+/application-frontend/build/
+/nelua-runner/build/
+/embedded-runner/build/

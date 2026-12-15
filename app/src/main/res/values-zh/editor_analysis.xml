@@ -1,0 +1,28 @@
+<resources>
+    <string name="editor_unused_title">未使用的局部变量 %1$s</string>
+    <string name="editor_unused_detail">当前文件中没有其他引用。若有意保留，可为变量名添加下划线前缀。</string>
+    <string name="editor_unused_fix">标记为有意未使用</string>
+    <string name="editor_unused_conflict">当前文件中没有其他引用。建议名称与已有标识符冲突。</string>
+    <string name="editor_duplicate_title">表字段重复</string>
+    <string name="editor_duplicate_detail">同一张表的第 %1$d 行已出现这个键，请检查两处取值。</string>
+    <string name="editor_nil_title">多余的 nil 初始化</string>
+    <string name="editor_nil_detail">局部变量未赋初值时默认为 nil。</string>
+    <string name="editor_nil_fix">移除初始化</string>
+    <string name="editor_missing_close">缺少 %1$s</string>
+    <string name="editor_missing_close_detail">第 %1$d 行的 %2$s 没有配对的 %3$s。</string>
+    <string name="editor_missing_end">缺少 %1$s</string>
+    <string name="editor_missing_end_detail">第 %1$d 行的 %2$s 代码块需要用 %3$s 结束。</string>
+    <string name="editor_missing_comma">缺少逗号</string>
+    <string name="editor_missing_comma_detail">检查第 %1$d 行附近的相邻两项，在它们之间加上逗号。</string>
+    <string name="editor_missing_value">缺少表达式</string>
+    <string name="editor_missing_value_detail">第 %1$d 行附近需要一个值或表达式。请检查赋值或运算是否写完整。</string>
+    <string name="editor_missing_name">缺少名称</string>
+    <string name="editor_missing_name_detail">请在第 %1$d 行附近补上名称，可用字母或下划线开头。</string>
+    <string name="editor_unexpected_close">多余或不匹配的结束符</string>
+    <string name="editor_unexpected_close_detail">请检查第 %1$d 行附近是否缺少起始符，或嵌套顺序有误。</string>
+    <string name="editor_unfinished_string">字符串未闭合</string>
+    <string name="editor_unfinished_string_detail">请检查从第 %1$d 行开始的字符串是否缺少结束标记。</string>
+    <string name="editor_insert_token">补上 %1$s</string>
+    <string name="editor_unfinished_comment">长注释未闭合</string>
+    <string name="editor_unfinished_comment_detail">第 %1$d 行开始的长注释缺少结束标记 %3$s。</string>
+</resources>

@@ -203,6 +203,13 @@ function M.install()
   search_options.onClick = function(anchor)
     local popup = PopupMenu(activity, anchor)
     local menu = popup.getMenu()
+    local path = Session.current()
+    if path and path:match('%.lua$') then
+      menu.add(res.string.file_outline).onMenuItemClick = function()
+        require("activities.main.Actions").showOutline(tostring(mSearchEdit.text))
+        return true
+      end
+    end
     local replaceOpen = search_replace_row.getVisibility() == VISIBLE
     menu.add(replaceOpen and res.string.search_hide_replace or res.string.replace).onMenuItemClick = function()
       search_replace_row.setVisibility(replaceOpen and GONE or VISIBLE)

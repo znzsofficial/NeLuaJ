@@ -1,0 +1,28 @@
+<resources>
+    <string name="editor_unused_title">Unused local %1$s</string>
+    <string name="editor_unused_detail">No other references in this file. Prefix with _ to mark it as intentional.</string>
+    <string name="editor_unused_fix">Mark as unused</string>
+    <string name="editor_unused_conflict">No other references in this file. The suggested name conflicts with another identifier.</string>
+    <string name="editor_duplicate_title">Duplicate table key</string>
+    <string name="editor_duplicate_detail">The same key appears on line %1$d of this file in the same table. Check both values.</string>
+    <string name="editor_nil_title">Redundant nil initializer</string>
+    <string name="editor_nil_detail">A local variable defaults to nil.</string>
+    <string name="editor_nil_fix">Remove initializer</string>
+    <string name="editor_missing_close">Missing %1$s</string>
+    <string name="editor_missing_close_detail">The %2$s on line %1$d needs a matching %3$s.</string>
+    <string name="editor_missing_end">Missing %1$s</string>
+    <string name="editor_missing_end_detail">The %2$s block on line %1$d needs a closing %3$s.</string>
+    <string name="editor_missing_comma">Missing comma</string>
+    <string name="editor_missing_comma_detail">Check the separator between the two items near line %1$d.</string>
+    <string name="editor_missing_value">Missing expression</string>
+    <string name="editor_missing_value_detail">An expression is required near line %1$d. Check for an incomplete assignment or operation.</string>
+    <string name="editor_missing_name">Missing identifier</string>
+    <string name="editor_missing_name_detail">Add a name near line %1$d. Start it with a letter or underscore.</string>
+    <string name="editor_unexpected_close">Unexpected closing token</string>
+    <string name="editor_unexpected_close_detail">Check the matching opener and nesting order near line %1$d.</string>
+    <string name="editor_unfinished_string">Unclosed string</string>
+    <string name="editor_unfinished_string_detail">Check the string starting on line %1$d for a missing closing delimiter.</string>
+    <string name="editor_insert_token">Insert %1$s</string>
+    <string name="editor_unfinished_comment">Unclosed block comment</string>
+    <string name="editor_unfinished_comment_detail">The comment starting on line %1$d needs a closing %3$s.</string>
+</resources>

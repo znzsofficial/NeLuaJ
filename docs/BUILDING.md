@@ -4,9 +4,11 @@
 
 本体 Debug 和 Release 已默认使用 Sora，无需试验开关。需要与本体并存的测试包时，按[独立工作台命令](../tools/runtime-audit/README.md#sora-工作台试验)构建。两包可能读写同一外部工程目录，测试请用副本。
 
+独立 [Lua 卡片示例](../samples/lua-cards/README.md) 仅在显式传入宿主 JAR 时加入构建，不改变 IDE 和 Standard 的运行时。
+
 ## 环境与配置来源
 
-- 使用 **JDK 17**。仓库通过 Gradle wrapper 固定 Gradle，不要求另装全局 Gradle。
+- Android、language 与 runtime-async 使用 **JDK 17**，compiler、runtime-core 和 runtime-host 另需 **JDK 21**。仓库通过 Gradle wrapper 固定 Gradle，不要求另装全局 Gradle。
 - 使用 Android Studio 时，选择兼容仓库锁定 AGP/Kotlin 版本的 IDE；不要沿用旧 README 的 Ladybug 最低版本承诺。插件版本在 `gradle/libs.versions.toml`，wrapper 在 `gradle/wrapper/gradle-wrapper.properties`。
 - 当前 `app/build.gradle.kts`：编译平台 `compileSdk = 37.2`（Kotlin DSL 写作 `release(37) { minorApiLevel = 2 }`）、`targetSdk = 33`、`minSdk = 26`。两仓都需要安装 `sdkmanager "platforms;android-37.2"`；37.0 不满足 Coil 3.7.0 的 AAR 要求。
 - 使用 SDK Manager 安装项目要求的平台/工具；SDK 位置通过本机 Android 环境配置或 `local.properties` 的 `sdk.dir` 提供。不要提交本机 SDK 路径或凭据。
@@ -108,6 +110,8 @@ Gradle 的输出在 `app/build/outputs/apk/release/`，沿用 **debug 签名配�
 检查版本文件变更后，在**新一次 Gradle 调用**中构建。不与 assemble 等任务放在同一命令；Android 在配置阶段读取版本号。
 
 ## CI 与常见误区
+
+[工作流](../.github/workflows/android.yml) 的 language 作业配置 JDK 17 和 21，执行三个独立模块的测试并上传 language-test-reports。build 作业保留 Android 原有 JDK 17 环境。模块测试不会把实验运行时加入 APK。
 
 [Android CI](../.github/workflows/android.yml) 在 main 的 push / pull request 上运行文档清单、runner 失败传播回归、全部发现的 Lua 套件、JAR 接管检查、JVM 单测及 Debug/Release 构建，并保存测试报告与 Release APK。工作流定义不代表某次远端运行已通过；状态以 Actions 结果为准，分支保护需在仓库设置中另行配置。
 
