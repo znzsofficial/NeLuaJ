@@ -6,13 +6,17 @@
 
 ## 压缩后从这里开始
 
+**当前开发入口**　[应用框架与 IDE 七条开发线](language-runtime/08-framework.md)。先打通布局属性、Sora 和文档的共享定义，按可用能力推进，不设发版日期。后面的 77、78、79 版本安排仅保留作历史背景。
+
 **主线切换。** [Legacy 已封存](language-runtime/legacy-freeze.md)。两仓的 `legacy` 分支和发布标签保留旧版，`main` 继续开发 NeLua。新增功能不再回移到旧版。新模板、静态布局预览与运行时已共用布局规则。后续顺序为布局诊断和补全、资源与主题、页面及宿主服务迁移、手机端混合编译。桌面 DEX 实验不代表手机 Builder 已支持该选项。
 
 **文档与功能一起交付。** [开发者手册](manual/README.md)按任务拆页，[AI 参考](ai/README.md)按需提供短上下文。架构决策和验证证据保留在[研发目录](language-runtime/README.md)，旧版 API 不混入新版示例。
 
 **语言与运行时主线**　[手机端新建、运行和打包](../tests/runtime/pipeline/README.md#手机上从新建到安装)已在同签名实验包上贯通，见[Android 14 记录](./language-runtime/06-validation.md#2026-12-15-手机端编译与独立安装)。Runner 与独立 Runtime 共用页面、Java、HTTP、存储和 UI 宿主。动态 Class 转 DEX 与 [LightTask](../compiler/LIGHT_TASK.md) 已通过独立 ART 探针。下一目标为 [NeLua 0.1 Preview](./language-runtime/07-preview.md)。完成[现代语法清单](./language-runtime/03-language.md#现代语法的实施顺序)后再首次公开发布，包括异常清理、原生异步、解构、条件表达式和 when。开发期间只做内部联调包，发行组合集中验证。[内置运行 Debug 已在 Android 14 跑通](./language-runtime/06-validation.md#双包-debug-与现代语法联验)。[迁移目标](./language-runtime/02-compatibility.md#旧核心的维护与退出条件)为新主线仅使用 NeLua，试运行内置 IDE，开发工具只需 IDE 和 Builder。LuaJ++、旧插件和正式底包由旧版组合承接。
 
-**当前基线**　[本体与 Standard 77 已在本机签名](./HOME_VALIDATION.md#2026-12-14-本体与-standard-77-签名构建)。Builder 沿用 1.3.4（15）。见[发版说明](./RELEASE_NOTES.md)和[底包边界](./RUNTIME_INVENTORY.md#签名版-77-的底包边界)。待验证正式安装升级、签名工程导出回执与独立启动。
+## Legacy 历史基线与早期计划
+
+**已发布组合**　[本体与 Standard 77](./HOME_VALIDATION.md#2026-12-14-本体与-standard-77-签名构建) 和 Builder 1.3.4（15）。见[发版说明](./RELEASE_NOTES.md)和[底包边界](./RUNTIME_INVENTORY.md#签名版-77-的底包边界)。原验证范围保留在对应记录中。
 
 **77 版范围**　[当前文件变量与 Sora 设置](./HOME.md#当前文件变量与-sora-设置)已接入，含滚动与光标设置、括号配对、缩进参考线和 Tab 模式。[变量引用高亮、选区格式化和导入修复](./HOME_VALIDATION.md#2026-12-14-变量引用高亮格式化与导入修复)已通过开发包取样。仍沿用原有菜单。下一步是[残缺输入和控制流](./IDE_DEPENDENCIES.md#后续实现顺序)。[依赖候选和引入顺序](./IDE_DEPENDENCIES.md#后续选型)统一在专项文档维护。
 

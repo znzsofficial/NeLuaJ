@@ -11,6 +11,7 @@
 | 想了解什么 | 入口 |
 | --- | --- |
 | 第一次发布哪些功能，何时可以发布 | [NeLua 0.1 Preview 目标](07-preview.md) |
+| 接下来按什么顺序开发 | [七条开发线与接续位置](08-framework.md) |
 | 直接编写代码 | [开发者入门](../manual/language.md) · [AI 速查](../ai/NELUA.md) |
 | 哪些旧版安装包已归档 | [Legacy 封存与签名记录](legacy-freeze.md) |
 | 当前语法、后续语法及示例 | [方言与类型](03-language.md) |

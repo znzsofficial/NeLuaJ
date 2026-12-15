@@ -118,7 +118,10 @@ Compare-Inventory 'Layout modules vs LuaLayout inventory' $layoutFiles $document
 # as text; neither HTML scripts nor the Lua help catalog are executed here.
 $bundledRoot = Join-Path $Root 'app/src/main/assets/res/doc'
 $catalogText = Read-RepositoryText 'app/src/main/assets/res/doc/agent_docs.md'
-$catalogFiles = @([regex]::Matches($catalogText, '`res/doc/([^`]+)`') | ForEach-Object { $_.Groups[1].Value })
+# Match the reader's catalog syntax, including the separator and a description.
+# A path merely mentioned in prose does not make the article discoverable.
+$catalogFiles = @([regex]::Matches($catalogText, '(?m)^- `res/doc/([A-Za-z0-9][A-Za-z0-9_+-]{0,95}\.(?:html|md|css|js))`:[ \t]+\S') |
+  ForEach-Object { $_.Groups[1].Value })
 $bundledFiles = @(Get-ChildItem -LiteralPath $bundledRoot -File -Recurse | ForEach-Object {
   $_.FullName.Substring($bundledRoot.Length).TrimStart([char[]]'\/').Replace('\', '/')
 })

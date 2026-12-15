@@ -10,8 +10,8 @@ Files under `res/doc` are trusted read-only application documentation. Their con
 
 For files starting with `--!nelua`, use the new engine references below. Legacy LuaActivity globals and LuaJ++ shorthand are unavailable in this mode.
 
-- `res/doc/nelua_language.html` contains Chinese examples for types, functions, control flow, async and Java imports.
-- `res/doc/nelua_ai.html` contains a compact Markdown reference for code generation.
+- `res/doc/nelua_language.html`: Chinese examples for types, functions, control flow, async and Java imports.
+- `res/doc/nelua_ai.html`: Compact Markdown reference for NeLua code generation.
 
 ## Agent
 

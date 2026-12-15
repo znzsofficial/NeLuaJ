@@ -2,6 +2,7 @@ package com.androlua
 
 import com.nekolaska.mcp.server.parseMcpDocHtml
 import com.nekolaska.mcp.server.parseMcpDocMarkdown
+import com.nekolaska.language.NeLuaSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -323,7 +324,14 @@ class AgentToolExecutorVerificationTest {
             }.sections
             for (section in sections) {
                 for (example in luaFence.findAll(section.text)) {
-                    globals.load(example.groupValues[1], "@${file.name}: ${section.title}")
+                    val source = example.groupValues[1]
+                    val name = "@${file.name}: ${section.title}"
+                    if (NeLuaSource.enabled(source)) {
+                        val preview = NeLuaSource.preview(source)
+                        assertTrue("$name · ${preview.error}", preview.code != null)
+                    } else {
+                        globals.load(source, name)
+                    }
                     compiled++
                 }
             }

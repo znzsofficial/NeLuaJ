@@ -67,7 +67,9 @@ jobs:
 
       - name: Check documentation inventories
         shell: pwsh
-        run: ./tests/check_documentation_inventory.ps1
+        run: |
+          ./tests/check_documentation_inventory.ps1
+          ./tools/render-nelua-help.ps1 -Check
 
       - name: Run all Lua behavioral suites
         shell: pwsh
