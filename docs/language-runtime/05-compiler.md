@@ -4,8 +4,10 @@
 
 ## 前端拆分顺序
 
-1. 已抽出 [LuaToken](../../language/src/main/kotlin/com/nekolaska/language/LuaToken.kt) 只读视图。`LayoutSource.Token` 直接实现它，保留布局所需的行列和字面量校验。现有词元列表原样传给 `LuaAstParser → LuaAst → LuaAstBindings`，节点使用左闭右开的词元区间，词元起止位置按 UTF-16 计。编辑器侧 `LuaBufferTokens → LuaAnalysisSession → LuaAstSnapshot` 继续拥有修订、缓存、增量复用和容错入口。编译实验不读这些缓存。
-2. [LuaLexer](../../language/src/main/kotlin/com/nekolaska/language/LuaLexer.kt) 已从布局读取器分离。布局和源码分别保留字面量及预算策略。下一步复用现有方言矩阵，把 LuaJ++ 的保留字、可省略关键字和组合运算符变成显式配置。用标准模式下的 `local continue = 1`、Lua 5.5 属性和旧工程的 `continue` 语句验证差异。当前解析器仍按旧方言工作，不能当成 Lua 5.5 合规检查器。
+Standard 的旧布局读取器与语言模块共用 `language/src/lexer/kotlin` 下的两个词法源文件。完整语言模块、APPLICATION 前端、Java 签名规则和 NeLua 布局渲染器只接入 IDE 变体。检查 APK 边界时也要检查依赖 JAR 带入的类，单独排除应用源码无法阻止这些类进入 DEX。
+
+1. 已抽出 [LuaToken](../../language/src/lexer/kotlin/com/nekolaska/language/LuaToken.kt) 只读视图。`LayoutSource.Token` 直接实现它，保留布局所需的行列和字面量校验。现有词元列表原样传给 `LuaAstParser → LuaAst → LuaAstBindings`，节点使用左闭右开的词元区间，词元起止位置按 UTF-16 计。编辑器侧 `LuaBufferTokens → LuaAnalysisSession → LuaAstSnapshot` 继续拥有修订、缓存、增量复用和容错入口。编译实验不读这些缓存。
+2. [LuaLexer](../../language/src/lexer/kotlin/com/nekolaska/language/LuaLexer.kt) 已从布局读取器分离。布局和源码分别保留字面量及预算策略。下一步复用现有方言矩阵，把 LuaJ++ 的保留字、可省略关键字和组合运算符变成显式配置。用标准模式下的 `local continue = 1`、Lua 5.5 属性和旧工程的 `continue` 语句验证差异。当前解析器仍按旧方言工作，不能当成 Lua 5.5 合规检查器。
 3. 局部扩展入口只接受完整树和明确绑定。[局部展开器](../../compiler/src/main/kotlin/com/nekolaska/editor/LuaLocalLowering.kt) 负责范围检查和映射，[LuaCompiler](../../compiler/src/main/java/com/nekolaska/compiler/LuaCompiler.java) 接受虚拟文件名、方言和正文，使用裸状态按文本模式编译并导出带行号的字节码。标准模式直接由目标编译器检查，不先按旧方言改写。保留原文与生成位置，行号不能推导出列号。名称相同不等于绑定相同，补全推断不得改变运行语义。
 4. 用同一份绑定和控制流事实支持编辑器空值、拼写、不可达、参数及类型检查。编辑环境允许残缺，编译环境拒绝残缺。编辑器和编译器已共用 language 模块，后续避免复制 AST 或另建一套分析器。
 

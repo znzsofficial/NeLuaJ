@@ -50,10 +50,19 @@ def check_inventory(path, row, *, ide=False, exported=False, ide_id=IDE):
     for prefix in IDE_PACKAGES:
         present = any(p == prefix or p.startswith(prefix + '.') for p in row['packages'])
         require(present == ide, f'unexpected class membership: {prefix}')
+    if not ide:
+        for prefix in ('com.nekolaska.compiler', 'com.nekolaska.layout', 'com.nekolaska.rules'):
+            require(not any(p == prefix or p.startswith(prefix + '.') for p in row['packages']),
+                    f'IDE dependency in Standard: {prefix}')
     components = manifest['components']
     services = {c['name'] for c in components if c['kind'] == 'service'}
     require((AGENT_SERVICE in services) == ide, 'incorrect Agent service registration')
     require(('com.nekolaska.Builder' in manifest['queryPackages']) == ide, 'incorrect Builder query')
+    if not exported:
+        require(('com.nekolaska.nelua.runner' in manifest['queryPackages']) == ide, 'incorrect Runner query')
+        requested = {item['name'] for item in manifest['permissions']}
+        for permission in ('com.nekolaska.nelua.runner.RUN', 'com.nekolaska.Builder.PACK_NELUA'):
+            require((permission in requested) == ide, f'incorrect tool permission: {permission}')
     for component, suffix in [('androidx.core.content.FileProvider', '.fileprovider'),
                               ('androidx.startup.InitializationProvider', '.androidx-startup')]:
         require(any(c['kind'] == 'provider' and c['name'] == component and c.get('authorities') == package + suffix

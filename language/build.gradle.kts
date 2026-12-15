@@ -2,7 +2,10 @@ plugins {
     alias(libs.plugins.kotlinJvm)
 }
 
-kotlin { jvmToolchain(17) }
+kotlin {
+    jvmToolchain(17)
+    sourceSets.main { kotlin.srcDir("src/lexer/kotlin") }
+}
 
 tasks.test { inputs.files("../docs/manual/language.md", "../docs/ai/NELUA.md") }
 

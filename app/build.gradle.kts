@@ -28,6 +28,7 @@ val standaloneWorkbench = providers.gradleProperty("ideStandaloneWorkbench").orN
 val soraProbe = standaloneWorkbench || providers.gradleProperty("ideSoraProbe").orNull == "true"
 val soraWorkbench = standaloneWorkbench || providers.gradleProperty("ideSoraWorkbench").orNull == "true"
 val editorVariant = isolationProbe || standaloneWorkbench
+val ideBuildTypes = listOf("debug", "release") + (if (editorVariant) listOf("ideProbe") else emptyList())
 require(!standaloneWorkbench || !isolationProbe) { "Standalone workbench cannot include isolation probes" }
 require(!soraProbe || editorVariant) { "ideSoraProbe requires -PideIsolationProbe=true" }
 require(!soraWorkbench || soraProbe) { "ideSoraWorkbench requires -PideSoraProbe=true and -PideIsolationProbe=true" }
@@ -122,13 +123,17 @@ android {
     // Standard starts from its own two assets; Builder replaces them with the project.
     sourceSets {
         getByName("main").assets.directories.clear()
-        // Share only signature shape rules with the experimental runtime.
-        getByName("main").java.directories.add("../runtime-core/src/main/java/com/nekolaska/rules")
-        getByName("main").java.directories.add("../runtime-host/src/main/java/com/nekolaska/layout")
-        // Embedded Debug already gets the Android renderer from :embedded-runner.
-        val layoutViews = "../runtime-host/src/android/java/com/nekolaska/layout"
-        if (!embeddedRunner) getByName("main").java.directories.add(layoutViews)
-        else getByName("release").java.directories.add(layoutViews)
+        // Standard's legacy layout reader needs the lexer, but no AST or IDE frontend.
+        getByName("standard").java.directories.add("../language/src/lexer/kotlin")
+        for (ide in ideBuildTypes) {
+            getByName(ide).apply {
+                java.directories.add("../runtime-core/src/main/java/com/nekolaska/rules")
+                java.directories.add("../runtime-host/src/main/java/com/nekolaska/layout")
+                // Embedded Debug gets the Android renderer from :embedded-runner.
+                if (ide != "debug" || !embeddedRunner)
+                    java.directories.add("../runtime-host/src/android/java/com/nekolaska/layout")
+            }
+        }
         getByName("test").java.directories.add("src/soraProbe/test")
         if (editorVariant) {
             // The private sample and workbench have different entry scripts and data directories.
@@ -398,8 +403,10 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    implementation(project(":language"))
-    implementation(project(":application-frontend"))
+    for (ide in ideBuildTypes) {
+        add("${ide}Implementation", project(":language"))
+        add("${ide}Implementation", project(":application-frontend"))
+    }
     if (embeddedRunner) {
         add("debugImplementation", project(":embedded-runner"))
         // The IDE already compiles JavaArity and JavaIntegral from the same source tree.
