@@ -1,5 +1,6 @@
 package com.nekolaska.editor
 
+import com.nekolaska.language.TaskApi
 import java.io.File
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -137,7 +138,8 @@ class ProjectAnalysisTest {
             val row = query("Task.launch(Task.request('key', 1), ", drafts)!!.rows.single()
             assertEquals(callback, row.label)
             assertEquals("callback", row.active)
-            assertTrue("普通函数" in row.detail && !row.selectable)
+            assertTrue(row.detail, row.detail.startsWith(TaskApi.LAUNCH_CALLBACK.detail))
+            assertFalse(row.selectable)
             assertNull(query("local Task = {}; Task.launch(req, ", drafts))
         }
         val source = "--!nelua\nreturn function() Task.launch(Task.delay(1), function(value) print(value) end) end"
