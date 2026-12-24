@@ -20,18 +20,18 @@ class ProjectSettingsActivity : AppCompatActivity() {
         val settings = NeLuaSettings.prepare(source)
         if (settings.error != null) return finish()
         val page = stack().apply {
-            fitsSystemWindows = true
+            fitContent(this)
             setBackgroundColor(ideColor(R.color.base))
             gravity = Gravity.CENTER_HORIZONTAL
         }
-        val width = if (resources.configuration.screenWidthDp > 720) dp(700) else FILL
+        val width = if (windowTier() == WindowTier.EXPANDED) dp(700) else FILL
         val applyButton = primary(getString(R.string.nelua_settings_apply_short), R.drawable.ic_check) {}
         val header = stack(true).apply {
             gravity = Gravity.CENTER_VERTICAL
             pad(6, 6)
             place(iconButton(R.drawable.ic_back, getString(R.string.nelua_settings_back)) { finish() }, dp(48), dp(48))
             place(stack().apply {
-                place(label(getString(R.string.nelua_settings_title), 18, bold = true).oneLine())
+                place(label(getString(R.string.nelua_settings_title), IdeSize.TITLE, bold = true).oneLine())
                 place(label(intent.getStringExtra("title").orEmpty(), 12, R.color.subtle).oneLine())
             }, 0, WRAP, 1f)
             place(applyButton, WRAP, dp(50))
@@ -42,7 +42,7 @@ class ProjectSettingsActivity : AppCompatActivity() {
             val scroll = form.findViewById<ScrollView>(id)
             scroll.setPadding(dp(12), dp(12), dp(12), dp(24))
             scroll.getChildAt(0).apply {
-                background = shape(R.color.paper, 20)
+                background = shape(R.color.paper, IdeSize.CARD)
                 setPadding(dp(16), dp(12), dp(16), dp(20))
             }
         }

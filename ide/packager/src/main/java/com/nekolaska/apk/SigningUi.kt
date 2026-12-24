@@ -85,7 +85,7 @@ internal class SigningUi(private val screen: NeLuaPackActivity) {
     private fun credentials(uri: Uri?, backupProof: DocumentHandoff? = null) {
         val create = uri == null
         val verified = backupProof != null
-        val pad = (22 * screen.resources.displayMetrics.density).toInt()
+        val pad = (24 * screen.resources.displayMetrics.density).toInt()
         val palette = PackColors(screen)
         val builder = MaterialAlertDialogBuilder(screen)
         val context = builder.context
@@ -136,7 +136,7 @@ internal class SigningUi(private val screen: NeLuaPackActivity) {
         val dialog = builder
             .setCustomTitle(MaterialTextView(context).apply {
                 text = if (create) "生成 PKCS12" else "使用 PKCS12 签名"
-                textSize = 21f
+                textSize = 22f
                 setTextColor(palette.ink)
                 setPadding(pad, pad, pad, 0)
             })
@@ -145,7 +145,11 @@ internal class SigningUi(private val screen: NeLuaPackActivity) {
             .setNegativeButton(android.R.string.cancel, null)
             .create()
         prompt = dialog
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.window?.apply {
+            addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
         dialog.setOnDismissListener {
             password.text.clear()
             second.text.clear()

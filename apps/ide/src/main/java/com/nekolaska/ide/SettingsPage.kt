@@ -1,5 +1,6 @@
 package com.nekolaska.ide
 
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
@@ -10,16 +11,31 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.snackbar.Snackbar
 import github.znzsofficial.neluaj.R
 
+// The home tab can be rebuilt after editing a project, even within one activity.
+internal class SettingsPageState(private val saved: SavedStateHandle) : ViewModel() {
+    var beforeSearch: Int
+        get() = saved["beforeSearch"] ?: 0
+        set(value) { saved["beforeSearch"] = value }
+
+    fun expanded(key: String): Boolean = saved[key] ?: false
+    fun expand(key: String, open: Boolean) { saved[key] = open }
+}
+
 /** The home page saves each choice immediately. The editor dialog keeps its own draft. */
 internal class SettingsPage(private val owner: AppCompatActivity) {
     private val settings by lazy { EditorSettings(owner) }
     private val draft by lazy { settings.draft() }
+    private val state = ViewModelProvider(owner)[SettingsPageState::class.java]
     private lateinit var options: LinearLayout
     private lateinit var search: EditText
     private lateinit var header: (Boolean) -> Unit
@@ -27,16 +43,21 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
     private lateinit var scroll: ScrollView
 
     fun create(query: String?, scrollY: Int = 0): View = with(owner) {
-        val inset = 16
+        val inset = IdeSpace.PAGE
+        var filtering = !query.isNullOrBlank()
         search = inlineInput("搜索设置").apply {
             setText(query)
             doAfterTextChanged {
+                val active = !it.isNullOrBlank()
+                if (!active && !filtering) return@doAfterTextChanged
+                if (!filtering) state.beforeSearch = scroll.scrollY
+                filtering = active
                 populate()
-                (options.parent as? ScrollView)?.scrollTo(0, 0)
+                restorePosition(if (active) 0 else state.beforeSearch)
             }
         }
         options = stack().apply { setPaddingRelative(dp(inset), 0, dp(inset), dp(14)) }
-        val title = label("设置", 20, bold = true)
+        val title = label("设置", IdeSize.HEADING, bold = true)
         val find = iconButton(R.drawable.ic_search, "搜索设置") { toggleSearch(true) }
         val close = iconButton(R.drawable.ic_editor_close, "关闭搜索") { toggleSearch(false) }
         val page = stack().apply {
@@ -55,6 +76,7 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
             place(scroll, FILL, 0, 1f)
         }
         header = { open ->
+            page.fadeControls(title, search, find, close)
             title.visibility = if (open) View.GONE else View.VISIBLE
             find.visibility = title.visibility
             search.visibility = if (open) View.VISIBLE else View.GONE
@@ -63,13 +85,20 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
         searching = query != null
         header(searching)
         populate()
-        if (scrollY > 0) scroll.post { scroll.scrollTo(0, scrollY) }
+        if (scrollY > 0) restorePosition(scrollY)
         page
     }
 
     fun query() = if (searching) search.text.toString() else null
     fun scrollY() = scroll.scrollY
-    fun scrollToTop() = scroll.smoothScrollTo(0, 0)
+    private fun restorePosition(y: Int) {
+        val current = controls
+        options.doOnNextLayout { if (controls === current) scroll.scrollTo(0, y) }
+    }
+
+    fun scrollToTop() {
+        if (ValueAnimator.areAnimatorsEnabled()) scroll.smoothScrollTo(0, 0) else scroll.scrollTo(0, 0)
+    }
     fun closeSearch(): Boolean {
         if (!searching) return false
         owner.toggleSearch(false)
@@ -101,12 +130,18 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
         }
         if (query.isEmpty()) options.place(codePreview())
         var matches = 0
-        fun group(title: String, items: List<Pair<String, () -> View>>) {
-            val rows = items.filter { title.contains(query, true) || it.first.contains(query, true) }
+        fun group(title: String, items: List<Pair<String, () -> View>>, key: String? = null, aliases: String = "") {
+            val rows = items.filter {
+                title.contains(query, true) || aliases.contains(query, true) || it.first.contains(query, true)
+            }
             if (rows.isEmpty()) return
             matches += rows.size
+            if (key != null && query.isEmpty()) {
+                disclosure(key, title) { controls.section(rows.map { it.second() }) }
+                return
+            }
             options.place(label(title, 15, R.color.primary, true).apply {
-                setPaddingRelative(dp(2), dp(17), 0, dp(7))
+                setPaddingRelative(dp(IdeSpace.TIGHT), dp(IdeSpace.SECTION), 0, dp(IdeSpace.SMALL))
                 ViewCompat.setAccessibilityHeading(this, true)
             })
             options.place(controls.section(rows.map { it.second() }))
@@ -118,19 +153,27 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
             "应用主题色 $app ${IdeTheme.palettes().joinToString { it.label }}" to { controls.palettes(this) },
             "代码配色 主题 $code" to { choice("代码配色", code, R.drawable.ic_editor_code) { IdeTheme.chooseEditor(this) } }
         ))
-        fun section(title: String, entries: List<EditorOption>) {
+        fun section(title: String, entries: List<EditorOption>, advanced: EditorGroup? = null) {
             group(title, entries.map { option ->
-                val terms = option.label + " " + option.key + if (option == EditorOption.SIZE) " 字体 等宽" else ""
+                val terms = option.label + " " + option.key + when (option) {
+                    EditorOption.SIZE -> " 字体 等宽"
+                    EditorOption.WIDTH -> " 缩进"
+                    else -> ""
+                }
                 terms to { controls.option(option, option.icon()) }
+            }, advanced?.name, when (advanced) {
+                EditorGroup.ANALYSIS -> "代码分析"
+                EditorGroup.MOTION -> "动效"
+                else -> ""
             })
         }
         val common = listOf(EditorOption.SIZE, EditorOption.WIDTH, EditorOption.WRAP, EditorOption.AUTO_COMPLETION)
         section("编辑与输入", common)
         for (group in listOf(EditorGroup.ANALYSIS, EditorGroup.DISPLAY, EditorGroup.INPUT, EditorGroup.MOTION))
-            section(group.title, EditorOption.entries.filter { it.group == group && it !in common })
+            section(group.title, EditorOption.entries.filter { it.group == group && it !in common }, group)
         val reminders = RunReminder(this)
         group("工程运行", listOf(
-            "首次运行提醒 Lua 警告" to {
+            "首次运行提醒 首次运行 Lua 工程时提醒 警告" to {
                 MaterialSwitch(this).apply {
                     text = "首次运行 Lua 工程时提醒"
                     textSize = 14f
@@ -161,7 +204,7 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
                         }.setNegativeButton(android.R.string.cancel, null).show()
                 }
             }
-        ))
+        ), key = "run")
         if (query.isEmpty() || "重置编辑器设置".contains(query)) {
             options.place(textAction("重置编辑器设置") { reset() })
         } else if (matches == 0) options.place(label("没有匹配的设置", 14, R.color.subtle).apply {
@@ -171,35 +214,77 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
         })
     }
 
+    private fun AppCompatActivity.disclosure(key: String, title: String, content: () -> View) {
+        val arrow = ImageView(this).apply {
+            setImageResource(R.drawable.ic_pref_right)
+            imageTintList = ColorStateList.valueOf(ideColor(R.color.subtle))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val row = stack(true).apply {
+            minimumHeight = dp(52)
+            pad(IdeSpace.ROW, IdeSpace.SMALL)
+            place(label(title, 15, R.color.primary, true), 0, WRAP, 1f)
+            place(arrow, dp(20), dp(20))
+            surfaceRipple(ink = ideColor(R.color.primary))
+            isFocusable = true
+            ViewCompat.setAccessibilityHeading(this, true)
+        }
+        val body = stack()
+        fun render(open: Boolean, animate: Boolean) {
+            if (open && body.childCount == 0) body.place(content())
+            row.contentDescription = title + if (open) "，已展开" else "，已折叠"
+            val rtl = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val angle = if (open) 90f else if (rtl) 180f else 0f
+            arrow.animate().cancel()
+            body.visibility = if (open) View.VISIBLE else View.GONE
+            row.isSelected = open
+            if (animate && ValueAnimator.areAnimatorsEnabled()) {
+                arrow.animate().rotation(angle).setDuration(180).start()
+            } else arrow.rotation = angle
+        }
+        row.setOnClickListener {
+            val open = !state.expanded(key)
+            state.expand(key, open)
+            render(open, true)
+            if (open) body.doOnNextLayout {
+                if (body.visibility != View.VISIBLE) return@doOnNextLayout
+                val target = minOf(row.top, body.bottom - scroll.height)
+                if (target > scroll.scrollY) {
+                    if (ValueAnimator.areAnimatorsEnabled()) scroll.smoothScrollTo(0, target)
+                    else scroll.scrollTo(0, target)
+                }
+            }
+        }
+        options.place(row)
+        options.place(body)
+        render(state.expanded(key), false)
+    }
+
     private var notice: Snackbar? = null
     private fun undo(message: String, restore: () -> Unit) {
         notice?.dismiss()
-        notice = Snackbar.make(options, message, Snackbar.LENGTH_LONG).setAction("撤销") {
+        notice = owner.feedback(message, Snackbar.LENGTH_LONG).setAction("撤销") {
             restore()
             settings.save(draft)
             controls.update()
-        }.also { bar ->
-            owner.findViewById<View>(R.id.home_settings)?.let { bar.setAnchorView(it) }
-            bar.show()
-        }
+        }.also { it.show() }
     }
 
     private fun AppCompatActivity.reset() {
         val groups = EditorGroup.entries
-        MaterialAlertDialogBuilder(this).setTitle("选择要重置的分组")
-            .setItems(groups.map { it.title }.toTypedArray()) { _, index ->
-                val group = groups[index]
-                val before = EditorOption.entries.filter { it.group == group }.associateWith { draft[it] }
-                draft.reset(group)
-                settings.save(draft)
-                controls.update()
-                undo("已重置${group.title}") { before.forEach { (option, value) -> draft[option] = value } }
-            }.setNegativeButton(android.R.string.cancel, null).show()
+        showChoiceSheet("选择要重置的分组", groups.map { it.title }) { index ->
+            val group = groups[index]
+            val before = EditorOption.entries.filter { it.group == group }.associateWith { draft[it] }
+            draft.reset(group)
+            settings.save(draft)
+            controls.update()
+            undo("已重置${group.title}") { before.forEach { (option, value) -> draft[option] = value } }
+        }
     }
 
     private fun AppCompatActivity.choice(title: String, value: String, icon: Int, action: () -> Unit) = stack(true).apply {
-        minimumHeight = dp(55)
-        pad(14, 8)
+        minimumHeight = dp(56)
+        pad(IdeSpace.ROW, IdeSpace.SMALL)
         fun glyph(resource: Int) = ImageView(context).apply {
             setImageResource(resource)
             imageTintList = ColorStateList.valueOf(ideColor(R.color.subtle))
@@ -214,7 +299,7 @@ internal class SettingsPage(private val owner: AppCompatActivity) {
         place(glyph(R.drawable.ic_pref_right).apply {
             if (resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) scaleX = -1f
         }, dp(18), dp(18))
-        ripple()
+        surfaceRipple()
         isFocusable = true
         setOnClickListener { action() }
     }

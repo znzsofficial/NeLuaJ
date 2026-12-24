@@ -7,11 +7,11 @@ import android.widget.LinearLayout
 import kotlin.math.abs
 
 /** Height is a user preference in pixels for this window. IME/split-screen caps are temporary. */
-internal class PanelSpace(private val header: Int, private val minimumBody: Int) {
+internal class PanelSpace(private val header: Int, private val minimumBody: Int,
+                          private val alwaysShowHeader: Boolean = false) {
     var expanded = false
         private set
-    var compact = false
-    val visible get() = expanded || !compact
+    val visible get() = expanded || alwaysShowHeader
     private var preferred = 0
     fun expand(open: Boolean) { expanded = open }
     fun drag(height: Int, limit: Int) {
@@ -19,6 +19,7 @@ internal class PanelSpace(private val header: Int, private val minimumBody: Int)
         if (expanded) preferred = height.coerceAtLeast(header + minimumBody).coerceAtMost(limit)
     }
     fun height(suggested: Int, limit: Int, fitForm: Boolean = false): Int {
+        if (!visible) return 0
         val minimum = if (fitForm) maxOf(minimumBody, suggested) else minimumBody
         val desired = if (!expanded) header else maxOf(header + minimum, preferred.takeIf { it > 0 } ?: header + suggested)
         return desired.coerceAtMost(limit)
@@ -26,10 +27,13 @@ internal class PanelSpace(private val header: Int, private val minimumBody: Int)
 }
 
 /** Intercept only vertical drags that start in the header. Lists and search fields own all other gestures. */
-internal class WorkbenchPanel(context: Context, private val change: (Boolean) -> Unit) : LinearLayout(context) {
-    val header = context.dp(58)
+internal class WorkbenchPanel(context: Context, private val alwaysShowHeader: Boolean,
+                              private val change: (Boolean) -> Unit) : LinearLayout(context) {
+    constructor(context: Context, change: (Boolean) -> Unit) : this(context, false, change)
+
+    val header = context.dp(if (alwaysShowHeader) 58 else 48)
     private val reserve = context.dp(208)
-    private val space = PanelSpace(header, context.dp(100))
+    private val space = PanelSpace(header, context.dp(100), alwaysShowHeader)
     val expanded get() = space.expanded
     private var suggested = context.dp(152)
     private var fitForm = false
@@ -41,18 +45,17 @@ internal class WorkbenchPanel(context: Context, private val change: (Boolean) ->
     private var armed = false
     private var dragging = false
 
-    init { orientation = VERTICAL }
-
-    fun compact(value: Boolean) {
-        space.compact = value
+    init {
+        orientation = VERTICAL
         visibility = if (space.visible) VISIBLE else GONE
     }
 
     fun showBody(open: Boolean, suggestedHeight: Int = suggested, fitForm: Boolean = false) {
         suggested = suggestedHeight
         this.fitForm = fitForm
+        if (expanded != open && !dragging && !alwaysShowHeader) (parent as? LinearLayout)?.fadeControls(this)
         space.expand(open)
-        compact(space.compact)
+        visibility = if (space.visible) VISIBLE else GONE
         requestLayout()
     }
 

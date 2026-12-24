@@ -19,8 +19,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.snackbar.Snackbar
 import com.nekolaska.home.HomeProjectHistory
 import com.nekolaska.home.LegacyProjectCopy
 import com.nekolaska.home.NeLuaTemplate
@@ -35,23 +41,37 @@ internal fun android.content.Context.projectHistory() =
  * or a newly created directory reaches the non-exported editor. */
 class ProjectsActivity : AppCompatActivity() {
     private val preferences by lazy { getSharedPreferences("workspace", MODE_PRIVATE) }
-    private val compactHeader get() = resources.configuration.run { screenWidthDp / fontScale < 290 }
-    private lateinit var source: MaterialButton
+    private val compactHeader get() = resources.configuration.run { screenWidthDp / fontScale < 400 }
+    private lateinit var source: Chip
     private lateinit var search: EditText
-    private lateinit var searchAction: MaterialButton
-    private lateinit var groupTitle: TextView
-    private lateinit var list: ListView
+    private lateinit var searchAction: Chip
+    private lateinit var groupTitle: Chip
+    private enum class Filter(val title: String) { ALL("全部"), REPAIR("待修复"), LEGACY("迁移") }
+    private var selected = Filter.ALL
+    private lateinit var list: RecyclerView
+    private lateinit var grid: GridLayoutManager
+    private lateinit var clear: View
+    private lateinit var skeleton: View
+    private val showSkeleton = Runnable {
+        if (index == null && adapter.itemCount == 0) skeleton.visibility = View.VISIBLE
+    }
     private lateinit var empty: TextView
     private lateinit var emptyState: LinearLayout
     private lateinit var emptyAction: MaterialButton
-    private lateinit var archived: MaterialButton
-    private lateinit var create: View
+    private lateinit var archived: Chip
+    private lateinit var create: ExtendedFloatingActionButton
     private lateinit var transfer: View
     private lateinit var navigation: HomeNavigation
     private lateinit var palette: IdeTheme.Palette
     private lateinit var transfers: ProjectTransfers
     private lateinit var progress: ProgressBar
-    private val adapter by lazy { ProjectsAdapter(lifecycleScope, ::projectMenu) }
+    private val adapter by lazy { ProjectsAdapter(lifecycleScope, ::ready, ::select, ::projectMenu) }
+    private var submitting = false
+    private var resetting = false
+    private var revision = 0L
+    private var restorePath: String? = null
+    private var restoreOffset = 0
+    private fun ready() = !mutating && !submitting && pending?.isActive != true
     private var recentFirst = true
     private var scanError: String? = null
     private var reveal: File? = null
@@ -72,36 +92,33 @@ class ProjectsActivity : AppCompatActivity() {
         palette = IdeTheme.apply(this)
         super.onCreate(savedInstanceState)
         recentFirst = preferences.getBoolean("recentFirst", true)
-        create = primary("新建", R.drawable.ic_plus) { chooseTemplate() }.apply {
+        selected = Filter.values().find { it.name == savedInstanceState?.getString("filter") } ?: Filter.ALL
+        restorePath = savedInstanceState?.getString("firstProject")
+        restoreOffset = savedInstanceState?.getInt("projectOffset") ?: 0
+        reveal = savedInstanceState?.getString("reveal")?.let(::File)
+        create = ExtendedFloatingActionButton(this).apply {
+            text = "新建"
+            setIconResource(R.drawable.ic_plus)
             contentDescription = "新建工程"
-            cornerRadius = dp(14)
-            minWidth = 0
-            pad(14, 0)
+            setOnClickListener { if (ready()) chooseTemplate() }
         }
         transfer = iconButton(R.drawable.ic_transfer, "导入或导出工程源码") {
-            index?.let { transfers.selectImport(it.directory, sharedWorkspace, it.rows) }
+            if (ready()) index?.let { transfers.selectImport(it.directory, sharedWorkspace, it.rows) }
         }
-        val header = stack(true).apply {
-            pad(18, 9)
-            place(ImageView(context).apply { setImageResource(R.drawable.ide_mark) }, dp(33), dp(33))
-            place(label(if (compactHeader) "NeLua" else "NeLua IDE", 21, bold = true).oneLine().apply {
-                contentDescription = "NeLua IDE"
-                pad(10, 0)
-            }, 0, WRAP, 1f)
-            place(transfer, dp(48), dp(48))
-            place(create, WRAP, dp(48))
+        fun filterChip(action: () -> Unit) = Chip(this).apply {
+            isCheckable = false
+            textSize = IdeSize.LABEL.toFloat()
+            chipMinHeight = dp(32).toFloat()
+            setEnsureMinTouchTargetSize(true)
+            setOnClickListener { action() }
         }
-        source = textAction("") { chooseStorage() }.apply {
-            setIconResource(R.drawable.ic_chevron)
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_END
-            iconPadding = dp(2)
-            iconSize = dp(18)
-        }
-        search = inlineInput("搜索工程、包名或目录").apply {
+        source = filterChip { chooseStorage() }
+        clear = iconButton(R.drawable.ic_editor_close, "清空搜索") { search.text.clear() }
+        search = inlineInput(if (compactHeader) "搜索工程" else "搜索工程、包名或目录").apply {
             filters = arrayOf(InputFilter.LengthFilter(240))
             textSize = 15f
             compoundDrawableTintList = ColorStateList.valueOf(ideColor(R.color.subtle))
-            setPadding(dp(16), 0, dp(10), 0)
+            setPaddingRelative(dp(12), 0, dp(8), 0)
             imeOptions = EditorInfo.IME_ACTION_SEARCH
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
             compoundDrawablePadding = dp(10)
@@ -113,29 +130,39 @@ class ProjectsActivity : AppCompatActivity() {
                 true
             }
             doAfterTextChanged {
-                filter()
-                list.setSelection(0)
+                if (!resetting) filter(toTop = true)
             }
         }
-        searchAction = textAction("") {
-            if (search.text.isNotEmpty()) search.text.clear() else chooseOrder()
+        searchAction = filterChip { chooseOrder() }
+        grid = GridLayoutManager(this, 1)
+        list = object : RecyclerView(this@ProjectsActivity) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val cell = (View.MeasureSpec.getSize(widthSpec) - paddingLeft - paddingRight) / 2 - dp(8)
+                // Icon, overflow and padding take 110dp. Leave room for the scaled title.
+                val enough = cell >= dp(110) + dp(126) * resources.configuration.fontScale
+                val columns = if (windowTier() != WindowTier.COMPACT && enough) 2 else 1
+                if (grid.spanCount != columns) grid.spanCount = columns
+                super.onMeasure(widthSpec, heightSpec)
+            }
         }.apply {
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_END
-            iconSize = dp(18)
-            iconPadding = dp(2)
-        }
-        list = ListView(this).apply {
-            divider = null
+            layoutManager = grid
+            itemAnimator = null
             clipToPadding = false
-            setPadding(dp(18), 0, dp(18), dp(24))
+            setPadding(dp(12), 0, dp(12), dp(96))
             adapter = this@ProjectsActivity.adapter
-            setOnItemClickListener { _, _, position, _ ->
-                select(this@ProjectsActivity.adapter.getItem(position).project.root)
-            }
-            setOnItemLongClickListener { _, _, position, _ ->
-                projectMenu(this@ProjectsActivity.adapter.getItem(position).project)
-                true
-            }
+            addItemDecoration(object : RecyclerView.ItemDecoration() {
+                override fun getItemOffsets(outRect: android.graphics.Rect, view: View,
+                                            parent: RecyclerView, state: RecyclerView.State) {
+                    val gap = dp(4)
+                    outRect.set(gap, gap, gap, gap)
+                }
+            })
+            addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
+                    if (dy < 0 || !view.canScrollVertically(-1)) create.extend()
+                    else if (dy > 0) create.shrink()
+                }
+            })
         }
         empty = label("", 15, R.color.subtle).apply {
             gravity = Gravity.CENTER
@@ -146,29 +173,38 @@ class ProjectsActivity : AppCompatActivity() {
             if (!mutating && pending?.isActive != true) when {
                 data == null -> refresh()
                 data.rows.isEmpty() -> transfers.selectImport(data.directory, sharedWorkspace)
-                else -> search.text.clear()
+                else -> { resetFilters(); filter(toTop = true) }
             }
         }
-        archived = textAction("") { index?.let(::showArchive) }.apply {
+        archived = filterChip { if (ready()) index?.let(::showArchive) }.apply {
             visibility = View.GONE
-            setIconResource(R.drawable.ic_chevron)
-            iconGravity = MaterialButton.ICON_GRAVITY_TEXT_END
         }
         progress = busyIndicator(3)
+        skeleton = projectPlaceholders()
         val projects = stack().apply {
             setBackgroundColor(ideColor(R.color.base))
-            place(header)
             place(stack().apply {
-                pad(18, 0)
-                place(search)
-                groupTitle = label("", 15, bold = true).oneLine().apply {
-                    if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
-                }
+                setPaddingRelative(dp(16), dp(12), dp(8), 0)
                 place(stack(true).apply {
-                    pad(2, 0)
-                    place(groupTitle, 0, WRAP, 1f)
-                    place(source, WRAP)
-                    place(searchAction, WRAP, dp(48))
+                    place(ImageView(context).apply {
+                        setImageResource(R.drawable.ide_mark)
+                        contentDescription = "NeLua IDE"
+                        setPaddingRelative(0, 0, dp(10), 0)
+                    }, dp(42), dp(32))
+                    place(search, 0, WRAP, 1f)
+                    place(clear, dp(48), dp(48))
+                    place(transfer, dp(48), dp(48))
+                })
+                groupTitle = filterChip { chooseFilter() }
+                place(HorizontalScrollView(context).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(ChipGroup(context).apply {
+                        isSingleLine = true
+                        addView(groupTitle)
+                        addView(source)
+                        addView(searchAction)
+                        addView(archived)
+                    })
                 })
             })
             place(progress, FILL, dp(3))
@@ -180,22 +216,53 @@ class ProjectsActivity : AppCompatActivity() {
             }
             place(FrameLayout(context).apply {
                 addView(list, FILL, FILL)
+                addView(skeleton, FILL, FILL)
                 addView(emptyState, FILL, FILL)
+                addView(create, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.END or Gravity.BOTTOM).apply {
+                    marginEnd = dp(16)
+                    bottomMargin = dp(16)
+                })
             }, FILL, 0, 1f)
-            place(archived)
         }
         navigation = HomeNavigation(this, projects, savedInstanceState) { list.smoothScrollToPosition(0) }
+        fitContent(navigation.view)
         setContentView(navigation.view)
         transfers = ProjectTransfers(this, { working ->
             mutating = working
             busy(working)
         }) { created ->
             if (created != null) {
-                search.text.clear()
+                resetFilters()
                 reveal = created
             }
             refresh()
         }
+    }
+
+    private fun projectPlaceholders() = stack().apply {
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        pad(16, 4)
+        repeat(3) {
+            place(stack(true).apply {
+                background = shape(R.color.paper, 16)
+                pad(12, 0)
+                place(View(context).apply { background = shape(R.color.muted, 12) }, dp(40), dp(40))
+                place(stack().apply {
+                    pad(12, 0)
+                    place(View(context).apply { background = shape(R.color.muted, 8) }, dp(96), dp(14))
+                    place(View(context), FILL, dp(8))
+                    place(View(context).apply { background = shape(R.color.muted, 8) }, dp(128), dp(12))
+                }, 0, WRAP, 1f)
+            }, FILL, dp(76))
+            place(View(context), FILL, dp(8))
+        }
+    }
+
+    private fun note(text: String) {
+        Snackbar.make(navigation.view, text, Snackbar.LENGTH_SHORT).apply {
+            navigation.feedbackAnchor(create)?.let { setAnchorView(it) }
+        }.show()
     }
 
     override fun onResume() {
@@ -210,6 +277,12 @@ class ProjectsActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("query", search.text.toString())
+        outState.putString("filter", selected.name)
+        val first = grid.findFirstVisibleItemPosition()
+        val path = adapter.currentList.getOrNull(first)?.item?.project?.root?.path
+        outState.putString("firstProject", path ?: restorePath)
+        outState.putInt("projectOffset", grid.findViewByPosition(first)?.let { grid.getDecoratedTop(it) - dp(4) } ?: restoreOffset)
+        outState.putString("reveal", reveal?.path)
         navigation.save(outState)
         super.onSaveInstanceState(outState)
     }
@@ -218,8 +291,7 @@ class ProjectsActivity : AppCompatActivity() {
         else checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
 
     private fun chooseStorage() {
-        MaterialAlertDialogBuilder(this).setTitle("工程目录")
-            .setItems(arrayOf("本机工程（卸载后删除）", "共享工程（LuaJ/Projects）")) { _, which ->
+        popup(source, listOf("本机工程（卸载后删除）", "共享工程（LuaJ/Projects）"), if (sharedWorkspace) 1 else 0) { which ->
                 when {
                     which == 0 -> choose(false)
                     granted() -> choose(true)
@@ -236,17 +308,19 @@ class ProjectsActivity : AppCompatActivity() {
                             }
                         }.show()
                 }
-            }.show()
+        }
     }
 
     private fun choose(shared: Boolean) {
         preferences.edit().putBoolean("shared", shared).apply()
-        search.text.clear()
+        resetFilters()
         refresh()
     }
 
     private fun refresh() {
         pending?.cancel()
+        revision++
+        submitting = false
         scanError = null
         val preferred = preferences.getBoolean("shared", false)
         val shared = preferred && granted()
@@ -254,14 +328,18 @@ class ProjectsActivity : AppCompatActivity() {
             preferences.edit().putBoolean("shared", false).apply()
             note("共享目录权限已失效，已切换到本机工程。原目录没有改动。")
         }
+        val changed = sharedWorkspace != shared
         sharedWorkspace = shared
         val storage = if (shared) "共享工程" else "本机工程"
         source.text = if (compactHeader) storage.removeSuffix("工程") else storage
         source.contentDescription = "工程目录，$storage"
         workspace = null
-        index = null
-        adapter.invalidateIcons()
-        filter()
+        if (changed || index == null) {
+            index = null
+            filter()
+            list.removeCallbacks(showSkeleton)
+            list.postDelayed(showSkeleton, 250)
+        }
         busy(true)
         val app = applicationContext
         pending = lifecycleScope.launch {
@@ -277,39 +355,70 @@ class ProjectsActivity : AppCompatActivity() {
                 }
                 workspace = next
                 index = data
+                adapter.invalidateIcons()
                 filter()
-                reveal?.let { target ->
-                    val position = (0 until adapter.count).firstOrNull { adapter.getItem(it).project.root == target }
-                    if (position != null) list.setSelection(position)
-                }
-                reveal = null
                 data.moveIssue?.let { message("工程移动待核对", it) }
                 if (data.historyError) note("最近记录不可读，已保留原文件")
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { scanError = e.summary(); filter() }
-            finally { if (isActive) busy(false) }
+            catch (e: Exception) { index = null; scanError = e.summary(); filter() }
+            finally {
+                if (isActive) {
+                    list.removeCallbacks(showSkeleton)
+                    skeleton.visibility = View.GONE
+                    busy(false)
+                }
+            }
         }
     }
 
-    private fun filter() {
+    private fun resetFilters() {
+        selected = Filter.ALL
+        // The scan owns the next submission; an old snapshot must never consume reveal.
+        resetting = true
+        try { search.text.clear() } finally { resetting = false }
+        clear.visibility = View.GONE
+    }
+
+    private fun filter(toTop: Boolean = false) {
         val data = index
         val query = search.text.toString()
-        source.visibility = if (query.isEmpty()) View.VISIBLE else View.GONE
-        searchAction.text = when {
-            query.isNotEmpty() -> "清空"
-            recentFirst -> "最近"
-            else -> "名称"
+        clear.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
+        searchAction.text = if (recentFirst) "最近" else "名称"
+        searchAction.contentDescription = "工程排序，${searchAction.text}"
+        val recent = data?.recent.orEmpty()
+        val matches = ProjectShelf.items(data?.rows.orEmpty(), recent, query, recentFirst).filter {
+            when (selected) {
+                Filter.ALL -> true
+                Filter.REPAIR -> it.project.error != null
+                Filter.LEGACY -> it.project.kind == ProjectWorkspace.Kind.LEGACY
+            }
         }
-        searchAction.setIconResource(if (query.isEmpty()) R.drawable.ic_chevron else R.drawable.ic_editor_close)
-        searchAction.contentDescription = if (query.isEmpty()) "工程排序，${searchAction.text}" else "清空搜索"
-        val items = ProjectShelf.items(data?.rows.orEmpty(), data?.recent.orEmpty(), query, recentFirst)
-        val heading = if (query.isBlank()) "全部工程" else "搜索结果"
-        groupTitle.text = if (items.isEmpty()) heading else "$heading（${items.size}）"
-        adapter.show(items, data?.openedAt.orEmpty())
-        emptyState.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+        // Search suppresses the resume label; still honour the visible sort control.
+        val items = if (recentFirst && query.isNotBlank()) {
+            val rank = recent.mapIndexed { i, row -> row.root to i }.toMap()
+            matches.sortedBy { rank[it.project.root] ?: Int.MAX_VALUE }
+        } else matches
+        groupTitle.text = "${selected.title} ${items.size}"
+        groupTitle.contentDescription = "筛选工程，${selected.title}，${items.size} 项"
+        submitting = true
+        val token = ++revision
+        adapter.show(items, data?.openedAt.orEmpty()) {
+            if (token != revision || isDestroyed) return@show
+            submitting = false
+            emptyState.visibility = if (items.isEmpty() && (data != null || scanError != null)) View.VISIBLE else View.GONE
+            if (data != null) {
+                val target = reveal?.path ?: restorePath
+                val position = if (target == null) -1 else adapter.currentList.indexOfFirst { it.item.project.root.path == target }
+                if (position >= 0) grid.scrollToPositionWithOffset(position, if (reveal == null) restoreOffset else 0)
+                else if (toTop && items.isNotEmpty()) grid.scrollToPositionWithOffset(0, 0)
+                restorePath = null
+                reveal = null
+            }
+        }
         val saved = data?.archived.orEmpty()
-        archived.visibility = if (saved.isNotEmpty() && query.isEmpty()) View.VISIBLE else View.GONE
-        archived.text = "已归档工程（${saved.size}）"
+        archived.visibility = if (saved.isNotEmpty()) View.VISIBLE else View.GONE
+        archived.text = "归档 ${saved.size}"
+        archived.contentDescription = "已归档工程（${saved.size}）"
         empty.text = when {
             data == null -> scanError.orEmpty()
             data.rows.isEmpty() && data.archived.isNotEmpty() -> "当前目录没有工程"
@@ -320,24 +429,41 @@ class ProjectsActivity : AppCompatActivity() {
             data == null -> if (scanError == null) "" else "重试"
             data.rows.isEmpty() && data.archived.isNotEmpty() -> ""
             data.rows.isEmpty() -> "导入 ZIP"
-            else -> "清空搜索"
+            else -> if (selected == Filter.ALL) "清空搜索" else "清除筛选和搜索"
         }
         emptyAction.visibility = if (emptyAction.text.isEmpty()) View.GONE else View.VISIBLE
     }
 
-    private fun chooseOrder() {
-        MaterialAlertDialogBuilder(this).setTitle("工程排序")
-            .setSingleChoiceItems(arrayOf("最近打开的工程优先", "全部工程按名称排列"),
-                if (recentFirst) 0 else 1) { dialog, which ->
-                recentFirst = which == 0
-                preferences.edit().putBoolean("recentFirst", recentFirst).apply()
-                dialog.dismiss()
-                filter()
-                list.setSelection(0)
-            }.show()
+    private fun popup(anchor: View, titles: List<String>, checked: Int? = null, action: (Int) -> Unit) {
+        PopupMenu(this, anchor).apply {
+            titles.forEachIndexed { i, title -> menu.add(0, i + 1, i, title) }
+            if (checked != null) {
+                menu.setGroupCheckable(0, true, true)
+                menu.getItem(checked).isChecked = true
+            }
+            setOnMenuItemClickListener {
+                if (!mutating && pending?.isActive != true) action(it.itemId - 1)
+                true
+            }
+        }.show()
     }
 
-    private fun projectMenu(row: ProjectWorkspace.Row) {
+    private fun chooseFilter() {
+        popup(groupTitle, listOf("全部工程", "待修复", "可迁移"), selected.ordinal) {
+            selected = Filter.values()[it]
+            filter(toTop = true)
+        }
+    }
+
+    private fun chooseOrder() {
+        popup(searchAction, listOf("最近打开优先", "按名称排列"), if (recentFirst) 0 else 1) {
+            recentFirst = it == 0
+            preferences.edit().putBoolean("recentFirst", recentFirst).apply()
+            filter(toTop = true)
+        }
+    }
+
+    private fun projectMenu(anchor: View, row: ProjectWorkspace.Row) {
         val data = index ?: return
         if (mutating || pending?.isActive == true || data.rows.none { it === row }) return
         val choices = linkedMapOf<String, () -> Unit>()
@@ -357,11 +483,10 @@ class ProjectsActivity : AppCompatActivity() {
             choices["导出源码 ZIP"] = { transfers.exportProject(row.root) }
             row.source?.let { source -> choices["归档工程"] = { archive(data, source) } }
         }
-        MaterialAlertDialogBuilder(this).setTitle(row.root.name)
-            .setItems(choices.keys.toTypedArray()) { _, which ->
-                if (index === data && !mutating) choices.values.elementAt(which)()
-                else note("工程目录已刷新，请重新选择")
-            }.show()
+        popup(anchor, choices.keys.toList()) { which ->
+            if (index === data && ready()) choices.values.elementAt(which)()
+            else note("工程目录已刷新，请重新选择")
+        }
     }
 
     private fun archive(data: ProjectWorkspace.Index, source: ProjectMoves.Source) {
@@ -372,18 +497,21 @@ class ProjectsActivity : AppCompatActivity() {
     }
 
     private fun showArchive(data: ProjectWorkspace.Index) {
-        if (data !== index || mutating) return
+        if (data !== index || !ready()) return
         val date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault())
         val labels = data.archived.map { "${it.name}\n${date.format(java.util.Date(it.time))}" }
-        MaterialAlertDialogBuilder(this).setTitle("已归档工程")
-            .setItems(labels.toTypedArray()) { _, i ->
-                val item = data.archived[i]
-                MaterialAlertDialogBuilder(this).setTitle(labels[i])
-                    .setItems(arrayOf("找回工程", "永久删除…")) { _, action ->
-                        if (action == 0) nameProject(data, item.source, item.name)
-                        else deleteArchived(data, item)
-                    }.setNegativeButton("取消", null).show()
-            }.setNegativeButton("关闭", null).show()
+        showChoiceSheet("已归档工程（${labels.size}）", labels) { position ->
+            if (!ready() || data !== index) {
+                note("工程目录已刷新，请重新选择")
+                return@showChoiceSheet
+            }
+            val item = data.archived[position]
+            showChoiceSheet(labels[position], listOf("找回工程", "永久删除…")) { action ->
+                if (!ready() || data !== index) note("工程目录已刷新，请重新选择")
+                else if (action == 0) nameProject(data, item.source, item.name)
+                else deleteArchived(data, item)
+            }
+        }
     }
 
     private fun deleteArchived(data: ProjectWorkspace.Index, item: ProjectMoves.Archived,
@@ -452,7 +580,7 @@ class ProjectsActivity : AppCompatActivity() {
                     else repo.moves.rename(data.directory, source, name, recent)
                 }
                 form?.close()
-                search.text.clear()
+                resetFilters()
                 if (name != null) reveal = target
                 note(when {
                     name == null -> "已归档 ${source.root.name}"
@@ -477,6 +605,8 @@ class ProjectsActivity : AppCompatActivity() {
         progress.visibility = if (value) View.VISIBLE else View.INVISIBLE
         list.isEnabled = !value
         search.isEnabled = !value
+        clear.isEnabled = !value
+        groupTitle.isEnabled = !value
         searchAction.isEnabled = !value
         emptyAction.isEnabled = !value
         source.isEnabled = !value
@@ -488,7 +618,7 @@ class ProjectsActivity : AppCompatActivity() {
 
     private fun select(root: File) {
         val repo = workspace ?: return
-        if (mutating) return
+        if (!ready() || index?.rows?.any { it.root == root } != true) return
         pending = lifecycleScope.launch {
             busy(true)
             try {
@@ -552,10 +682,10 @@ class ProjectsActivity : AppCompatActivity() {
                     create { !job.isActive }
                 }
                 close()
-                search.text.clear()
+                resetFilters()
+                reveal = root
                 if (old == null) open(root, false, name)
                 else {
-                    reveal = root
                     MaterialAlertDialogBuilder(this@ProjectsActivity)
                         .setTitle("已创建迁移副本「${root.name}」")
                         .setMessage(old.summary)

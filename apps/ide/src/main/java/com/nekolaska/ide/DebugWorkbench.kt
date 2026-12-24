@@ -70,7 +70,7 @@ internal class DebugWorkbench(
 
 
     private val code = DebugSourcePane(screen)
-    private val panel = WorkbenchPanel(screen, ::expand)
+    private val panel = WorkbenchPanel(screen, alwaysShowHeader = true, change = ::expand)
     private val arrow = screen.iconButton(R.drawable.ic_chevron, "收起调试面板") { expand(!panel.expanded) }
     private var closed = false
     val view = screen.stack()

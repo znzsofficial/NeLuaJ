@@ -63,8 +63,7 @@ internal class ProjectEditPreview(private val screen: EditorActivity) {
         screen.operation("工程替换") {
             screen.installReplacement(screen.session.replace(screen.buffer(), plan, files).await(), files)
             val id = screen.revision
-            Snackbar.make(screen.pane, "已更新 ${files.size} 份草稿，未写入磁盘", Snackbar.LENGTH_LONG)
-                .setAnchorView(screen.messageAnchor)
+            screen.feedback("已更新 ${files.size} 份草稿，未写入磁盘", Snackbar.LENGTH_LONG)
                 .setAction("整体撤销") {
                     if (screen.ready() && screen.current(id)) undo(id, files)
                     else screen.note("内容已变化，请从工程替换中检查撤销")

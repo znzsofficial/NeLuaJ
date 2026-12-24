@@ -9,14 +9,17 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.navigationrail.NavigationRailView
 import github.znzsofficial.neluaj.R
 
-/** One launcher, one stationary Material navigation bar. No screen transitions between tabs. */
+/** Only page content changes; the Material navigation bar stays in place. */
 internal class HomeNavigation(
     private val owner: AppCompatActivity, projects: View, saved: Bundle?, private val scrollProjects: () -> Unit
 ) {
     private val content = FrameLayout(owner)
-    private val bar = BottomNavigationView(owner)
+    private val wide = owner.windowTier() != WindowTier.COMPACT
+    private val bar: NavigationBarView = if (wide) NavigationRailView(owner)
+        else BottomNavigationView(owner).apply { isItemHorizontalTranslationEnabled = false }
     private val reference = ReferencePage(owner, saved?.getString("referenceQuery").orEmpty())
     private val pages = mutableMapOf(R.id.home_projects to projects)
     private var settings: SettingsPage? = null
@@ -30,16 +33,26 @@ internal class HomeNavigation(
         }
     }
 
-    val view = owner.stack().apply {
-        place(content, FILL, 0, 1f)
-        place(bar)
+    val view = owner.stack(wide).apply {
+        if (wide) {
+            place(bar, owner.dp(80), FILL)
+            place(content, 0, FILL, 1f)
+        } else {
+            place(content, FILL, 0, 1f)
+            place(bar)
+        }
+    }
+
+    fun feedbackAnchor(fab: View): View? = when {
+        fab.isShown -> fab
+        !wide -> bar
+        else -> null
     }
 
     init {
         owner.onBackPressedDispatcher.addCallback(owner, back)
         bar.inflateMenu(R.menu.home)
         bar.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
-        bar.isItemHorizontalTranslationEnabled = false
         bar.setBackgroundColor(owner.ideColor(R.color.paper))
         val primary = owner.ideColor(R.color.primary)
         val colors = ColorStateList(

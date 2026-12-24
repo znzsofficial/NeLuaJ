@@ -1,95 +1,71 @@
 package com.nekolaska.ide
 
 import android.graphics.Typeface
-import android.text.TextUtils
 import android.view.Gravity
-import android.view.View
+import android.widget.TextView
 import github.znzsofficial.neluaj.R
-import java.io.File
 
 /** The caret path is hot: update only the coordinates, never walk the source or project. */
 internal class EditorContextStrip(private val owner: EditorActivity) {
-    private val path = owner.label("", 12, R.color.subtle).oneLine().apply {
-        typeface = Typeface.MONOSPACE
-        ellipsize = TextUtils.TruncateAt.START
-        gravity = Gravity.CENTER_VERTICAL
-        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_folder, 0, 0, 0)
-        compoundDrawableTintList = textColors
-        compoundDrawablePadding = owner.dp(8)
-        pad(14, 5)
-        ripple()
-        setOnClickListener { owner.execute(EditorBar.Action.FILES) }
-        setOnLongClickListener { owner.execute(EditorBar.Action.OUTLINE); true }
-    }
-    private val problems = owner.label("问题", 12, R.color.primary).oneLine().apply {
-        gravity = Gravity.CENTER_VERTICAL
+    val problems = owner.label("", 12, R.color.primary).oneLine().apply {
+        gravity = Gravity.CENTER
         setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_editor_issues, 0, 0, 0)
         compoundDrawableTintList = textColors
-        compoundDrawablePadding = owner.dp(5)
-        pad(12, 5)
-        ripple()
+        compoundDrawablePadding = owner.dp(4)
+        pad(4, 0)
+        tooltipText = "本文件问题"
+        contentDescription = tooltipText
+        surfaceRipple(IdeSize.SHEET, owner.ideColor(R.color.muted), owner.ideColor(R.color.primary))
+        background = android.graphics.drawable.InsetDrawable(background, 0, owner.dp(IdeSpace.SMALL), 0, owner.dp(IdeSpace.SMALL))
         setOnClickListener { owner.execute(EditorBar.Action.ISSUES) }
     }
-    private val location = owner.label("", 12, R.color.subtle).oneLine().apply {
+    val location = owner.label("", 12, R.color.subtle).oneLine().apply {
         typeface = Typeface.MONOSPACE
-        gravity = Gravity.CENTER_VERTICAL or Gravity.END
-        pad(12, 5)
-        ripple()
+        gravity = Gravity.CENTER
+        pad(4, 0)
+        surfaceRipple()
         tooltipText = "跳转到行"
         setOnClickListener { jump() }
     }
-    private val coordinates = owner.label("", 12, R.color.subtle).oneLine().apply {
-        typeface = Typeface.MONOSPACE
+    val api = owner.label(EditorBar.Action.API.label, 14, R.color.primary, true).oneLine().apply {
         gravity = Gravity.CENTER
-        pad(12, 5)
-        minimumWidth = owner.dp(48)
-        visibility = View.GONE
-        ripple()
-        setOnClickListener { jump() }
-    }
-    val breadcrumb = owner.stack(true).apply {
-        setBackgroundColor(owner.ideColor(R.color.muted))
-        place(path, 0, WRAP, 1f)
-        place(coordinates, WRAP, FILL)
+        pad(4, 0)
+        surfaceRipple(ink = owner.ideColor(R.color.primary))
+        setOnClickListener { owner.execute(EditorBar.Action.API) }
     }
 
-    fun showCoordinates(show: Boolean) {
-        coordinates.visibility = if (show) View.VISIBLE else View.GONE
+    private fun TextView.widthDp(value: String): Int {
+        val pixels = paint.measureText(value) + compoundPaddingLeft + compoundPaddingRight
+        return kotlin.math.ceil(pixels / resources.displayMetrics.density).toInt().coerceAtLeast(48)
     }
-    val status = owner.stack(true).apply {
-        setBackgroundColor(owner.ideColor(R.color.paper))
-        minimumHeight = owner.dp(34)
-        place(problems, WRAP)
-        place(location, 0, WRAP, 1f)
-    }
-    private var language = ""
 
-    fun file(file: File?) {
-        val relative = file?.relativeTo(owner.root)?.invariantSeparatorsPath.orEmpty()
-        path.text = (owner.root.name + "/" + relative).replace("/", "  ›  ")
-        path.tooltipText = relative
-        language = when (file?.extension?.lowercase()) {
-            "lua" -> "NeLua"
-            "json" -> "JSON"
-            "md" -> "Markdown"
-            else -> "文本"
-        }
-        problems.visibility = if (file?.extension == "lua") View.VISIBLE else View.GONE
-        path.isLongClickable = file?.extension == "lua"
-    }
+    val apiWidth = api.widthDp(api.text.toString())
+    var issueWidth = 48
+        private set
+    private val minimumLocation = location.widthDp("000:00")
+    var locationWidth = minimumLocation
+        private set
 
     fun count(total: Int) {
-        problems.text = if (total < 0) "问题" else "问题  $total"
+        problems.text = when {
+            total < 0 -> ""
+            total > 99 -> "99+"
+            else -> total.toString()
+        }
+        problems.contentDescription = if (total < 0) "本文件问题" else "本文件问题 $total"
+        problems.tooltipText = problems.contentDescription
+        issueWidth = problems.widthDp(problems.text.toString())
     }
 
     fun position(at: String) {
-        location.text = "$at   UTF-8   $language"
+        if (location.text == at) return
+        location.text = at
+        locationWidth = location.widthDp(at).coerceAtLeast(minimumLocation)
         location.contentDescription = "当前位置 $at，跳转到行"
-        coordinates.text = at
-        coordinates.contentDescription = location.contentDescription
+        location.tooltipText = location.contentDescription
     }
 
-    private fun jump() {
+    fun jump() {
         if (!owner.ready()) return
         val version = owner.revision
         val pane = owner.pane

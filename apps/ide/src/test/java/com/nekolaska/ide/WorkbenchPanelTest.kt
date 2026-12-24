@@ -12,12 +12,11 @@ class WorkbenchPanelTest {
         assertEquals(160, panel.height(192, 400))
     }
 
-    @Test fun keyboardHidesTheIdleHeaderWithoutResettingExpandedHeight() {
+    @Test fun editorCollapsesToZeroWithoutResettingExpandedHeight() {
         val panel = PanelSpace(58, 100)
-        assertTrue(panel.visible)
-        assertFalse(panel.expanded)
-        panel.compact = true
         assertFalse(panel.visible)
+        assertEquals(0, panel.height(152, 480))
+        assertFalse(panel.expanded)
         panel.expand(true)
         assertTrue(panel.visible)
         assertEquals(210, panel.height(152, 480))
@@ -26,10 +25,18 @@ class WorkbenchPanelTest {
         assertEquals(336, panel.height(152, 480))
         panel.expand(false)
         assertFalse(panel.visible)
-        panel.compact = false
-        assertEquals(58, panel.height(152, 480))
+        assertEquals(0, panel.height(152, 480))
         panel.expand(true)
         assertEquals(336, panel.height(52, 480))
+    }
+
+    @Test fun debuggerKeepsTabsEvenWhenDraggedClosed() {
+        val panel = PanelSpace(58, 100, alwaysShowHeader = true)
+        panel.expand(true)
+        panel.drag(72, 480)
+        assertFalse(panel.expanded)
+        assertTrue(panel.visible)
+        assertEquals(58, panel.height(152, 480))
     }
 
     @Test fun draggingCollapsesWithoutOverwritingTheLastOpenHeight() {
@@ -45,12 +52,13 @@ class WorkbenchPanelTest {
         assertEquals(158, panel.height(120, 500))
     }
 
-    @Test fun scrollAnchorSurvivesEvictionButNeverHidesANewError() {
+    @Test fun readingOlderLogsSurvivesEvictionAndErrorsWhileOnlyTheTailFollows() {
         fun row(label: String, error: Boolean = false) = ProblemRows.Row(label, "text", null, error)
-        val anchor = ProblemRows.Anchor("#2", 1, -7, null)
-        assertEquals(1, anchor.indexIn(listOf(row("#1"), row("#2"))))
-        assertEquals(0, anchor.indexIn(listOf(row("#2"), row("#3"))))
-        assertNull(anchor.indexIn(listOf(row("#3"))))
-        assertNull(anchor.indexIn(listOf(row("#2"), row("#3", true))))
+        val anchor = ProblemRows.Anchor(row("#2  main.lua:1"), -7, 5L, false)
+        val rows = listOf(row("#2  main.lua:1（位置已过期）"), row("#3", true), row("#4"))
+        assertEquals(0 to -7, anchor.position(rows, 5L))
+        assertEquals(2 to 0, anchor.copy(following = true).position(rows, 5L))
+        assertEquals(0 to 0, anchor.position(rows.drop(1), 5L))
+        assertNull(anchor.position(rows, 6L))
     }
 }

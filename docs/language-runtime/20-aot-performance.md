@@ -8,6 +8,8 @@
 
 ## 当前落地范围
 
+下一批按[单文件重跑方案](21-runtime-optimization.md#b5-与-l6-单文件重跑)测构建和首次交互。[反序 p95](06-validation.md#l3-循环外数值输入)曾从 184308 ns 回升到 444950 ns。该样例不支持改变默认策略；ARM64 复核时同时保留顺序、预热、装载、调用次数及整页结果。
+
 以下分析与发射代码由编译器复用。强制 leaf、group 与 shadow 仅供探针，不增加 IDE 设置。
 
 - [CallSummary](../../compiler/phone/src/main/kotlin/com/nekolaska/compiler/CallSummary.kt) 按绑定符号统计显式调用、循环位置、捕获、重绑定、逃逸及未知调用。超出分析上限时放弃该模块的调用证据。循环中的闭包声明不等于闭包体在循环中执行。

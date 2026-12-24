@@ -45,7 +45,7 @@ internal class DebugVariables(private val screen: EditorActivity) {
                 setPaddingRelative(screen.dp(14), 0, 0, 0)
             }
             parent.place(preview)
-            row.ripple()
+            row.surfaceRipple(IdeSize.SMALL, if (modified) screen.ideColor(R.color.muted) else 0)
             row.setOnClickListener {
                 val open = preview.visibility != View.VISIBLE
                 if (open && preview.childCount == 0)

@@ -20,6 +20,12 @@
 - [NumericPlans](../../compiler/jvm/src/main/java/com/nekolaska/compiler/NumericPlans.java) 按原有发射次序记录叶函数、只读别名和数值候选，维护每模块 32 个直接调用与 12 个循环优化名额。[DirectCallPlan](../../compiler/jvm/src/main/java/com/nekolaska/compiler/DirectCallPlan.java) 判断固定参数、开放尾项、最多四层末参数调用链及变体顺序。选中后先扣预算再发射实参，守卫失配保留原始元组。
 - [LexicalSlots](../../compiler/jvm/src/main/java/com/nekolaska/compiler/LexicalSlots.java) 按函数管理声明和捕获槽；[CleanupFlow](../../compiler/jvm/src/main/java/com/nekolaska/compiler/CleanupFlow.java) 在 `ProtectedFlow` 展开后计算守卫需求、跳转两端的 defer 深度和清理数。迭代器第四值仍由 `ForEnd` 关闭。
 
+### 尚未统一的部分
+
+[VmEmitter](../../compiler/phone/src/main/kotlin/com/nekolaska/compiler/VmEmitter.kt) 从绑定语句、[ProgramMetadata](../../compiler/application/src/main/kotlin/com/nekolaska/compiler/ProgramMetadata.kt) 和 [VmCleanup](../../compiler/phone/src/main/kotlin/com/nekolaska/compiler/VmCleanup.kt) 生成寄存器指令。JVM 侧另用 `FlowGraph` 和 `CleanupFlow`。可共享捕获、退出边和求值顺序的约束，两侧的物理槽位、跳转、异常表和关闭指令仍须按各自后端验证。
+
+后续只在变更相关指令时拆分计划与发射。每次先固定调用次数、尾部多值、闭包捕获、清理和异常行号反例。纯结构搬移复用[八组产物对照](06-validation.md#jvm-调用计划与发射)，功能变化以 VM/JVM 执行与调试位置为准。保留现有模块边界；统一 Pass 管线和全量 SSA 均未实现。参见[原规划对照](24-post-a8-plan.md#原始架构十项目标对照)。
+
 ## 前端拆分顺序
 
 Standard 的旧布局读取器与语言模块共用 `language/frontend/src/lexer/kotlin` 下的两个词法源文件。完整语言模块、APPLICATION 前端、Java 签名规则和 NeLua 布局渲染器只接入 IDE 变体。检查 APK 边界时也要检查依赖 JAR 带入的类，单独排除应用源码无法阻止这些类进入 DEX。

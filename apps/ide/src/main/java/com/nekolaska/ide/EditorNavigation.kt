@@ -1,6 +1,5 @@
 package com.nekolaska.ide
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nekolaska.editor.LuaDefinitions
 import com.nekolaska.editor.LuaOutline
 import com.nekolaska.editor.LuaReferences
@@ -153,9 +152,9 @@ internal class EditorNavigation(private val screen: EditorActivity) {
 
     private fun choices(title: String, rows: List<String>, select: (Int) -> Unit) {
         val id = screen.revision
-        MaterialAlertDialogBuilder(screen).setTitle(title)
-            .setItems(rows.toTypedArray()) { _, which -> if (screen.current(id)) select(which) }
-            .setNegativeButton("关闭", null).show()
+        screen.showChoiceSheet(title, rows) { which ->
+            if (screen.ready() && screen.current(id)) select(which)
+        }
     }
 
     private fun focus(offset: Int) {

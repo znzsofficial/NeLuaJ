@@ -19,9 +19,9 @@ internal class ReferencePage(private val owner: AppCompatActivity, initialQuery:
         if (!search.scrollToTop()) scroll.smoothScrollTo(0, 0)
     }
     fun create(): View = with(owner) {
-        val inset = if (resources.configuration.screenWidthDp < 390) 12 else 18
+        val inset = IdeSpace.PAGE
         val resume = stack().apply {
-            setPaddingRelative(0, dp(14), 0, 0)
+            setPaddingRelative(0, dp(IdeSpace.PAGE), 0, 0)
         }
         var shown: Pair<String, String>? = null
         fun refresh() {
@@ -30,25 +30,29 @@ internal class ReferencePage(private val owner: AppCompatActivity, initialQuery:
             if (recent == shown) return
             shown = recent
             resume.removeAllViews()
-            resume.place(stack().apply {
-                background = shape(R.color.primary, 18)
-                clipToOutline = true
-                place(stack(true).apply {
-                    ripple()
-                    pad(18, 16)
-                    setOnClickListener { owner.openChapter(recent.first) }
+            resume.place(com.google.android.material.card.MaterialCardView(owner).apply {
+                setCardBackgroundColor(ideColor(R.color.primary))
+                radius = dp(IdeSize.CARD).toFloat()
+                cardElevation = 0f
+                strokeWidth = 0
+                isClickable = true
+                isFocusable = true
+                rippleColor = ColorStateList.valueOf((ideColor(R.color.on_primary) and 0xffffff) or 0x1c000000)
+                setOnClickListener { owner.openChapter(recent.first) }
+                addView(stack(true).apply {
+                    pad(IdeSpace.PAGE, IdeSpace.PAGE)
                     place(stack().apply {
                         val caption = if (history == null) "初次使用 NeLua" else "继续阅读"
-                        place(label(caption, 13, R.color.on_primary).apply { alpha = .85f })
-                        place(label(recent.second, 18, R.color.on_primary, true).apply {
+                        place(label(caption, IdeSize.CAPTION, R.color.on_primary).apply { alpha = .85f })
+                        place(label(recent.second, IdeSize.TITLE, R.color.on_primary, true).apply {
                             setPaddingRelative(0, dp(5), dp(10), 0)
                         })
                     }, 0, WRAP, 1f)
                     place(ImageView(context).apply {
                         setImageResource(R.drawable.ic_pref_right)
                         imageTintList = ColorStateList.valueOf(ideColor(R.color.on_primary))
-                    }, dp(22), dp(22))
-                })
+                    }, dp(24), dp(24))
+                }, FILL, WRAP)
             })
         }
         val content = stack().apply {
@@ -99,7 +103,7 @@ internal class ReferencePage(private val owner: AppCompatActivity, initialQuery:
             place(stack(true).apply {
                 pad(inset, 0)
                 minimumHeight = dp(60)
-                place(label("开发者中心", 21, bold = true), 0, WRAP, 1f)
+                place(label("开发者中心", IdeSize.HEADING, bold = true), 0, WRAP, 1f)
                 place(textAction(ReferenceTool.API.title) { openTool(ReferenceTool.API) }, WRAP)
             })
             search.attach(this, inset, scroll)
@@ -107,22 +111,20 @@ internal class ReferencePage(private val owner: AppCompatActivity, initialQuery:
     }
 
     private fun LinearLayout.section(title: String, rows: LinearLayout.() -> Unit) = with(owner) {
-        place(label(title, 14, R.color.primary, true).apply { pad(4, 12) })
-        place(stack().apply {
-            background = shape(R.color.paper)
-            clipToOutline = true
-            rows()
+        place(label(title, IdeSize.LABEL, R.color.primary, true).apply {
+            setPaddingRelative(dp(IdeSpace.TIGHT), dp(IdeSpace.SECTION), 0, dp(IdeSpace.SMALL))
         })
+        place(settingsCard(stack().apply(rows)))
     }
 
     private fun AppCompatActivity.action(icon: Int, title: String, detail: String? = null, click: () -> Unit): View =
         stack(true).apply {
-            pad(14, 12)
+            pad(IdeSpace.PAGE, IdeSpace.ROW)
             minimumHeight = dp(56)
-            ripple()
+            surfaceRipple()
             setOnClickListener { click() }
             place(ImageView(context).apply {
-                background = shape(R.color.muted, 11)
+                background = shape(R.color.muted, IdeSize.FIELD)
                 pad(8, 8)
                 setImageResource(icon)
                 imageTintList = ColorStateList.valueOf(ideColor(R.color.primary))

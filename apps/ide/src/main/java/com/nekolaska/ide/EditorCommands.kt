@@ -73,6 +73,7 @@ internal class EditorCommands(
             Action.RESOURCES -> screen.manageResources()
             Action.RENAME_EXPORT -> screen.renameExport()
             Action.DEBUG -> screen.debugScript()
+            Action.DEBUG_PLAIN -> screen.debugScript(project = false)
             Action.SAVE_ALL -> screen.saveAllDrafts()
             Action.RETURN -> navigation.back()
             Action.FIND -> search.show(navigation)

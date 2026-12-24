@@ -3,11 +3,12 @@ package com.nekolaska.ide
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.ListView
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nekolaska.io.EditorFileOperation
@@ -30,8 +31,13 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
     private val model = ViewModelProvider(screen)[TreeState::class.java]
     private val branches = model.branches?.takeIf { it.root == root }
         ?: DocumentBranches(root).also { model.branches = it }
-    private val adapter = DocumentRows()
-    private val wide = screen.resources.configuration.screenWidthDp >= 840
+    private val adapter = DocumentRows(::activate)
+    private val wide = screen.windowTier() == WindowTier.EXPANDED
+    private var rows = emptyList<DocumentBranches.Row>()
+    private var tabs = emptyList<DocumentDeck.Tab>()
+    private var generation = 0L
+    private var committedGeneration = 0L
+    private var pendingFocus: File? = null
     private val panel = FrameLayout(screen)
     private val treeView = screen.stack()
     private val heading = screen.stack(true)
@@ -41,7 +47,7 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
     private val exitSelection = screen.iconButton(R.drawable.ic_editor_close, "退出多选") { selecting(false) }
     private val selectionCount = screen.label("", 15, R.color.primary, true)
     private val receipt = screen.stack(true)
-    private val imageAction = screen.textAction("图片资源与应用图标") {
+    private val imageAction = screen.textAction("图片与图标") {
         if (screen.ready()) { dismiss(); images.browse() }
     }
     private var batch: DocumentBatch? = null
@@ -56,11 +62,32 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         textSize = 13f
         pad(8, 0)
     }
-    private val list = ListView(screen)
-    private val select = screen.textAction("多选") {
-        if (screen.ready() && adapter.selection == null) selecting(true)
+    private val layout = LinearLayoutManager(screen)
+    private val list = RecyclerView(screen)
+    private val placeholders = screen.stack().apply {
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
-    private val selection = linkedSetOf<File>()
+    private fun showLoading() {
+        if (rows.isEmpty() && adapter.itemCount == 0 && loading?.isActive == true) {
+            if (placeholders.childCount == 0) with(screen) {
+                for (barWidth in listOf(132, 96, 156, 112)) {
+                    placeholders.place(stack(true).apply {
+                        pad(24, 0)
+                        place(View(screen).apply { background = shape(R.color.muted, 4) }, dp(20), dp(20))
+                        place(View(screen), dp(12))
+                        place(View(screen).apply { background = shape(R.color.muted, 4) }, dp(barWidth), dp(12))
+                    }, FILL, dp(48))
+                }
+            }
+            placeholders.visibility = View.VISIBLE
+        }
+    }
+    private var multiSelect = false
+    private val select = screen.textAction("多选") {
+        if (screen.ready() && !multiSelect) selecting(true)
+    }
+    private var selection = emptySet<File>()
     private var drawer: DrawerLayout? = null
     private var loading: Job? = null
     private var selected: File? = null
@@ -79,12 +106,12 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         treeView.place(heading.apply {
             pad(4, 4)
             place(iconButton(R.drawable.ic_back, "收起文件树") { hide() }, dp(48), dp(48))
-            place(label(root.name, 18, bold = true).oneLine().apply {
+            place(label(root.name, 16, bold = true).oneLine().apply {
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
                 tooltipText = root.name
             }, 0, WRAP, 1f)
-            place(iconButton(R.drawable.ic_search, "定位当前文件") { reveal() }, dp(48), dp(48))
-            place(iconButton(R.drawable.ic_plus, "新建文件或目录", R.color.primary) { actions() }, dp(48), dp(48))
+            place(iconButton(R.drawable.ic_search, "定位当前文件") { if (ready()) reveal() }, dp(48), dp(48))
+            place(iconButton(R.drawable.ic_plus, "新建文件或目录", R.color.primary) { actions(create = true) }, dp(48), dp(48))
         })
         treeView.place(stack(true).apply {
             pad(8, 0)
@@ -106,34 +133,18 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         })
         treeView.place(View(screen).apply { setBackgroundColor(ideColor(R.color.line)) }, FILL, dp(1))
         list.adapter = this@DocumentPicker.adapter
-        list.divider = null
+        list.layoutManager = this@DocumentPicker.layout
+        list.itemAnimator = null
         list.pad(8, 6)
         list.clipToPadding = false
         list.isVerticalScrollBarEnabled = true
-        list.setOnItemClickListener { _, _, index, _ ->
-            if (screen.ready()) this@DocumentPicker.adapter.rows.getOrNull(index)?.let { row ->
-                val entry = row.entry
-                when {
-                    !entry.directory && this@DocumentPicker.adapter.selection != null -> toggle(entry.file)
-                    !entry.directory -> { dismiss(); screen.open(entry.file) }
-                    row.expanded -> {
-                        loading?.cancel()
-                        branches.collapse(entry.file)
-                        display()
-                    }
-                    else -> load(entry.file)
-                }
-            }
+        list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (pendingFocus != null) list.post { applyFocus() }
         }
-        list.setOnItemLongClickListener { _, _, index, _ ->
-            val entry = this@DocumentPicker.adapter.rows.getOrNull(index)?.entry ?: return@setOnItemLongClickListener false
-            if (this@DocumentPicker.adapter.selection != null) {
-                if (screen.ready() && !entry.directory) toggle(entry.file)
-            }
-            else if (entry.directory) actions(entry.file) else files.show(entry.file)
-            true
-        }
-        treeView.place(list, FILL, 0, 1f)
+        treeView.place(FrameLayout(screen).apply {
+            addView(list, FILL, FILL)
+            addView(placeholders, FILL, FILL)
+        }, FILL, 0, 1f)
         treeView.place(batchActions.apply {
             visibility = View.GONE
             setBackgroundColor(ideColor(R.color.base))
@@ -150,19 +161,18 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         treeView.place(receipt.apply { visibility = View.GONE })
         treeView.place(tools.apply {
             setBackgroundColor(ideColor(R.color.base))
-            pad(4, 4)
-            fun tool(button: MaterialButton, icon: Int, weight: Float) {
+            pad(4, 0)
+            fun tool(button: MaterialButton, icon: Int) {
                 button.setIconResource(icon)
-                button.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_TOP
-                button.iconSize = dp(20)
-                button.iconPadding = dp(3)
-                button.textSize = 13f
-                button.pad(2, 6)
-                place(button, 0, WRAP, weight)
+                button.iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
+                button.iconSize = dp(18)
+                button.iconPadding = dp(4)
+                button.textSize = 12f
+                button.pad(2, 0)
+                place(button, 0, WRAP, 1f)
             }
-            tool(imageAction, R.drawable.ic_project_layers, 1.5f)
-            place(View(screen).apply { setBackgroundColor(ideColor(R.color.line)) }, dp(1), dp(30))
-            tool(historyAction, R.drawable.ic_pref_clock, 1f)
+            tool(imageAction, R.drawable.ic_project_layers)
+            tool(historyAction, R.drawable.ic_pref_clock)
         })
         display()
         if (wide) stack(true).apply {
@@ -178,6 +188,7 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
             setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.START)
             addDrawerListener(object : DrawerLayout.SimpleDrawerListener() {
                 override fun onDrawerClosed(drawerView: View) {
+                    pendingFocus = null
                     clearBatch()
                     selecting(false)
                     setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, Gravity.START)
@@ -186,8 +197,29 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         }
     }
 
+    private fun activate(item: DocumentRows.Item, longPress: Boolean) {
+        val row = item.row
+        if (!screen.ready() || batch != null || item.selecting != multiSelect || row !in rows) return
+        val entry = row.entry
+        when {
+            !entry.directory && multiSelect -> toggle(entry.file)
+            longPress && multiSelect -> return
+            longPress && entry.directory -> actions(entry.file)
+            longPress -> files.show(entry.file)
+            !entry.directory -> { dismiss(); screen.open(entry.file) }
+            row.expanded -> {
+                loading?.cancel()
+                branches.collapse(entry.file)
+                display()
+            }
+            else -> load(entry.file, focus = entry.file)
+        }
+    }
+
     fun update(items: List<DocumentDeck.Tab>) {
-        adapter.update(items, root)
+        if (tabs == items) return
+        tabs = items.toList()
+        submitRows()
         val file = items.firstOrNull { it.selected }?.file
         if (selected != file) {
             selected = file
@@ -208,11 +240,11 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         if (!dismiss() && wide) panel.visibility = View.GONE
     }
 
-    fun handlesBack() = adapter.selection != null || drawer?.isDrawerVisible(Gravity.START) == true
+    fun handlesBack() = multiSelect || drawer?.isDrawerVisible(Gravity.START) == true
 
     fun dismiss(): Boolean {
         if (batch != null) { if (screen.ready()) clearBatch(); return true }
-        if (adapter.selection != null) { selecting(false); return true }
+        if (multiSelect) { selecting(false); return true }
         val overlay = drawer ?: return false
         if (!overlay.isDrawerVisible(Gravity.START)) return false
         overlay.closeDrawer(Gravity.START)
@@ -220,12 +252,13 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
     }
 
     private fun selecting(active: Boolean) {
-        if (!active) selection.clear()
-        if (active != (adapter.selection != null)) {
+        if (!active && !multiSelect) return
+        if (!active) selection = emptySet()
+        if (active != multiSelect) {
             drawer?.setDrawerLockMode(if (active) DrawerLayout.LOCK_MODE_LOCKED_OPEN else
                 DrawerLayout.LOCK_MODE_UNLOCKED, Gravity.START)
         }
-        adapter.selection = if (active) selection else null
+        multiSelect = active
         selectionCount.text = "已选 ${selection.size} 项"
         heading.visibility = if (active) View.GONE else View.VISIBLE
         location.visibility = heading.visibility
@@ -239,16 +272,16 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
             isEnabled = selection.isNotEmpty()
             alpha = if (isEnabled) 1f else 0.45f
         }
-        adapter.notifyDataSetChanged()
+        submitRows()
     }
 
     private fun toggle(file: File) {
-        if (!selection.remove(file)) {
+        selection = if (file in selection) selection - file else {
             if (selection.size >= EditorFileOperation.MAX_SELECTION) {
                 screen.note("每次最多选择 ${EditorFileOperation.MAX_SELECTION} 个文件")
                 return
             }
-            selection.add(file)
+            selection + file
         }
         selecting(true)
     }
@@ -264,7 +297,7 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
     private fun preview(chosen: List<File>, action: TreeAction) = screen.operation("检查文件") {
         loading?.cancel()
         val items = session.prepareBatch(chosen).await()
-        if (adapter.selection == null || selection.toList() != chosen) return@operation
+        if (!multiSelect || selection.toList() != chosen) return@operation
         val picker = DocumentBatch(screen, items, action, { if (screen.ready()) clearBatch() }) { plan ->
             screen.operation(action.label) {
                 report(session.applyBatch(plan).await(), action.label)
@@ -355,21 +388,22 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         receipt.visibility = View.VISIBLE
     }
 
-    private fun actions(folder: File = branches.folder) {
-        if (!screen.ready()) return
-        if (adapter.selection != null) return
+    private fun actions(folder: File = branches.folder, create: Boolean = false) {
+        if (!screen.ready() || multiSelect) return
         val where = folder.relativeTo(root).invariantSeparatorsPath.ifEmpty { root.name }
-        MaterialAlertDialogBuilder(screen).setTitle(where)
-            .setItems(arrayOf("新建文件", "新建目录", "刷新此目录", "回到工程根目录", "全部收起", "恢复冲突副本")) { _, index ->
-                when (index) {
-                    0 -> prompt(folder, Mode.NEW)
-                    1 -> prompt(folder, Mode.FOLDER)
-                    2 -> load(folder, refresh = true)
-                    3 -> load(root, focus = root)
-                    4 -> { branches.collapse(root); load(root, focus = root) }
-                    5 -> recover()
-                }
-            }.show()
+        val choices = if (create) listOf("新建文件", "新建目录") else
+            listOf("新建文件", "新建目录", "刷新此目录", "回到工程根目录", "全部收起", "恢复冲突副本")
+        screen.showChoiceSheet(where, choices) { index ->
+            if (!screen.ready() || multiSelect) return@showChoiceSheet
+            when (index) {
+                0 -> prompt(folder, Mode.NEW)
+                1 -> prompt(folder, Mode.FOLDER)
+                2 -> load(folder, refresh = true)
+                3 -> load(root, focus = root)
+                4 -> { branches.collapse(root); load(root, focus = root) }
+                5 -> recover()
+            }
+        }
     }
 
     private fun recover() = screen.operation("恢复冲突副本") {
@@ -379,22 +413,22 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
             if (unavailable == 0) screen.note("没有待恢复的冲突副本")
             return@operation
         }
-        val labels = copies.map { "${it.source}\n${it.preview}" }.toTypedArray()
-        MaterialAlertDialogBuilder(screen).setTitle("恢复冲突副本")
-            .setItems(labels) { _, index ->
-                val copy = copies[index]
-                Form(screen, "另存冲突副本", "另存为", "${copy.source}\n另存到工程根目录，原文件和当前草稿保持不变。",
-                    listOf(Input("文件名", DocumentFileMenu.copyName(File(copy.source))))) { form, fields ->
-                    form.busy(true)
-                    screen.operation("另存冲突副本", failure = { form.error(it.summary()) }) {
-                        val target = session.export(copy, fields.single()).await()
-                        form.close()
-                        screen.projectChanged(target, false)
-                        load(root, focus = target, refresh = true)
-                        screen.note("已恢复为 ${target.name}")
-                    }
+        val labels = copies.map { "${it.source}\n${it.preview}" }
+        screen.showChoiceSheet("恢复冲突副本", labels) { index ->
+            if (!screen.ready() || multiSelect) return@showChoiceSheet
+            val copy = copies[index]
+            Form(screen, "另存冲突副本", "另存为", "${copy.source}\n另存到工程根目录，原文件和当前草稿保持不变。",
+                listOf(Input("文件名", DocumentFileMenu.copyName(File(copy.source))))) { form, fields ->
+                form.busy(true)
+                screen.operation("另存冲突副本", failure = { form.error(it.summary()) }) {
+                    val target = session.export(copy, fields.single()).await()
+                    form.close()
+                    screen.projectChanged(target, false)
+                    load(root, focus = target, refresh = true)
+                    screen.note("已恢复为 ${target.name}")
                 }
-            }.show()
+            }
+        }
     }
 
     private fun reveal() {
@@ -402,16 +436,40 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
         load(file.parentFile ?: root, focus = file, refresh = true)
     }
 
-    private fun display() {
-        adapter.show(branches)
+    private fun display(focus: File? = null) {
+        rows = branches.rows()
+        pendingFocus = focus
+        submitRows()
         val path = branches.folder.relativeTo(root).invariantSeparatorsPath
         location.text = if (path.isEmpty()) "工程根目录" else path
         location.tooltipText = "在 ${branches.folder.name} 中新建或刷新"
     }
 
+    private fun submitRows() {
+        val version = ++generation
+        // A newer tab or selection diff may skip this commit. Carry the file until consumed.
+        adapter.show(rows, root, tabs, if (multiSelect) selection else null) {
+            if (version != generation) return@show
+            committedGeneration = version
+            if (!list.isLayoutRequested) applyFocus()
+        }
+    }
+
+    private fun applyFocus() {
+        val target = pendingFocus ?: return
+        if (committedGeneration != generation || list.height == 0 || screen.isDestroyed || screen.isFinishing) return
+        pendingFocus = null
+        val position = if (target == root) 0 else adapter.currentList.indexOfFirst { it.row.entry.file == target }
+        if (position < 0) screen.note("当前文件已不在目录中")
+        else layout.scrollToPositionWithOffset(position, if (target == root) 0 else list.height / 3)
+    }
+
     private fun load(directory: File, focus: File? = null, refresh: Boolean = false) {
         loading?.cancel()
+        pendingFocus = null
         loading = screen.lifecycleScope.launch {
+            val indicator = Runnable { showLoading() }
+            if (rows.isEmpty()) list.postDelayed(indicator, 250)
             try {
                 for (folder in branches.pathTo(directory)) {
                     if (!branches.visible(folder)) {
@@ -426,17 +484,14 @@ internal class DocumentPicker(private val screen: EditorActivity, private val im
                     }
                 }
                 branches.select(directory)
-                display()
-                if (focus == root) list.setSelection(0)
-                else if (focus != null) {
-                    val position = adapter.rows.indexOfFirst { it.entry.file == focus }
-                    if (position >= 0) list.setSelectionFromTop(position, list.height / 3)
-                    else screen.note("当前文件已不在目录中")
-                }
+                display(focus)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 display()
                 screen.message("读取文件夹", error.summary())
+            } finally {
+                list.removeCallbacks(indicator)
+                placeholders.visibility = View.GONE
             }
         }
     }

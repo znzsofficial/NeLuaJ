@@ -8,10 +8,12 @@
 
 截至 2026-12-24 的接续索引。以下记录按批次保存；同一用例可能多次执行，不跨批次累加测试数。
 
-[B5 前的压缩点核对](#b5-前的压缩点核对)列出当前 IDE、独立 APK、历史 DEX 和覆盖范围。B5 的恢复问题见 [A8Live 原始证据](#阶段-a8-materiallive)。下文同名构建输出随批次覆盖，核对时使用记录中的摘要。
+[当前开发检查点](#当前开发检查点)区分最近本地包、远端 CI 与独立安装证据。下文同名构建输出会随批次覆盖，核对时以各自摘要为准。
 
 | 核对内容 | 证据与适用范围 |
 | --- | --- |
+| B5 草稿 | [JVM 复现](#b5-十六标签首次重开) · [设备重开与同文修复](#b5-设备重开与同文草稿) · [原 A8 记录](#阶段-a8-materiallive) |
+| 新版界面 | [第一轮](#新版-ide-界面验收) · [第二轮](#第二轮界面与操作验收) |
 | L5 第二批 | [整组超时与主动取消](#l5-整组超时与主动取消) · [计时与清理](04-async.md#整组超时与主动取消) |
 | L5 首批 | [组合等待与取消](#l5-原生异步函数组合) · [异步执行语义](04-async.md#原生页面的-taskgather) · [操作步骤](../../tests/runtime/pipeline/README.md#原生异步函数组合) |
 | L4 属性读取 | [getter、菜单形参与设备对照](#l4-属性读取与菜单形参) · [查找规则](10-host-interop.md#原生属性读取与菜单形参) |
@@ -34,6 +36,68 @@
 | 编辑与依赖 | [A8 MaterialLive](#阶段-a8-materiallive) · [A 阶段回归](#阶段-a-重构验证)。短文件性能和干净标签恢复有明确样本条件 |
 
 **复用脚本前**：`b2final.py`、`b21.py`、`b22select.py`、`b23final.py` 等记录了当时的入口、按钮与坐标。B2.3 移除独立 Activity，B2.4 将「单步」改为「步入」并增加「越过」「步出」。按当前页面核对控件与目标行；首次失败和修正过程保留在对应记录中。
+
+### 当前开发检查点
+
+2026-12-24，压缩前复查本地文件摘要、既有构建日志和源码入口。仅整理文档，未新增构建、设备或性能样本。[下一次测量](21-runtime-optimization.md#b5-与-l6-单文件重跑)从下表第一行核实可复用输入。
+
+| 证据 | 标识和范围 |
+| --- | --- |
+| 最新本地 IDE Debug | `apps/ide/build/outputs/apk/debug/native-ide-debug.apk`，SHA-256 `4961b1df466e9d6e81ec776d63dba0425429dd09d2c67f60743ed78b4e504512`。包含两轮 UI 和同文草稿修复。`stageA-b5matching-red.log` 先失败，`stageA-b5matching-green.log` 40 项通过；此前的 53 项与此有重叠 |
+| 界面回归 | `stageA-ui24deck.log` 与 `stageA-ui25merge.log` 各 595 + 38 项通过，后续 `ui25frame` 定向 90 项。不同工作树与测试集合，不累加，也不声称 B5 最终包重新执行全部用例 |
+| 主仓 CI | [bfdd52fd / 51535470431](https://github.com/znzsofficial/NeLuaJ/actions/runs/51535470431) 的 language、VM、hybrid 通过，Legacy 跳过。早于本地两轮 UI 和 B5 修复，交付时需在获授权的候选提交上复验 |
+| 最近独立安装对照 | `D:/NeLuaJ-Test/preview-1218/auto-aot/l3weight-214017/org.example.iter.apk`，SHA-256 `8bf204b985fc8c7562a8680f3457328b73c168a96991f7d0e2046793eef67f89`。早于编译器整理、L4、C1、L5；[较早的分档表](#b5-前的压缩点核对)中模板 DEX 和内置运行分别解读 |
+
+后续单列 C1/L4/L5 独立安装、ARM64、进程回收、低内存和升级。API 26 暂停。开发包与独立应用按各自源码、配置和摘要记录，不跨设备推算速度。
+
+### B5 十六标签首次重开
+
+2026-12-24，`D:/NeLuaJ-Test/preview-1218/stageA-b5fullfirst.log`。`structure-run.ps1 b5fullfirst` 串行运行 `:workspace-core:test`（EditorDocuments 17、DraftJournal 5）和 `:native-ide:testDebugUnitTest`（FullDeckRecovery 4、DeckHistory 6、DocumentDeck 15、DocumentContents 6），XML 合计 53 项通过，零失败、零跳过。
+
+[新反例](../../apps/ide/src/test/java/com/nekolaska/ide/FullDeckRecoveryTest.kt) 从独立私有状态副本重开。干净对照恢复 16 项；仅等长外改非当前 `main.lua` 后，该过期干净项被跳过，其余 15 项顺序不变，仍选中 `t12.lua`。手动打开读到外部新文，重启恢复 16 项。外改当前干净项时回退到最后成功恢复项，非当前草稿保留。当前与非当前同名草稿遇原文件外改或删除时均保留正文、基准版本、反向选区及冲突标记，直接保存被拒，另存成功且原文件未被覆盖或重建。私有正文先更新时采用新光标，其他选区不变。
+
+以上为修复前 JVM 对照，不推断历史设备私有正文。
+
+### B5 设备重开与同文草稿
+
+2026-12-24，Android 16 x86_64。`D:/NeLuaJ-Test/preview-1218/auto-aot/stageA-e34ec1a4-51b7-445d-bdca-399d94fd16b9/`，脚本 `auto-aot/b5live.py`、`b5live.ps1`，重跑须换证据目录。真实点击隔离工程 `B5Live` 的 main、fix、input 及 13 个各 13521 字节的填充模块。保留首次重开前工程与私有文件 tar、摘要 JSON、首帧 XML 和截图。
+
+- `rotated/beforeclean/clean`：旋转同进程，冷启换进程，16 项顺序和 `t12.lua` 反选 9 → 7 保持。`beforeexternal/externalsettled/manual/reopened`：等长外改干净 `main.lua` 只跳过该项，补开读到新文，再重启 16 项；改当前干净项回退到最后可恢复项。首次 `external.tar` 传输不全，未操作界面即重取。
+- `beforemixed/mixed`：两份真实输入的草稿经过旋转和冷启，顺序、正文、基准版本、磁盘摘要及当前反选 31 → 28 一致。外改当前 `input.lua`、删除非当前 `fix.lua` 后首次重开弹出冲突。拒绝直接保存后分别另存，两份副本与草稿摘要一致，原文件未覆盖、删除路径未重建。另存重启时 ADB 短暂离线，恢复后 `copycheck` 与 `copies` 一致。
+- `matchedbefore/matchedafter`：磁盘与草稿一致时冗余草稿被清除，但原导航保存正文摘要，新干净项使用磁盘版本，误丢一个标签。`stageA-b5matching-red.log` 复现。修正 `DocumentDeck.Entry.matchesNavigation`，仅对磁盘版本未命中的干净项补核正文摘要。`stageA-b5matching-green.log`：FullDeckRecovery、DeckHistory、DocumentDeck、DocumentContents、TabOverview、ProjectShelf 共 40 项通过，零跳过。覆盖安装前后 `nextbefore` 不变，`fixed/fixedagain` 连续冷启均 16 项，`main.lua` 反选 33 → 31，改记当前磁盘版本。`different` 仍跳过真正失配的干净项；`lastconflict/lastrejected` 确认冲突保存不改外部文件与私有草稿。对照图 `b5-comparison.png`。Debug SHA-256 `4961b1df466e9d6e81ec776d63dba0425429dd09d2c67f60743ed78b4e504512`。
+
+容量竞争、多窗口和写入中断仍以 JVM 反例为据。本批未验证尚未写入私有状态的最后输入、低内存回收及 ARM64 真机。
+
+### 第二轮界面与操作验收
+
+2026-12-24，接第一轮本地改动。仍用 `D:/NeLuaJ-Test/preview-1218/structure-run.ps1`、真实 `b33deck/libs` 和下节相同的编译、测试、Debug 任务。`stageA-ui25merge.log`：IDE 595、打包 38，均零失败、零跳过。首包菜单过早访问窗口控制器，设备首次打开崩溃；延迟到搜索框挂载后读取，`ui25menu` 补验菜单。布局助手曾越过系统栏，改为挂到编辑器已避让的 `editorFrame`，`ui25frame` 构建后补验布局、查找、标签、菜单与底板共 90 项。最终 Debug SHA-256 `382a072eb3b5bb82ef096ebfbacee8d06f1349d2121c05c0f76ed8e1acbfa94a`。
+
+Android 16 x86_64 分轮实拍：`auto-aot/stageA-f54dd9b2-fc3f-41d0-bc3a-62212ef7771b/`。`view-finalmenu.png` 为一级、圆角按压、二级及布局树筛选；Back 回一级、下滑关闭见 `back`、`swipe`。`view-finalcompact.png` 为 320dp、字体 1.3、深色、关闭动效后的菜单与键盘搜索。`view-wideime.png` 含横屏键盘。`api1/2` 在 555 个 View 匹配项间滚动，`hits/hits2/hitjump` 验证 63 处工程结果及第 4 行第 13 列跳转，`finaloverview` 切换同名布局，`finalfilter` 从 33 个子控件中筛得 Label 29。未逐项实测 Java 成员与资源筛选、所有冲突与归档路径；不据此推断真机帧率。
+
+### 新版 IDE 界面验收
+
+2026-12-24，验收时基于 `bfdd52fd` 的本地修改，随后纳入 UI 与 B5 检查点。此前远端 CI 只覆盖基线。[设计与分批范围](14-ide-product.md#新版-ide-界面改进)。本机证据根 `D:/NeLuaJ-Test/preview-1218/`，设备目录 `auto-aot/stageA-fa58a1e8-3fef-4fcb-86fc-9aef26c36729/`，脚本 `auto-aot/ui24probe.py`、`ui24.ps1`、`ui24strip.py`。只读 Android 16 x86_64、420dpi，使用隔离工程。图像及 XML 留本机。
+
+**实际修改**（省略 `.kt`）：
+
+- 编辑器：`EditorBar`、`EditorTabs`、`EditorContextStrip`、`EditorActions`、`EditorMenu`、`EditorCommands`、`EditorActivity`、`WorkbenchPanel`、`DebugWorkbench`。`EditorProblems` 与 `ProblemRows` 同时处理面板和输出列表。单文件长按标题看总览。原调试栏的标准 Lua 单文件入口移入更多操作。320dp 输出头空间不足时把重跑和复制放到输出操作菜单。
+- 列表：首页 `ProjectsActivity`、`ProjectsAdapter`、`HomeNavigation`，文件树 `DocumentPicker`、`DocumentRows`，问题和输出见上。首页 600dp 起使用侧导航，扣除导航后按列宽和字体决定单双列。行位置以已提交列表为准，诊断保留原对象与修订校验。
+- 其余：`IdeWindow`、`Views`、`GuideActivity`、`ProjectSettingsActivity`、`ProjectStartForm`、`AndroidApiBrowser`、`SettingsPage`、`SettingsControls`，两模块 `AndroidManifest.xml`，IDE `styles.xml` 和 `ic_more`、`ic_editor_comment`、`ic_resource_copy`、`ic_filter_output`；打包 `PackPage`、`PackColors`、`SigningUi`。`LayoutPanels` 直接复用更新的 `ic_more`。更新 `EditorActionsTest`、`WorkbenchPanelTest`、`ProblemRowsTest` 和[手机工程手册](../manual/phone-project.md)及生成的 `nelua_project.html`。
+
+**构建和测试**：`structure-run.ps1` 内调用 `tools/with-test-temp.ps1`，本地离线、串行。`stageA-ui24first.log` 首轮仅菜单断言漏掉标准 Lua 调试，补齐预期后 `ui24merged` 定向 33 项及打包 38 项通过。`ui24sizes` 的 595 项中 3 项因未提供库而跳过；`ui24final` 直接传含盘符参数被脚本拆开，未执行测试。改用进程环境后 `stageA-ui24deck.log` 成功，XML 确认 IDE 595、打包 38，零失败、零跳过。复现时另起日志名：
+
+```powershell
+$env:ORG_GRADLE_PROJECT_neluaDeckLibs='D:/NeLuaJ-Test/preview-1218/b33deck/libs'
+pwsh -NoProfile -File D:/NeLuaJ-Test/preview-1218/structure-run.ps1 ui-repeat :native-ide:compileDebugKotlin :pack-ui:compileDebugKotlin :native-ide:testDebugUnitTest :pack-ui:testDebugUnitTest :native-ide:assembleDebug
+```
+
+**设备对照**：分批使用同一模拟器。旧包 `beforeedit` / `beforetyping` 与最终 `completed` / `completedtyping`，同一 `PocketNotes24/main.lua`，1080×2340、默认字体。Sora 视图上下界 431–1936 → 210–2088，增加 373px（约 142dp）；软件键盘展开 431–1224 → 210–1313，增加 310px（约 118dp）。画面完整行约 29 → 37、15 → 21。`editor-comparison.png` 按上述两组并排。用可见键盘图，早期 `beforeime` 只有输入法状态，未显示键面。
+
+- `grid`、`finhome`、`scrolled`、`scrolltop`：16 个工程，600dp 双列与侧导航、滚动新建按钮收放；`wideedit`、`wideime`、`selected`：848dp 文件侧栏、键盘与多选。`dupes`、`overview`：`lib/notes.lua`、`src/notes.lua` 及总览；目录测试用带展开状态的节点区分同名目录操作菜单。`dirty`、`clean`：隔离文件首行追加 abc 后菜单保存，脏点消失，磁盘首行读回 `--!neluaabc`。
+- `issues`、`find`、`debugclosed`、`plainstart`：按需唤起、调试折叠保留四标签、标准 Lua 启动。`runstart` 保留信任确认；`filtered` 使用返回 table 的错误夹具核验只看错误；`flow` 用 80 次 print 和主动报错验证输出上限和末尾错误。`anchor1/2` 收起再开后 Sample line 60 顶边均为 1578px；`logjump` 回到第 3 行。`pack`、`finishdarkpack` 为打包确认页，未开始签名。
+- 修正窄屏快捷文字换行、设置分段裁切及空结果 API 面板高度。`ui24deck` 后发现菜单键盘遮挡，`ui24keyboard` 仅加外层留白导致重复避让；最终 `stageA-ui24sheets.log` 重建 `:native-ide:assembleDebug`，弹窗外层统一消费窗口留白。320dp、字体 1.3 的 `sheetquery` 可直接点查 API，`sheettext` 键盘上方显示 TextView 匹配结果。`light-pages.png` 汇总各轮实拍，`dark-pages.png` 为最终包深色四页。最终 `apps/ide/build/outputs/apk/debug/native-ide-debug.apk` SHA-256 `baceed2ed619f1bc36042d8080dad4d14b6b8f1552ea0de02f8f3c155dee476b`。最后弹窗修订仅重建和设备补验，未重跑整套 JVM。
+
+**边界**：未单独注入刷新忙态点击竞争、持续追加时同步回滚、系统关闭动画和破坏性冲突；未逐页覆盖帮助、签名弹窗与所有屏幕组合。ARM64、低内存真机和独立应用仍按原计划。当时 B5 暂停，后续见[设备重开与同文草稿](#b5-设备重开与同文草稿)。旧设备脚本中「+」、面包屑、常驻调试栏及顶栏保存定位已过时，新回归按标题、总览数量及更多操作定位。
 
 ### B5 前的压缩点核对
 
@@ -108,7 +172,7 @@
 
 ### 压缩点产物与范围
 
-2026-12-24，以下是 **C1 之前的压缩点**。IDE 同一路径已被后续构建覆盖。最新文件与历史对照的区别见 [B5 前的核对](#b5-前的压缩点核对)。除主仓 Debug 外，以下相对路径以 `D:/NeLuaJ-Test/preview-1218/` 为根。
+2026-12-24，以下是 **C1 之前的压缩点**。IDE 同一路径已被后续构建覆盖。最新文件与历史对照的区别见[当前开发检查点](#当前开发检查点)。除主仓 Debug 外，以下相对路径以 `D:/NeLuaJ-Test/preview-1218/` 为根。
 
 | 产物 | SHA-256 | 可说明的范围 |
 | --- | --- | --- |

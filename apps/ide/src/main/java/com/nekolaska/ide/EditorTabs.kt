@@ -2,16 +2,15 @@ package com.nekolaska.ide
 
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
-import android.widget.ImageView
+import android.widget.FrameLayout
 import android.widget.PopupMenu
-import android.widget.ScrollView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import github.znzsofficial.neluaj.R
 import java.io.File
 
@@ -23,10 +22,9 @@ internal class EditorTabs(private val owner: EditorActivity) {
         addView(strip)
     }
     private val switcher = owner.textAction("") { showOverview() }.apply {
-        visibility = View.GONE
         setIconResource(R.drawable.ic_chevron)
         iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_END
-        iconSize = owner.dp(18)
+        iconSize = owner.dp(24)
         iconPadding = 0
         pad(0, 0)
     }
@@ -34,21 +32,26 @@ internal class EditorTabs(private val owner: EditorActivity) {
         stack(true).apply {
             setBackgroundColor(ideColor(R.color.base))
             place(scroller, 0, WRAP, 1f)
-            place(switcher, dp(48), dp(48))
-            place(iconButton(R.drawable.ic_plus, "打开文件") { execute(EditorBar.Action.FILES) }, dp(48), dp(48))
+            place(switcher, dp(60), dp(48))
         }
     }
     private var shown = emptyList<DocumentDeck.Tab>()
     private val buttons = linkedMapOf<File, TabButton>()
     private var revealOnLayout = false
+    var jumpWhenCollapsed: (() -> Unit)? = null
 
     fun showOverview() {
-        if (!owner.ready()) return
+        if (!owner.ready() || shown.isEmpty()) return
         val overview = TabOverview(owner.root, shown, owner.revision)
-        val body = owner.stack().apply { pad(12, 6) }
-        val dialog = MaterialAlertDialogBuilder(owner).setTitle("已打开文件（${overview.rows.size}）")
-            .setView(ScrollView(owner).apply { addView(body) })
-            .setNegativeButton("取消", null).create()
+        val dialog = BottomSheetDialog(owner)
+        val body = dialog.context.stack()
+        jumpWhenCollapsed?.let { jump ->
+            body.place(owner.textAction("跳转到行") {
+                dialog.dismiss()
+                if (owner.ready() && overview.current(shown, owner.revision)) jump()
+                else owner.note("标签已变化，请重新选择")
+            }, WRAP)
+        }
         for (row in overview.rows) {
             val tab = row.tab
             fun choose(close: Boolean) {
@@ -64,18 +67,17 @@ internal class EditorTabs(private val owner: EditorActivity) {
                 }
             }
             body.place(owner.stack(true).apply {
-                if (tab.selected) background = owner.shape(R.color.primary, 12).apply { alpha = 24 }
+                if (tab.selected) background = owner.shape(R.color.primary, IdeSize.FIELD).apply { alpha = 24 }
                 place(owner.stack().apply {
-                    ripple()
-                    pad(12, 8)
+                    surfaceRipple()
+                    pad(IdeSpace.ROW, IdeSpace.SMALL)
                     minimumHeight = owner.dp(56)
                     gravity = Gravity.CENTER_VERTICAL
                     contentDescription = if (row.status.isEmpty()) row.path else "${row.path}，${row.status}"
-                    place(owner.label(tab.file.name, 15, if (tab.selected) R.color.primary else R.color.ink,
-                        tab.selected).oneLine().apply { ellipsize = TextUtils.TruncateAt.MIDDLE })
-                    place(owner.label(row.folder, 13, R.color.subtle).oneLine().apply {
-                        ellipsize = TextUtils.TruncateAt.START
-                    })
+                    val single = overview.rows.size == 1
+                    place(owner.label(if (single) row.path else tab.file.name, 15,
+                        if (tab.selected) R.color.primary else R.color.ink, tab.selected))
+                    if (!single) place(owner.label(row.folder, 12, R.color.subtle))
                     if (row.status.isNotEmpty()) place(owner.label(row.status, 12,
                         if (tab.conflict) R.color.error_ink else R.color.primary, true))
                     setOnClickListener { choose(false) }
@@ -85,7 +87,9 @@ internal class EditorTabs(private val owner: EditorActivity) {
                 }, owner.dp(48), owner.dp(48))
             })
         }
-        dialog.show()
+        dialog.showChoices("已打开文件（${overview.rows.size}）", NestedScrollView(dialog.context).apply {
+            addView(body, FILL, WRAP)
+        })
     }
 
     private fun tabMenu(anchor: View, file: File) {
@@ -104,30 +108,18 @@ internal class EditorTabs(private val owner: EditorActivity) {
     }
 
     private inner class TabButton(val file: File) {
-        private val icon = ImageView(owner).apply {
-            setImageResource(if (file.extension == "lua") R.drawable.ic_editor_code else R.drawable.ic_file)
-        }
-        private val name = owner.label("", 13).oneLine().apply {
+        private val name = owner.label("", 14).oneLine().apply {
             typeface = Typeface.MONOSPACE
             ellipsize = TextUtils.TruncateAt.MIDDLE
             includeFontPadding = false
         }
-        private val folder = owner.label("", 11, R.color.subtle).oneLine().apply {
-            ellipsize = TextUtils.TruncateAt.START
-            includeFontPadding = false
-        }
-        private val marker = owner.label("", 11, R.color.primary, true).apply {
+        private val marker = owner.label("", 12, R.color.primary, true).oneLine().apply {
             gravity = Gravity.CENTER
         }
         private val caption = owner.stack(true).apply {
             minimumHeight = owner.dp(48)
-            place(icon, owner.dp(16), owner.dp(16))
-            place(owner.stack().apply {
-                pad(5, 2)
-                place(name)
-                place(folder)
-            }, 0, WRAP, 1f)
-            place(marker, owner.dp(12))
+            place(name, 0, WRAP, 1f)
+            place(marker, WRAP)
             ripple()
             pad(8, 0)
             setOnClickListener { if (isSelected) tabMenu(it, file) else owner.open(file) }
@@ -137,30 +129,29 @@ internal class EditorTabs(private val owner: EditorActivity) {
             owner.closeTab(file)
         }
         private val line = View(owner)
-        val root = owner.stack().apply {
-            place(owner.stack(true).apply {
+        val root = FrameLayout(owner).apply {
+            addView(owner.stack(true).apply {
                 place(caption, 0, WRAP, 1f)
                 place(close, owner.dp(48), owner.dp(48))
-            })
-            place(line, FILL, owner.dp(2))
+            }, FILL, owner.dp(48))
+            addView(line, FrameLayout.LayoutParams(FILL, owner.dp(2), Gravity.BOTTOM))
         }
 
         fun resize(width: Int) {
-            root.layoutParams.width = width
-            close.visibility = if (width >= owner.dp(166)) View.VISIBLE else View.GONE
+            val compact = width < owner.dp(156)
+            name.textSize = if (compact) IdeSize.CAPTION.toFloat() else IdeSize.BODY.toFloat()
+            caption.pad(if (compact) 1 else 8, 0)
+            if (root.layoutParams.width != width) {
+                root.layoutParams.width = width
+                root.requestLayout()
+            }
         }
 
         fun render(tab: DocumentDeck.Tab) {
-            val status = when {
-                tab.conflict -> "磁盘内容已变化"
-                tab.dirty -> "未保存"
-                else -> ""
-            }
-            name.text = tab.label.substringAfterLast('/')
-            val path = tab.label.substringBeforeLast('/', "")
-            folder.visibility = if (path.isEmpty()) View.GONE else View.VISIBLE
-            folder.text = if (path == ".") "工程根目录" else path
-            marker.text = if (tab.conflict) "!" else if (tab.dirty) "●" else ""
+            val status = listOfNotNull(if (tab.conflict) "磁盘内容已变化" else null,
+                if (tab.dirty) "未保存" else null).joinToString("，")
+            name.text = tab.label
+            marker.text = (if (tab.conflict) "!" else "") + (if (tab.dirty) "●" else "")
             marker.visibility = if (status.isEmpty()) View.GONE else View.VISIBLE
             marker.setTextColor(owner.ideColor(if (tab.conflict) R.color.error_ink else R.color.code_string))
             caption.contentDescription = if (status.isEmpty()) tab.label else "${tab.label}，$status"
@@ -171,7 +162,6 @@ internal class EditorTabs(private val owner: EditorActivity) {
                 tab.selected -> R.color.primary
                 else -> R.color.subtle
             }))
-            icon.imageTintList = ColorStateList.valueOf(name.currentTextColor)
             close.contentDescription = "关闭 ${caption.contentDescription}"
             close.tooltipText = close.contentDescription
             root.setBackgroundColor(owner.ideColor(if (tab.selected) R.color.paper else R.color.base))
@@ -183,7 +173,7 @@ internal class EditorTabs(private val owner: EditorActivity) {
         strip.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (revealOnLayout) reveal()
         }
-        view.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+        scroller.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
             if (r - l != oldR - oldL) sizeTabs()
         }
     }
@@ -208,28 +198,24 @@ internal class EditorTabs(private val owner: EditorActivity) {
             if (changed) strip.place(button.root, owner.dp(112))
             if (changed || previous[index] != tab) button.render(tab)
         }
-        if (changed) sizeTabs()
-        else if (items.indexOfFirst { it.selected } != previous.indexOfFirst { it.selected }) {
+        if (changed) {
+            switcher.text = buttons.size.toString()
+            switcher.contentDescription = "切换已打开文件，共 ${buttons.size} 个"
+            switcher.tooltipText = switcher.contentDescription
+            sizeTabs()
+        } else if (items.indexOfFirst { it.selected } != previous.indexOfFirst { it.selected }) {
             revealOnLayout = true
             strip.requestLayout()
         }
     }
 
-    /** Narrow tabs expose close on active tap or long press, without shrinking its hit target. */
+    /** The count stays pinned. Only the file captions and their close buttons scroll. */
     private fun sizeTabs() {
-        val available = view.width - owner.dp(48)
-        if (buttons.isEmpty() || available <= 0) {
-            switcher.visibility = View.GONE
-            return
-        }
-        val minimum = owner.dp(if (owner.resources.configuration.fontScale > 1.2f) 152 else 112)
-        val overflow = TabOverview.overflows(buttons.size, available, minimum)
-        switcher.visibility = if (overflow) View.VISIBLE else View.GONE
-        switcher.text = buttons.size.toString()
-        switcher.contentDescription = "切换已打开文件，共 ${buttons.size} 个"
-        switcher.tooltipText = switcher.contentDescription
-        val space = if (overflow) available - owner.dp(48) else available
-        val width = (space / buttons.size).coerceIn(minimum, owner.dp(180))
+        val available = scroller.width
+        if (buttons.isEmpty() || available <= 0) return
+        val minimum = owner.dp(128)
+        val width = (available / buttons.size).coerceIn(minimum, owner.dp(240))
+            .coerceAtMost(available.coerceAtLeast(owner.dp(96)))
         for (button in buttons.values) button.resize(width)
         revealOnLayout = true
         strip.requestLayout()

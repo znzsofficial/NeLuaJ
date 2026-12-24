@@ -24,11 +24,9 @@ internal class PackColors(private val host: Activity) {
     val line = roles?.get(7) ?: ColorUtils.blendARGB(base, ink, .22f)
     val error = color(8, android.R.attr.colorError)
 
-    @Suppress("DEPRECATION")
     fun applyBars() {
         val dark = host.intent.getBooleanExtra("nelua.dark", Color.luminance(base) < .18f)
-        host.window.statusBarColor = paper
-        host.window.navigationBarColor = base
+        WindowCompat.enableEdgeToEdge(host.window)
         WindowCompat.getInsetsController(host.window, host.window.decorView).apply {
             isAppearanceLightStatusBars = !dark
             isAppearanceLightNavigationBars = !dark

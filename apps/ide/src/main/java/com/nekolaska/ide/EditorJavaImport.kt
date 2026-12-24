@@ -1,6 +1,5 @@
 package com.nekolaska.ide
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.nekolaska.editor.AndroidApiIndex
 import com.nekolaska.editor.JavaImportPlan
 import kotlinx.coroutines.Dispatchers
@@ -47,13 +46,9 @@ private fun EditorActivity.insertJavaImport(browser: AndroidApiIndex?, selectedC
         }
         if (!unchanged()) return@operation stale()
         plan.candidates.singleOrNull()?.let { return@operation insert(plan, it) }
-        MaterialAlertDialogBuilder(this@insertJavaImport)
-            .setTitle("导入 ${plan.name}\n${plan.detail}")
-            .setItems(plan.candidates.toTypedArray()) { _, which ->
-                if (!ready() || !unchanged()) stale()
-                else operation("导入 Java 类") { insert(plan, plan.candidates[which]) }
-            }
-            .setNegativeButton("取消", null)
-            .show()
+        showChoiceSheet("导入 ${plan.name}\n${plan.detail}", plan.candidates) { which ->
+            if (!ready() || !unchanged()) stale()
+            else operation("导入 Java 类") { insert(plan, plan.candidates[which]) }
+        }
     }
 }

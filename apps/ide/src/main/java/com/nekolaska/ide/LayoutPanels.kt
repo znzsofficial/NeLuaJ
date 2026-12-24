@@ -2,7 +2,6 @@ package com.nekolaska.ide
 
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.*
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -31,6 +30,7 @@ internal class LayoutPanels(
     private val indicators = mutableMapOf<Tab, View>()
     private val collapse = screen.iconButton(R.drawable.ic_chevron, "收起面板") { expand(!draft.expanded) }
     private var loader: Job? = null
+    private var panelVersion = 0L
     private var inline: LayoutInlineFields? = null
 
     fun attach(parent: LinearLayout) {
@@ -76,7 +76,11 @@ internal class LayoutPanels(
         }
     }
 
-    fun close() { loader?.cancel() }
+    fun close() {
+        panelVersion++
+        loader?.cancel()
+        loader = null
+    }
 
     fun error(key: Property?, message: String?) {
         inline?.error(key, message)
@@ -183,7 +187,7 @@ internal class LayoutPanels(
         })
         loader = screen.lifecycleScope.launch {
             val items = bindings.items(session)
-            if (draft.session !== session) return@launch
+            if (!isActive || draft.session !== session) return@launch
             if (items.isEmpty()) {
                 body.place(screen.label(if (draft.syncUi) "没有可用的扩展成员" else
                     "当前控件没有已声明的扩展成员。新增 Java 属性和事件需要同步页面。", 14, R.color.subtle)
@@ -214,7 +218,8 @@ internal class LayoutPanels(
     }
 
     private fun resources() {
-        val node = draft.session.selected
+        val session = draft.session
+        val node = session.selected
         val supported = node.properties.filter { it.resourceType() != null }
         val field = draft.resourceField?.takeIf { it in supported }
             ?: supported.firstOrNull { node.values[it.name]?.startsWith('@') == true }
@@ -241,6 +246,8 @@ internal class LayoutPanels(
                         active = node.values[field.name] == ref)
                 }
             }
+            if (!isActive || draft.resourceField != field) return@launch
+            if (draft.session !== session) return@launch render()
             if (rows.isEmpty()) {
                 body.place(screen.label("没有适用于此属性的资源", 14, R.color.subtle).apply { pad(16, 14) })
                 return@launch
@@ -257,42 +264,45 @@ internal class LayoutPanels(
 
     private fun results(rows: List<Row>, hint: String, selected: Int, pick: (Int) -> Unit,
                         hold: ((Int) -> Unit)? = null) {
-        val list = ListView(screen)
-        val isResource = draft.tab == Tab.RESOURCES
-        var indices = rows.indices.toList()
-        val adapter = object : BaseAdapter() {
-            override fun getCount() = indices.size
-            override fun getItem(position: Int) = rows[indices[position]]
-            override fun getItemId(position: Int) = indices[position].toLong()
-            override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-                val item = getItem(position)
-                return (recycled as? ResultRow ?: ResultRow(screen)).apply { bind(item) }
-            }
+        val version = panelVersion
+        val session = draft.session
+        fun current(): Boolean {
+            if (version != panelVersion) return false
+            if (draft.session === session) return true
+            // A pending inline edit may have finished after this tab opened.
+            render()
+            return false
         }
-        list.adapter = adapter
-        list.setOnItemClickListener { _, _, i, _ -> pick(indices[i]) }
-        if (hold != null) list.setOnItemLongClickListener { _, _, i, _ -> hold(indices[i]); true }
+        val isResource = draft.tab == Tab.RESOURCES
+        val source = rows.withIndex().toList()
+        val adapter = PanelRows<IndexedValue<Row>, ResultRow>(screen,
+            same = { a, b -> a.index == b.index },
+            create = { ResultRow(screen) },
+            bind = { this.bind(it.value) },
+            hold = hold?.let { action -> { item -> if (current()) action(item.index) } }
+        ) { item, _ -> if (current()) pick(item.index) }
         val empty = screen.label("没有匹配项", 14, R.color.subtle).apply {
             visibility = View.GONE
-            pad(16, 12)
+            pad(IdeSpace.PAGE, IdeSpace.ROW)
         }
-        body.place(screen.inlineInput(hint).apply {
-            doAfterTextChanged {
-                val term = it.toString()
-                if (isResource) draft.query = term
-                indices = rows.indices.filter { i ->
-                    rows[i].key.contains(term, true) || rows[i].detail.contains(term, true) ||
-                        rows[i].line.contains(term, true)
-                }
-                empty.visibility = if (indices.isEmpty()) View.VISIBLE else View.GONE
-                adapter.notifyDataSetChanged()
-                list.setSelection(if (term.isEmpty()) selected else 0)
+        fun filter(term: String) {
+            if (!current()) return
+            if (isResource) draft.query = term
+            val matches = if (term.isEmpty()) source else source.filter { (_, row) ->
+                row.key.contains(term, true) || row.detail.contains(term, true) || row.line.contains(term, true)
             }
-            if (isResource) setText(draft.query)
+            adapter.show(matches, if (term.isEmpty()) selected else 0) {
+                if (current()) empty.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+        val initial = if (isResource) draft.query else ""
+        body.place(screen.inlineInput(hint).apply {
+            setText(initial)
+            doAfterTextChanged { filter(it.toString()) }
         })
         body.place(empty)
-        body.place(list, FILL, 0, 1f)
-        if (!isResource || draft.query.isEmpty()) list.setSelection(selected)
+        body.place(adapter.list, FILL, 0, 1f)
+        filter(initial)
     }
 
     private class ResultRow(c: EditorActivity) : LinearLayout(c) {
@@ -314,9 +324,9 @@ internal class LayoutPanels(
         }
 
         fun bind(item: Row) {
-            setPaddingRelative(context.dp(16 + 12 * item.depth.coerceAtMost(8)), context.dp(8),
-                context.dp(16), context.dp(8))
-            background = if (item.active) context.shape(R.color.muted) else null
+            setPaddingRelative(context.dp(IdeSpace.PAGE + IdeSpace.ROW * item.depth.coerceAtMost(8)),
+                context.dp(IdeSpace.SMALL), context.dp(IdeSpace.PAGE), context.dp(IdeSpace.SMALL))
+            if (item.active) surfaceRipple(fill = context.ideColor(R.color.muted)) else surfaceRipple()
             title.text = (if (item.active) "✓ " else "") + item.key
             title.setTextColor(context.ideColor(if (item.active) R.color.primary else R.color.ink))
             detail.text = item.detail

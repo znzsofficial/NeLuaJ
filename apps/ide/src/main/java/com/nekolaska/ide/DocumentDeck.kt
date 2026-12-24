@@ -24,6 +24,12 @@ internal class DocumentDeck(private val docs: EditorDocuments, private val copie
         val version: String get() = document.version
         val dirty = document.isDirty(text)
         val fingerprint by lazy(LazyThreadSafetyMode.NONE) { if (dirty) DeckHistory.digest(text) else version }
+
+        // A draft can reach disk before its navigation hint is replaced. In that case
+        // the saved hint still hashes the text, while this clean entry has a disk version.
+        // This comparison restores navigation only; publication always uses baseline.
+        fun matchesNavigation(hint: String): Boolean = fingerprint == hint ||
+            (!dirty && hint.isNotEmpty() && DeckHistory.digest(text) == hint)
     }
 
     // Insertion order is tab order. A focus change must not shuffle visible tabs.
@@ -114,7 +120,7 @@ internal class DocumentDeck(private val docs: EditorDocuments, private val copie
         for (row in rows.take(limit)) {
             val doc = try { docs.open(row.file) } catch (_: Exception) { continue }
             val entry = Entry(doc, doc.text, doc.cursor, doc.cursor)
-            val matches = entry.fingerprint == row.fingerprint
+            val matches = entry.matchesNavigation(row.fingerprint)
             if (!matches && !entry.dirty) continue
             focus(entry)
             if (matches && row.anchor in 0..doc.text.length && row.caret in 0..doc.text.length) {

@@ -6,6 +6,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.checkbox.MaterialCheckBox
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -15,7 +19,7 @@ import github.znzsofficial.neluaj.R
 
 /** One bottom panel. Only current diagnostics retain navigation, logs can outlive the source. */
 internal class EditorProblems(private val screen: EditorActivity) {
-    private enum class Section(val label: String) { ISSUES("问题"), FIND("查找"), OUTPUT("输出"), DEBUG("调试") }
+    private enum class Section(val label: String) { ISSUES("问题"), FIND("查找"), OUTPUT("输出") }
     private var section = Section.ISSUES
     private var generation = 0L
     private var revision = -1L
@@ -27,33 +31,53 @@ internal class EditorProblems(private val screen: EditorActivity) {
     private val log = screen.session.output
     var onRerun: ((Boolean) -> Unit)? = null
     private var redrawPending = false
+    private var submitting = false
+    private var submission = 0L
+    private var committedGeneration = -1L
+    private var committedRun: Long? = null
     var onOutputLocation: ((NeLuaRun.Location, String, Boolean) -> Unit)? = null
     val findPanel = FrameLayout(screen).apply { visibility = View.GONE }
     var onSearchSourceChanged: (() -> Unit)? = null
-    private val summary = screen.label("", 12, R.color.subtle).oneLine()
+    private val summary = screen.label("", IdeSize.CAPTION, R.color.subtle).oneLine().apply {
+        pad(12, 4)
+        visibility = View.GONE
+    }
     private fun scopeChoice(title: String, action: EditorBar.Action) =
-        screen.textAction(title) { if (screen.ready()) screen.execute(action) }.apply { textSize = 13f }
+        screen.iconButton(if (action == EditorBar.Action.CHECK) R.drawable.ic_project_layers else R.drawable.ic_file,
+            title) { if (screen.ready()) screen.execute(action) }
     private val currentFile = scopeChoice("本文件", EditorBar.Action.ISSUES)
     private val wholeProject = scopeChoice("检查工程", EditorBar.Action.CHECK)
     private fun outputAction(title: String, action: () -> Unit) = screen.textAction(title, {
         if (outputExpanded()) action()
     }).apply {
-        textSize = 13f
+        textSize = IdeSize.LABEL.toFloat()
         setPadding(screen.dp(6), paddingTop, screen.dp(6), paddingBottom)
     }
-    private val filterAction = outputAction("过滤") { toggleFilter() }
-    private val rerunAction = outputAction("重新运行") {
-        if (screen.ready()) log.rerunPack?.let { onRerun?.invoke(it) }
+    private val filterAction = screen.iconButton(R.drawable.ic_filter_output, "过滤") {
+        if (outputExpanded()) toggleFilter()
     }
-    private val copyAction = outputAction("复制") { copyOutput(EditorOutput.copyText(rows.items)) }
+    private fun rerun() {
+        if (outputExpanded() && screen.ready()) log.rerunPack?.let { onRerun?.invoke(it) }
+    }
+    private fun copyVisible() {
+        if (outputExpanded()) copyOutput(EditorOutput.copyText(log.snapshot(screen.revision).rows))
+    }
+    private val rerunAction = screen.iconButton(R.drawable.ic_play, "重新运行", click = ::rerun)
+    private val copyAction = screen.iconButton(R.drawable.ic_resource_copy, "复制", click = ::copyVisible)
+    private val more = screen.iconButton(R.drawable.ic_more, "输出操作") { outputOptions() }
+    private fun outputOptions() {
+        val run = log.run
+        PopupMenu(screen, more).apply {
+            menu.add(rerunAction.contentDescription).setOnMenuItemClickListener { if (log.run == run) rerun(); true }
+            menu.add("复制输出").setEnabled(copyAction.isEnabled).setOnMenuItemClickListener {
+                if (log.run == run) copyVisible()
+                true
+            }
+        }.show()
+    }
     private val metadata = screen.stack(true).apply {
-        pad(10, 0)
-        place(currentFile, WRAP, screen.dp(48))
-        place(wholeProject, WRAP, screen.dp(48))
-        place(summary, 0, WRAP, 1f)
-        place(rerunAction, WRAP, screen.dp(48))
-        place(filterAction, WRAP, screen.dp(48))
-        place(copyAction, WRAP, screen.dp(48))
+        for (button in listOf(currentFile, wholeProject, rerunAction, filterAction, copyAction, more))
+            place(button, screen.dp(48), screen.dp(48))
     }
     private val query = screen.inlineInput("过滤输出").apply {
         this.filters = arrayOf(android.text.InputFilter.LengthFilter(EditorOutput.MAX_EVENT_UNITS))
@@ -69,27 +93,16 @@ internal class EditorProblems(private val screen: EditorActivity) {
         place(outputAction("重置") { query.setText(""); onlyErrors.isChecked = false; filter() }, WRAP, screen.dp(48))
         place(outputAction("应用") { filter() }, WRAP, screen.dp(48))
     }
-    private val debugSource = screen.label("", 14, bold = true)
-    private val debugAction = screen.primary("调试当前脚本", R.drawable.ic_play) {
-        if (screen.ready()) screen.execute(EditorBar.Action.DEBUG)
-    }
-    private val plainDebug = screen.textAction("标准 Lua") { screen.debugScript(project = false) }
-    private val debugger = ScrollView(screen).apply {
-        visibility = View.GONE
-        addView(screen.stack().apply {
-            pad(16, 8)
-            place(debugSource)
-            place(screen.label("NeLua 包含未保存的模块，标准 Lua 仅运行当前文件。隔离调试不加载 Android 页面或 Java。", 13, R.color.subtle).apply { pad(0, 6) })
-            place(screen.stack(true).apply {
-                place(debugAction, 0, WRAP, 1f)
-                place(plainDebug, WRAP)
-            })
-        })
-    }
     private val arrow = screen.iconButton(R.drawable.ic_chevron, "展开问题", R.color.subtle) { toggle() }
     private val tabs = Section.values().associateWith { Tab(it) }
     private val rows = Rows()
-    private val list = ListView(screen)
+    private val manager = LinearLayoutManager(screen)
+    private val list = RecyclerView(screen).apply {
+        layoutManager = manager
+        itemAnimator = null
+        adapter = rows
+        pad(12, 0)
+    }
     private val review = ProblemReview(screen)
     val view: WorkbenchPanel = with(screen) {
         WorkbenchPanel(screen) { open -> if (open) activate(section) else expand(false) }.apply {
@@ -97,29 +110,20 @@ internal class EditorProblems(private val screen: EditorActivity) {
                 val r = dp(24).toFloat()
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
             }
-            place(stack().apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                setOnClickListener { toggle() }
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                place(View(screen).apply { background = shape(R.color.subtle, 3).apply { alpha = 135 } }, dp(36), dp(4))
-                (getChildAt(0).layoutParams as LinearLayout.LayoutParams).topMargin = dp(6)
-                place(stack(true).apply {
-                    pad(6, 0)
-                    for (tab in tabs.values) place(tab, 0, dp(48), if (tab.target == Section.ISSUES) 1.2f else 1f)
-                    place(arrow, dp(48), dp(48))
-                })
+            place(stack(true).apply {
+                pad(6, 0)
+                for (tab in tabs.values) place(tab, 0, dp(48), 1f)
+                place(metadata, WRAP, dp(48))
+                place(arrow, dp(48), dp(48))
             }, FILL, header)
             place(View(screen).apply { setBackgroundColor(ideColor(R.color.line)) }, FILL, 1)
-            place(metadata.apply { visibility = View.GONE }, FILL, dp(48))
+            place(summary)
             place(filters, FILL, dp(48))
             place(list.apply { visibility = View.GONE }, FILL, 0, 1f)
             place(review, FILL, 0, 1f)
             place(findPanel, FILL, 0, 1f)
-            place(debugger, FILL, 0, 1f)
         }
     }
-
-    fun compact(value: Boolean) = view.compact(value)
 
     fun count(total: Int) {
         if (sourceCount == total) return
@@ -129,7 +133,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
 
     private inner class Tab(val target: Section) : LinearLayout(screen) {
         private val caption = screen.label(target.label, 14, bold = true).oneLine()
-        private val badge = screen.label("", 11, R.color.subtle).apply {
+        private val badge = screen.label("", IdeSize.CAPTION, R.color.subtle).apply {
             pad(6, 1)
             background = screen.shape(R.color.muted, 10)
             visibility = GONE
@@ -137,7 +141,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
         private val line = View(screen).apply { setBackgroundColor(screen.ideColor(R.color.primary)) }
         init {
             orientation = VERTICAL
-            ripple()
+            surfaceRipple(ink = screen.ideColor(R.color.primary))
             pad(3, 0)
             place(screen.stack(true).apply {
                 gravity = Gravity.CENTER
@@ -174,35 +178,34 @@ internal class EditorProblems(private val screen: EditorActivity) {
     init {
         tabs.values.forEach { it.refresh() }
         arrow.rotation = 180f
-        list.adapter = rows
-        list.divider = null
-        list.pad(12, 0)
-        list.setOnItemClickListener { _, tile, position, _ ->
-            val row = rows.items.getOrNull(position) ?: return@setOnItemClickListener
-            if (tile.tag !== row) return@setOnItemClickListener
-            if (!screen.ready()) return@setOnItemClickListener
-            if (!screen.current(revision)) {
-                clear()
-                screen.note("源码已变化，请重新检查")
-            } else if (row.location == null) {
-                showDetail(row)
-            } else {
-                expand(false)
-                if (section == Section.OUTPUT) onOutputLocation?.invoke(row.location, row.detail, row.error)
-                else select?.invoke(row.location, row.detail)
+        list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                // A user can leave the tail while the diff is still running.
+                if (dy != 0 && outputExpanded()) remember()
             }
-        }
-        list.setOnItemLongClickListener { _, tile, position, _ ->
-            val row = rows.items.getOrNull(position) ?: return@setOnItemLongClickListener false
-            if (tile.tag !== row) return@setOnItemLongClickListener false
-            if (screen.current(revision)) showDetail(row)
-            true
+        })
+    }
+
+    private fun click(tile: Tile, detail: Boolean) {
+        if (!screen.ready() || !committed() || list.visibility != View.VISIBLE) return
+        val row = rows.currentList.getOrNull(list.getChildAdapterPosition(tile)) ?: return
+        if (tile.tag !== row) return
+        if (!screen.current(revision)) {
+            clear()
+            screen.note("源码已变化，请重新检查")
+        } else if (detail || row.location == null) {
+            showDetail(row)
+        } else {
+            expand(false)
+            if (section == Section.OUTPUT) onOutputLocation?.invoke(row.location, row.detail, row.error)
+            else select?.invoke(row.location, row.detail)
         }
     }
 
     private fun toggleFilter() {
+        view.fadeControls(filters, summary)
         filtering = !filtering
-        metadata.visibility = if (filtering) View.GONE else View.VISIBLE
+        summary.visibility = if (filtering) View.GONE else View.VISIBLE
         filters.visibility = if (filtering) View.VISIBLE else View.GONE
         if (filtering) query.requestFocus() else screen.pane.requestFocus()
     }
@@ -249,7 +252,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
         val id = revision
         val request = generation
         fun current() = screen.ready() && screen.current(id) && pending(request) &&
-            section == Section.ISSUES && view.expanded && row in rows.items
+            section == Section.ISSUES && committed() && row in rows.currentList
         fun stale() = screen.note("诊断已变化，请重新检查本文件")
         if (!current()) return stale()
         val back: () -> Unit = { if (current()) open(Section.ISSUES) }
@@ -259,7 +262,6 @@ internal class EditorProblems(private val screen: EditorActivity) {
                     expand(false)
                     select?.invoke(location, row.detail)
                 } else stale()
-                Unit
             }
         }
         if (row.fix == null) review.present(row, row.label, back, locate)
@@ -280,7 +282,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
                 pane.requestFocus()
                 val applied = screen.revision
                 val after = source.documentVersion
-                Snackbar.make(pane, "已应用修复", Snackbar.LENGTH_LONG).setAnchorView(screen.messageAnchor)
+                screen.feedback("已应用修复", Snackbar.LENGTH_LONG)
                     .setAction("撤销") {
                         if (screen.ready() && screen.current(applied) && pane.text === source &&
                             source.documentVersion == after && pane.isEditable && !source.isInBatchEdit &&
@@ -291,6 +293,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
         }
         remember()
         metadata.visibility = View.GONE
+        summary.visibility = View.GONE
         list.visibility = View.GONE
         view.showBody(true, screen.dp(if (row.fix == null) 190 else 288), fitForm = true)
     }
@@ -319,18 +322,28 @@ internal class EditorProblems(private val screen: EditorActivity) {
     fun outputChanged() {
         if (!outputExpanded() || redrawPending) return
         redrawPending = true
-        view.post {
+        if (!submitting) scheduleOutput()
+    }
+
+    // At most one diff and one dirty flag, even when log callbacks outrun the UI.
+    private fun scheduleOutput() {
+        val ticket = submission
+        val opened = generation
+        val run = log.run
+        view.postOnAnimation {
+            if (ticket != submission) return@postOnAnimation
             redrawPending = false
-            if (outputExpanded() && screen.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
+            if (opened == generation && run == log.run && outputExpanded() &&
+                screen.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))
                 render(log.snapshot(screen.revision), false)
         }
     }
 
     fun returnedToEditor() {
-        if (outputExpanded()) render(log.snapshot(screen.revision), true)
+        if (outputExpanded()) render(log.snapshot(screen.revision), false)
     }
 
-    private fun outputExpanded() = section == Section.OUTPUT &&
+    private fun outputExpanded() = section == Section.OUTPUT && view.expanded &&
         view.visibility == View.VISIBLE && list.visibility == View.VISIBLE
 
     fun showOutput() = open(Section.OUTPUT)
@@ -377,17 +390,23 @@ internal class EditorProblems(private val screen: EditorActivity) {
     }
 
     private val scroll = mutableMapOf<Section, ProblemRows.Anchor>()
+    private fun activeRun() = if (section == Section.OUTPUT) log.run else null
+    private fun committed() = view.expanded && committedGeneration == generation && committedRun == activeRun()
+
     private fun remember() {
-        if (list.visibility != View.VISIBLE || list.childCount == 0) return
-        val first = list.firstVisiblePosition
-        val row = rows.items.getOrNull(first) ?: return
-        if (list.getChildAt(0).tag !== row) return
-        scroll[section] = ProblemRows.Anchor(row.label, first, list.getChildAt(0).top, rows.items.lastOrNull { it.error }?.label)
+        // A header drag may have flipped expanded already, before the body is hidden.
+        if (committedGeneration != generation || committedRun != activeRun() ||
+            list.visibility != View.VISIBLE || list.hasPendingAdapterUpdates()) return
+        val first = manager.findFirstVisibleItemPosition()
+        val row = rows.currentList.getOrNull(first) ?: return
+        val tile = manager.findViewByPosition(first) ?: return
+        if (tile.tag !== row) return
+        scroll[section] = ProblemRows.Anchor(row, tile.top - list.paddingTop, committedRun, !list.canScrollVertically(1))
     }
 
     private fun open(target: Section) {
-        generation++
         if (section != target) remember()
+        generation++
         if (findPanel.hasFocus() && target != Section.FIND || filters.hasFocus() && target != Section.OUTPUT)
             screen.pane.requestFocus()
         section = target
@@ -397,30 +416,39 @@ internal class EditorProblems(private val screen: EditorActivity) {
 
     private fun render(data: ProblemRows, reset: Boolean) {
         val output = section == Section.OUTPUT
-        val anchor = if (reset) scroll.remove(section) else null
-        val oldIndex = anchor?.indexIn(data.rows)
-        val focus = if (output && oldIndex == null) EditorOutput.focus(rows.items, data.rows, reset,
-            list.lastVisiblePosition >= rows.count - 1) else null
+        if (!reset) remember() else list.stopScroll()
+        val run = activeRun()
+        val ticket = ProblemRows.Submission(++submission, generation, run)
+        val next = if (run == null) data.rows else data.outputRows(rows.currentList, committedRun, run)
+        if (reset) committedGeneration = -1L
+        redrawPending = false
+        submitting = true
         revision = screen.revision
         for (choice in listOf(currentFile, wholeProject)) {
             choice.visibility = if (output) View.GONE else View.VISIBLE
             choice.isSelected = (choice === wholeProject) == projectScope
-            choice.setTextColor(screen.ideColor(if (choice.isSelected) R.color.primary else R.color.subtle))
+            choice.iconTint = android.content.res.ColorStateList.valueOf(screen.ideColor(
+                if (choice.isSelected) R.color.primary else R.color.subtle))
         }
         filterAction.visibility = if (output) View.VISIBLE else View.GONE
-        rerunAction.visibility = if (output && log.rerunPack != null && onRerun != null) View.VISIBLE else View.GONE
-        rerunAction.text = if (log.rerunPack == true) "重新打包" else "重新运行"
-        rerunAction.contentDescription = "使用当前工程和编辑内容" + rerunAction.text
-        copyAction.visibility = filterAction.visibility
-        filterAction.text = when {
+        val canRerun = output && log.rerunPack != null && onRerun != null
+        val overflow = canRerun && (view.width.takeIf { it > 0 } ?: screen.resources.displayMetrics.widthPixels) < screen.dp(360)
+        more.visibility = if (overflow) View.VISIBLE else View.GONE
+        rerunAction.visibility = if (canRerun && !overflow) View.VISIBLE else View.GONE
+        rerunAction.contentDescription = if (log.rerunPack == true) "重新打包" else "重新运行"
+        rerunAction.tooltipText = rerunAction.contentDescription
+        copyAction.visibility = if (output && !overflow) View.VISIBLE else View.GONE
+        filterAction.contentDescription = when {
             log.filter.errorsOnly && log.filter.text.isEmpty() -> "只看错误"
             log.filter.active -> "已过滤"
             else -> "过滤"
         }
+        filterAction.tooltipText = filterAction.contentDescription
         copyAction.isEnabled = data.rows.isNotEmpty()
         copyAction.alpha = if (copyAction.isEnabled) 1f else 0.45f
         copyAction.contentDescription = "复制当前输出，共 ${data.rows.size} 条"
-        summary.gravity = if (output) Gravity.START else Gravity.END
+        summary.visibility = if (output && !filtering || !output && next.isEmpty()) View.VISIBLE else View.GONE
+        summary.gravity = if (next.isEmpty()) Gravity.CENTER else Gravity.START
         summary.text = when {
             output -> data.title
             data.locations == 0 && projectScope -> "查看完整报告"
@@ -431,23 +459,28 @@ internal class EditorProblems(private val screen: EditorActivity) {
             ).joinToString("    ")
         }
         summary.setTextColor(screen.ideColor(if (data.errors > 0) R.color.error_ink else R.color.subtle))
-        rows.items = data.rows
-        rows.notifyDataSetChanged()
         // Leave room for the second diagnostic line, source and repair action on narrow screens.
-        val rowHeight = if (!output && rows.count == 1) 88 else 64
-        view.showBody(true, screen.dp(48 + rows.count.coerceIn(1, 3) * rowHeight))
-        if (oldIndex != null) {
-            list.setSelectionFromTop(oldIndex, anchor.offset)
-        } else if (focus != null) {
-            val run = log.run
-            val opened = generation
-            val label = data.rows[focus].label
-            list.post {
-                if (opened == generation && log.run == run && outputExpanded() && rows.items.getOrNull(focus)?.label == label)
-                    list.setSelection(focus)
+        val rowHeight = if (!output && next.size == 1) 88 else 64
+        view.showBody(true, screen.dp((if (output && filtering) 48 else if (output) 28 else 0) + next.size.coerceIn(1, 3) * rowHeight))
+        rows.submitList(next) {
+            if (ticket.id != submission) return@submitList
+            submitting = false
+            // The adapter can finish while hidden. Keep its run identity for the next diff,
+            // but grant no navigation or scroll authority to a dismissed panel.
+            committedRun = run
+            if (!ticket.current(submission, generation, activeRun(), view.expanded) ||
+                list.visibility != View.VISIBLE || !screen.current(revision)) return@submitList
+            committedGeneration = ticket.generation
+            val items = rows.currentList
+            if (items.isNotEmpty()) {
+                val anchor = scroll[section]?.position(items, run)
+                val initial = if (output && anchor == null)
+                    EditorOutput.focus(emptyList(), items, reset, following = true) else null
+                val (index, offset) = anchor ?: ((initial ?: 0) to 0)
+                manager.scrollToPositionWithOffset(index, offset)
             }
+            if (redrawPending) scheduleOutput()
         }
-        else if (reset) list.setSelection(0)
     }
 
     private fun toggle() {
@@ -457,18 +490,17 @@ internal class EditorProblems(private val screen: EditorActivity) {
     private fun expand(open: Boolean) {
         if (review.visibility == View.VISIBLE) review.dismiss()
         val search = section == Section.FIND
-        val debug = section == Section.DEBUG
         if (!open) {
-            generation++
             remember()
+            generation++
             if (findPanel.hasFocus() || filters.hasFocus()) screen.pane.requestFocus()
         }
-        val showList = open && !search && !debug
+        val showList = open && !search
         log.expanded = open && section == Section.OUTPUT
         val filter = showList && section == Section.OUTPUT && filtering
         findPanel.visibility = if (open && search) View.VISIBLE else View.GONE
-        debugger.visibility = if (open && debug) View.VISIBLE else View.GONE
-        metadata.visibility = if (showList && !filter) View.VISIBLE else View.GONE
+        metadata.visibility = if (showList) View.VISIBLE else View.GONE
+        if (!showList) summary.visibility = View.GONE
         filters.visibility = if (filter) View.VISIBLE else View.GONE
         list.visibility = if (showList) View.VISIBLE else View.GONE
         if (showList) {
@@ -476,8 +508,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
                 else diagnostics ?: ProblemRows("正在检查…", emptyList())
             render(data, true)
         } else {
-            if (open && debug) refreshDebug()
-            view.showBody(open, screen.dp(if (debug) 166 else searchHeight ?: 192),
+            view.showBody(open, screen.dp(searchHeight ?: 192),
                 fitForm = open && search && searchHeight != null)
         }
         arrow.rotation = if (open) 0f else 180f
@@ -499,18 +530,8 @@ internal class EditorProblems(private val screen: EditorActivity) {
         return true
     }
 
-    private fun refreshDebug() {
-        val file = screen.file
-        if (debugSource.tag == file && debugSource.text.isNotEmpty()) return
-        debugSource.tag = file
-        val supported = file?.extension == "lua"
-        debugSource.text = if (supported) file.relativeTo(screen.root).invariantSeparatorsPath
-            else "请先打开 Lua 文件"
-        debugAction.isEnabled = supported
-        plainDebug.isEnabled = supported
-    }
-
     fun clear(keepOutput: Boolean = false) {
+        if (outputExpanded()) remember()
         generation++
         onSearchSourceChanged?.invoke()
         val hadDiagnostics = diagnostics != null
@@ -520,32 +541,31 @@ internal class EditorProblems(private val screen: EditorActivity) {
         diagnostics = null
         scroll.remove(Section.ISSUES)
         if (hadDiagnostics) tabs.getValue(Section.ISSUES).refresh()
-        if (debugger.visibility == View.VISIBLE)
-            view.post { if (!screen.isDestroyed) refreshDebug() }
         if (outputExpanded()) {
             // Keep rerun, filters and copy available while editing. Replace navigable
             // rows once, not on every IME update; no old callbacks remain attached.
             revision = screen.revision
-            if (freshOutput) {
+            if (freshOutput || submitting || redrawPending) {
                 render(log.snapshot(revision), false)
-            }
+            } else committedGeneration = generation
             return
         }
         revision = -1L
-        if (rows.items.isNotEmpty()) {
-            rows.items = emptyList()
-            rows.notifyDataSetChanged()
-        }
+        submission++
+        submitting = false
+        redrawPending = false
+        rows.submitList(null)
         if (section == Section.ISSUES) hide()
     }
 
-    private inner class Rows : BaseAdapter() {
-        var items = emptyList<ProblemRows.Row>()
-        override fun getCount() = items.size
-        override fun getItem(position: Int) = items[position]
-        override fun getItemId(position: Int) = position.toLong()
-        override fun getView(position: Int, recycled: View?, parent: ViewGroup): View =
-            (recycled as? Tile ?: Tile()).apply { bind(getItem(position)) }
+    private class Holder(val tile: Tile) : RecyclerView.ViewHolder(tile)
+
+    private inner class Rows : ListAdapter<ProblemRows.Row, Holder>(object : DiffUtil.ItemCallback<ProblemRows.Row>() {
+        override fun areItemsTheSame(oldItem: ProblemRows.Row, newItem: ProblemRows.Row) = oldItem === newItem
+        override fun areContentsTheSame(oldItem: ProblemRows.Row, newItem: ProblemRows.Row) = oldItem === newItem
+    }) {
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Holder(Tile())
+        override fun onBindViewHolder(holder: Holder, position: Int) = holder.tile.bind(getItem(position))
     }
 
     private inner class Tile : LinearLayout(screen) {
@@ -553,7 +573,7 @@ internal class EditorProblems(private val screen: EditorActivity) {
         private val suggestion = screen.label("", 12, R.color.primary, true).oneLine()
         private val body = screen.label("", 14)
         private val repair = screen.textAction("修复") {
-            (this@Tile.tag as? ProblemRows.Row)?.let(::previewIssue)
+            click(this@Tile, detail = true)
         }.apply {
             textSize = 13f
             isFocusable = false
@@ -564,6 +584,9 @@ internal class EditorProblems(private val screen: EditorActivity) {
             setColorFilter(screen.ideColor(R.color.subtle))
         }
         init {
+            layoutParams = RecyclerView.LayoutParams(FILL, WRAP)
+            setOnClickListener { click(this, detail = false) }
+            setOnLongClickListener { click(this, detail = true); true }
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = screen.dp(64)
             pad(9, 7)
@@ -590,7 +613,8 @@ internal class EditorProblems(private val screen: EditorActivity) {
             source.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             suggestion.visibility = if (row.fix == null) GONE else VISIBLE
             suggestion.text = row.fix?.label.orEmpty()
-            background = if (row.error) screen.shape(R.color.error_ink, 12).apply { alpha = 20 } else null
+            val ink = screen.ideColor(if (row.error) R.color.error_ink else R.color.ink)
+            surfaceRipple(fill = if (row.error) (ink and 0xffffff) or 0x14000000 else 0, ink = ink)
             icon.visibility = if (output && !row.error) GONE else VISIBLE
             icon.setImageResource(when {
                 row.error -> R.drawable.ic_editor_close
@@ -604,8 +628,6 @@ internal class EditorProblems(private val screen: EditorActivity) {
             arrow.visibility = if (row.location != null) VISIBLE else GONE
             arrow.contentDescription = if (row.location != null) "定位源码" else null
             body.text = row.detail
-            // ListView owns both tap and long press. A tooltip on its child
-            // consumes the touch sequence before the list receives a click.
         }
     }
 }

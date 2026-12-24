@@ -2,7 +2,6 @@ package com.nekolaska.ide
 
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -89,6 +88,7 @@ internal class EditorSearch(private val screen: EditorActivity, private val host
             val disclosure = textAction("展开替换") {}.apply {
                 setOnClickListener {
                     if (composing()) return@setOnClickListener note("请先完成当前输入")
+                    form.fadeControls(replacement)
                     replacement.visibility = if (replacing) View.GONE else View.VISIBLE
                     text = if (replacing) "收起替换" else "展开替换"
                     projectAction.text = if (replacing) "工程替换" else "工程查找"
@@ -187,31 +187,24 @@ internal class EditorSearch(private val screen: EditorActivity, private val host
             control("修改查询", 82) { show(navigation) }
         })
         body.place(label(result.summary, 12, R.color.subtle).apply { pad(0, 4) })
-        val list = ListView(screen).apply {
-            divider = null
-            adapter = object : BaseAdapter() {
-                override fun getCount() = result.hits.size
-                override fun getItem(position: Int) = result.hits[position]
-                override fun getItemId(position: Int) = position.toLong()
-                override fun getView(position: Int, recycled: View?, parent: ViewGroup): View =
-                    (recycled as? TextView ?: label("").apply { minimumHeight = dp(48); pad(8, 8) }).apply {
-                        val hit = result.hits[position]
-                        tag = hit
-                        text = hit.label
-                        background = if (position == selected) shape(R.color.muted, 10) else null
-                    }
+        lateinit var rows: PanelRows<ProjectTextSearch.Hit, TextView>
+        rows = PanelRows(screen,
+            same = { a, b -> a.location.path == b.location.path && a.start == b.start },
+            create = { label("").apply {
+                minimumHeight = dp(IdeSize.TARGET)
+                gravity = Gravity.CENTER_VERTICAL
+                pad(IdeSpace.SMALL, IdeSpace.SMALL)
+            } },
+            bind = { hit ->
+                text = hit.label
+                if (hit === result.hits.getOrNull(selected)) surfaceRipple(fill = ideColor(R.color.muted))
+                else surfaceRipple()
             }
-        }
-        body.place(list, FILL, 0, 1f)
-        display(body)
-        list.setSelectionFromTop(first, top)
-        list.setOnItemClickListener { _, tile, index, _ ->
-            val hit = result.hits.getOrNull(index) ?: return@setOnItemClickListener
-            if (!ready() || tile.tag !== hit) return@setOnItemClickListener
-            if (composing()) return@setOnItemClickListener note("请先完成当前输入")
-            if (!current(id)) return@setOnItemClickListener stale()
-            val row = list.firstVisiblePosition
-            val offset = list.getChildAt(0)?.top ?: 0
+        ) { hit, index ->
+            if (!ready() || !body.isShown || result.hits.getOrNull(index) !== hit) return@PanelRows
+            if (composing()) return@PanelRows note("请先完成当前输入")
+            if (!current(id)) return@PanelRows stale()
+            val (row, offset) = rows.anchor()
             dismissKeyboard()
             operation("核对搜索结果") {
                 val latest = session.snapshot(buffer()).await()
@@ -225,6 +218,9 @@ internal class EditorSearch(private val screen: EditorActivity, private val host
                 }
             }
         }
+        body.place(rows.list, FILL, 0, 1f)
+        display(body)
+        rows.show(result.hits, first, top)
     }
 
     private fun stale() {

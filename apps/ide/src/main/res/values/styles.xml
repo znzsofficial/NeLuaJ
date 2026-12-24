@@ -16,8 +16,6 @@
         <item name="colorOnSecondary">@color/on_primary</item>
         <item name="dynamicColorThemeOverlay">@style/ThemeOverlay.Material3.DynamicColors.DayNight</item>
         <item name="android:windowBackground">?attr/colorSurfaceContainerLow</item>
-        <item name="android:statusBarColor">?attr/colorSurfaceContainerLow</item>
-        <item name="android:navigationBarColor">?attr/colorSurfaceContainerLow</item>
         <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
         <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
         <item name="android:colorAccent">?attr/colorPrimary</item>

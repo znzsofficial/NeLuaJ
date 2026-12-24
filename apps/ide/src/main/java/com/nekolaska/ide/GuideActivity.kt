@@ -67,7 +67,7 @@ class GuideActivity : AppCompatActivity() {
                 place(iconButton(R.drawable.ic_editor_close, "关闭") { finish() }, dp(48), dp(48))
             }
             setContentView(stack().apply {
-                fitsSystemWindows = true
+                fitContent(this)
                 setBackgroundColor(ideColor(R.color.paper))
                 place(header, FILL, dp(60))
                 place(web, FILL, 0, 1f)

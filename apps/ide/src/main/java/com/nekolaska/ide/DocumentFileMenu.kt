@@ -17,13 +17,11 @@ internal class DocumentFileMenu(
         screen.operation("文件操作") {
             val source = session.prepareFile(file).await()
             val choices = if (source.canMove) FileAction.values().toList() else listOf(FileAction.COPY)
-            MaterialAlertDialogBuilder(screen).setTitle(source.relative)
-                .setItems(choices.map { it.label }.toTypedArray()) { _, index ->
-                    if (!screen.ready()) return@setItems
-                    val action = choices[index]
-                    if (action == FileAction.DELETE) confirmDelete(source) else prompt(source, action)
-                }
-                .setNegativeButton(android.R.string.cancel, null).show()
+            screen.showChoiceSheet(source.relative, choices.map { it.label }) { index ->
+                if (!screen.ready()) return@showChoiceSheet
+                val action = choices[index]
+                if (action == FileAction.DELETE) confirmDelete(source) else prompt(source, action)
+            }
         }
     }
 

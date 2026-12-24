@@ -6,7 +6,7 @@
 
 ## 工程配置
 
-[新模板](../../ide/content/src/main/assets/templates/nelua/files/nelua.json.tpl)只写一份工程配置。创建预览、[工程列表](../../legacy/app/src/main/assets/mods/project/HomeProjects.lua)、检查、Builder 的 PhonePack 和 [Android 宿主](../../runtime/host/src/android/java/com/nekolaska/ui/LuaProject.java)复用 [ProjectConfig](../../runtime/host/src/android/java/com/nekolaska/config/ProjectConfig.java)。独立 APK 无需携带 IDE 或编译器。
+[新模板](../../ide/content/src/main/assets/templates/nelua/files/nelua.json.tpl)只写一份工程配置。新版[工程列表](../../apps/ide/src/main/java/com/nekolaska/ide/ProjectWorkspace.kt)、工程检查、内置 [PhonePack](../../ide/packager/src/main/java/com/nekolaska/apk/PhonePack.kt) 和 [Android 宿主](../../runtime/host/src/android/java/com/nekolaska/ui/LuaProject.java)复用 [ProjectConfig](../../runtime/host/src/android/java/com/nekolaska/config/ProjectConfig.java)。独立 APK 无需携带 IDE 或编译器。
 
 | 根目录输入 | IDE 行为 |
 | --- | --- |
@@ -14,6 +14,12 @@
 | 两份配置并存 | JSON 决定身份。详情只对比旧文件中能静态提取的应用名、包名和版本，列出差异，不合并、不改写。旧文件仍参与 Lua 模块检查 |
 | 只有 `init.lua` | 旧版保留旧入口。原生 IDE 静态检查并预览迁移，确认后创建同级副本，保留原件 |
 | JSON 损坏 | 详情显示诊断，仍可编辑源码。阻止运行和打包，禁止回退旧配置 |
+
+### 工程容量与重复构建
+
+[ApplicationModules](../../language/frontend/src/main/kotlin/com/nekolaska/language/ApplicationModules.kt) 的 128 个 Lua 模块与 [RunSnapshot](../../language/frontend/src/main/java/com/nekolaska/language/RunSnapshot.java) 的 128 份 Java 源文件分开计数；[ProjectClasses](../../core/host-contract/src/main/java/com/nekolaska/config/ProjectClasses.java) 的 256 个类描述符又是另一道检查。资源、JAR/AAR、总字节数及扫描预算分别核对。扩容先记录真实工程在哪一步被拒，再对齐输入、索引、编译、装载与导出，保留路径、解压、取消和内存保护。
+
+[运行进程](../../runtime/runner/src/main/AndroidManifest.xml) `:nelua` 与[内置打包进程](../../ide/packager/src/main/AndroidManifest.xml) `:builder` 共用编译入口，内存缓存按进程隔离。先测[单文件重跑](21-runtime-optimization.md#b5-与-l6-单文件重跑)，再判断跨进程复用是否值得实施。
 
 ### 错误定位与重试
 

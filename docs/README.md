@@ -8,8 +8,10 @@
 | --- | --- |
 | 写应用、查配置与示例 | [开发者手册](./manual/README.md) · [Agent / MCP 参考](./ai/README.md) |
 | 了解候选版本、更新日志与已知限制 | [NeLua IDE 0.1 Preview](./PREVIEW_0_1.md) |
-| 压缩后接手、核对环境与授权 | [开发交接](./HANDOFF.md) · [源码与回归用例](HANDOFF.md#本次压缩后的源码入口) · [产物与范围](language-runtime/06-validation.md#b5-前的压缩点核对) |
-| 接续 B5 多标签草稿恢复 | [开始提示词](OPENCODE.md#压缩后开始提示词) · [当前工作顺序](DEVELOPMENT_ROADMAP.md#当前工作顺序) · [A8 历史对照](language-runtime/06-validation.md#阶段-a8-materiallive) · [恢复源码与待验场景](language-runtime/14-ide-product.md#b5-多标签草稿恢复) |
+| 压缩后接手、核对环境与授权 | [开始提示词](OPENCODE.md#压缩后开始提示词) · [开发交接](./HANDOFF.md) · [本地包与 CI 范围](language-runtime/06-validation.md#当前开发检查点) |
+| 当前 B5 工程效率与 L6 | [重跑测量方案](language-runtime/21-runtime-optimization.md#b5-与-l6-单文件重跑) · [源码与回归入口](HANDOFF.md#本次压缩后的源码入口) |
+| 核对原始技术目标 | [十项对照](language-runtime/24-post-a8-plan.md#原始架构十项目标对照) · [任务取舍](DEVELOPMENT_ROADMAP.md#评审后的四项取舍) · [受控子类原型范围](language-runtime/10-host-interop.md#受控子类首个验证场景) |
+| 界面与草稿恢复 | [两轮 UI](language-runtime/14-ide-product.md#新版-ide-界面改进) · [恢复源码](language-runtime/14-ide-product.md#b5-多标签草稿恢复) · [设备重开与同文修复](language-runtime/06-validation.md#b5-设备重开与同文草稿) |
 | 核对原生页面与 Java 桥 | [返回与菜单](language-runtime/15-android-pages.md#c1-返回与宿主转发) · [外部 Activity](language-runtime/15-android-pages.md#通用外部-activity-结果) · [属性读取](language-runtime/10-host-interop.md#原生属性读取与菜单形参) · [ProbeL4](../tests/runtime/pipeline/README.md#原生列表与详情) |
 | 核对原生页面异步 | [组合等待](language-runtime/04-async.md#原生页面的-taskgather) · [超时与主动取消](language-runtime/04-async.md#整组超时与主动取消) · [ProbeL5](../tests/runtime/pipeline/README.md#原生异步函数组合) |
 | 核对 Lua 语法与类型 | [列表与字典](language-runtime/03-language.md#lua-容器标注) · [列表迭代推断](language-runtime/03-language.md#列表迭代推断) · [回调与返回元组](language-runtime/03-language.md#函数签名与返回元组) · [跨文件类型](language-runtime/03-language.md#跨文件类型) |

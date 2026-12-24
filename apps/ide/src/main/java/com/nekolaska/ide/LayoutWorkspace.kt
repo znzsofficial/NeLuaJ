@@ -1,7 +1,6 @@
 package com.nekolaska.ide
 
 import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.lifecycleScope
@@ -23,7 +22,7 @@ internal class LayoutWorkspace(
     private val resource: (String) -> Unit, private val commit: (LayoutEdits.Edit) -> Boolean
 ) {
     private val project = screen.root.path
-    private val host = requireNotNull(screen.findViewById<ViewGroup>(android.R.id.content))
+    private val host = screen.editorFrame
     private val editor = requireNotNull(host.getChildAt(0))
     private val root = screen.stack().apply {
         setBackgroundColor(screen.ideColor(R.color.base))

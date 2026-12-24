@@ -2,10 +2,12 @@
 
 **当前仅供内部试用，尚未开放公开下载。** Android 8.0 起可安装。开发者只需一个 NeLua IDE，运行和打包都在 IDE 内完成。导出的应用自带运行时，使用者无需安装 IDE 或 Builder。
 
-本页保留候选版本说明，已有安装包不会随工作区更新。开发版新增能力以实际安装的构建为准。维护者可查[分批设备覆盖与产物摘要](language-runtime/06-validation.md#b5-前的压缩点核对)。
+本页保留候选版本说明，已有安装包不会随工作区更新。开发版新增能力以实际安装的构建为准。维护者可查[分批设备覆盖与产物摘要](language-runtime/06-validation.md#当前开发检查点)。
 
 ## 后续内部开发版
 
+- 单文件编辑时隐藏标签栏，长按标题打开总览。右上角「更多操作」按文件类型提供快捷入口和分组搜索。点「保存」写入当前文件。
+- [草稿和磁盘版本](manual/phone-project.md#文件草稿与恢复)一致时，重开可保留原标签及有效选区。发生冲突可保留编辑或另存。
 - 原生页面支持[控件属性与事件](manual/language.md#原生控件的属性与事件)、[返回拦截](manual/language.md#原生页面的系统返回)、[菜单](manual/language.md#原生页面的选项菜单)和[外部 Activity 结果](manual/language.md#原生页面的外部-activity-结果)。
 - 多个 Lua 异步函数可用 [Task.gather](manual/language.md#原生页面同时等待多个异步函数) 同时等待，保留每项的返回值。普通监听器可[启动和取消组合](manual/language.md#用普通监听器启动和取消组合)。`Task.all` 仍用于组合宿主请求。
 - 调试脚本见[调试工作台](manual/phone-project.md#调试当前脚本和工程模块)。外部工具修改工程后，重开时请核对[草稿和磁盘版本](manual/phone-project.md#文件草稿与恢复)。源码 ZIP 不含 IDE 私有草稿，移机前先保存。

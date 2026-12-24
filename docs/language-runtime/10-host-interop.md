@@ -68,7 +68,15 @@ Java 重载匹配对 Lua 函数优先选择可代理的单抽象方法接口，�
 
 [C1 返回](15-android-pages.md#注册与消费)和[菜单](15-android-pages.md#菜单与工具栏事件)同步分派。[PageController.onActivityResult](../../runtime/host/src/android/java/com/nekolaska/ui/PageController.java) 按类型与请求码区分[外部 Activity](15-android-pages.md#通用外部-activity-结果)、导出、文档选择和工程子页。权限结果走 `onRequestPermissionsResult`。这些请求共用页面结果槽，组合等待不会增加槽位。
 
-以下是类重写的早期候选方案。接口代理和工程 Java 类已可用；Lua 生成子类的语法和实现仍未交付。
+### 受控子类首个验证场景
+
+**B5 重跑测量之后的原型，尚未交付。** 目标是在可信原生页用 Lua 定义一个自绘 View，用一次点击更新画面，离开后释放回调。先以等价工程 Java 类作行为对照。`override`、`super` 只是讨论用语，暂不冻结新语法或扩展到任意继承。
+
+1. 在构建期确定可访问父类、构造器、一个可重写实例方法和明确的父类调用目标。先验证描述符、生成类名、DEX 归属、重复类与类加载器边界。元数据保留 SDK、Runtime、工程依赖来源，IDE 分析不执行用户代码。
+2. 比较构造时机、父方法调用次数、同步回调、异常定位、页面销毁和重建。拒绝非法覆写、挂起式同步回调和未受支持的签名；缺少生成能力时给出明确诊断。保留原生页面 VM 语义及权限隔离。
+3. 用同一工程检查内置与独立应用，明确哪些构建路径需要 D8。验证通过后再评估列表 Adapter 的抽象方法集、复用和解绑。若成本或兼容性不合适，保留工程 Java 对照并记录阻塞点，不推迟 C2/C3。
+
+[JavaCallRules.Owner](../../core/host-contract/src/main/java/com/nekolaska/rules/JavaCallRules.java) 的六个 JDK 类型限定受守卫直调；动态桥、编辑器候选和可继承父类各有适用范围。保留按实参值选择重载的语义。下面是早期迁移样本和扩展条件。
 
 1. 统一构造器、字段和方法候选的可见性、参数数量、数值转换及精确签名规则。IDE 静态分析共享判定规则，禁止执行工程代码。同步补齐数组、集合、对象身份和类加载器隔离测试。
 2. 以 [ChatUI](../../legacy/app/src/main/assets/mods/agent/ChatUI.lua) 的滚动监听器与 [LayoutEditSession](../../legacy/app/src/main/assets/activities/layouthelper/LayoutEditSession.lua) 的 FrameLayout 为迁移样本。检查父构造器、重载、抽象方法完整性、返回值和父类调用。拒绝 final 类以及 final、private、static 方法重写。

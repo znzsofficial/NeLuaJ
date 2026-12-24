@@ -19,11 +19,14 @@ import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textview.MaterialTextView
 import github.znzsofficial.neluaj.R
+import kotlin.math.ceil
+
+private fun TextView.textWidth(value: String) = ceil(paint.measureText(value)).toInt()
 
 internal fun Context.settingsCard(content: View) = MaterialCardView(this).apply {
     setCardBackgroundColor(ideColor(R.color.paper))
     cardElevation = 0f
-    radius = dp(11).toFloat()
+    radius = dp(IdeSize.CARD).toFloat()
     strokeWidth = dp(1)
     setStrokeColor(ideColor(R.color.line))
     clipToOutline = true
@@ -37,8 +40,6 @@ internal class SettingsControls(
     private val changed: (EditorOption, Int) -> Unit = { _, _ -> }
 ) {
     private val refresh = mutableListOf<() -> Unit>()
-    private val scale = ui.resources.configuration.fontScale.coerceAtLeast(1f)
-    private val available = ui.resources.configuration.screenWidthDp - if (dialog) 120 else 58
 
     fun update() = refresh.forEach { it() }
 
@@ -110,23 +111,47 @@ internal class SettingsControls(
         }).apply { setCardBackgroundColor(colors.paper) }
     }
 
-    private fun controlRow(title: String, icon: Int, control: View, desired: Int) = with(ui) {
-        val minimumLabel = title.length * 15 * scale
-        val vertical = available < desired + minimumLabel + 10
-        val showIcon = vertical || available >= desired + minimumLabel + 40
-        stack(!vertical).apply {
-            pad(12, 2)
-            place(stack(true).apply {
-                minimumHeight = dp(if (vertical) 36 else 50)
-                if (showIcon) place(ImageView(context).apply {
-                    setImageResource(icon)
-                    imageTintList = ColorStateList.valueOf(ideColor(R.color.subtle))
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }, dp(20), dp(20))
-                place(label(title, 15).apply { setPaddingRelative(if (showIcon) dp(10) else 0, 0, dp(8), 0) }, 0, WRAP, 1f)
-            }, if (vertical) FILL else 0, WRAP, if (vertical) 0f else 1f)
-            if (vertical && desired > available) place(HorizontalScrollView(context).apply { addView(control, dp(desired), WRAP) })
-            else place(control, if (vertical) FILL else dp(desired))
+    private fun controlRow(title: String, icon: Int, control: View): View = with(ui) {
+        val caption = label(title, 15).apply { setPaddingRelative(dp(10), 0, dp(8), 0) }
+        val heading = stack(true).apply {
+            place(ImageView(context).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(ideColor(R.color.subtle))
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, dp(20), dp(20))
+            place(caption, 0, WRAP, 1f)
+        }
+        val required = control.minimumWidth
+        val labelWidth = dp(20) + caption.paddingLeft + caption.paddingRight + caption.textWidth(title)
+        // HorizontalScrollView measures its direct child with unbounded width. Give
+        // weighted segments a bounded parent so the material button minima don't clip them.
+        val holder = FrameLayout(ui).apply { addView(control, FILL, WRAP) }
+        val viewport = HorizontalScrollView(ui).apply {
+            isFillViewport = true
+            addView(holder, WRAP, WRAP)
+        }
+        object : LinearLayout(ui) {
+            init {
+                pad(if (dialog) 8 else 12, 2)
+                gravity = Gravity.CENTER_VERTICAL
+                place(heading)
+                place(viewport)
+            }
+
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val available = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                val stacked = available < labelWidth + required
+                orientation = if (stacked) VERTICAL else HORIZONTAL
+                val minHeading = ui.dp(if (stacked) 36 else 50)
+                if (heading.minimumHeight != minHeading) heading.minimumHeight = minHeading
+                (heading.layoutParams as LinearLayout.LayoutParams).apply {
+                    width = if (stacked) FILL else 0
+                    weight = if (stacked) 0f else 1f
+                }
+                viewport.layoutParams.width = if (stacked) FILL else required
+                control.layoutParams.width = if (stacked) maxOf(available, required) else required
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
         }
     }
 
@@ -139,6 +164,7 @@ internal class SettingsControls(
             val fill = ColorStateList(states, intArrayOf(ideColor(R.color.primary), ideColor(R.color.paper)))
             val ink = ColorStateList(states, intArrayOf(ideColor(R.color.on_primary), ideColor(R.color.ink)))
             val ids = IntArray(choices.size) { View.generateViewId() }
+            var cellWidth = dp(48)
             for ((index, name) in choices.withIndex()) {
                 val button = MaterialButton(context, null, MaterialR.attr.materialButtonOutlinedStyle).apply {
                     id = ids[index]
@@ -153,8 +179,10 @@ internal class SettingsControls(
                     contentDescription = "$title $name"
                     setOnClickListener { choose(index, it) }
                 }
+                cellWidth = maxOf(cellWidth, button.textWidth(name) + dp(12))
                 addView(button, LinearLayout.LayoutParams(0, WRAP, 1f))
             }
+            minimumWidth = cellWidth * choices.size
             // Clicks are the only source of writes. Restoring a draft only updates checked state.
             bind { check(ids[selected()]) }
         }
@@ -165,7 +193,7 @@ internal class SettingsControls(
         val control = segments("显示模式", modes.map { it.label }, { modes.indexOf(IdeTheme.mode(owner)) }) { i, _ ->
             IdeTheme.setMode(owner, modes[i])
         }
-        return controlRow("显示模式", R.drawable.ic_pref_sun, control, (174 * scale).toInt())
+        return controlRow("显示模式", R.drawable.ic_pref_sun, control)
     }
 
     fun palettes(owner: AppCompatActivity) = with(ui) {
@@ -178,7 +206,7 @@ internal class SettingsControls(
                 isSelected = theme == current
                 contentDescription = "主题色 ${theme.label}"
                 tooltipText = theme.label
-                ripple()
+                surfaceRipple(IdeSize.SHEET, ink = color)
                 isFocusable = true
                 setOnClickListener { IdeTheme.setPalette(owner, theme) }
                 addView(ImageView(context).apply {
@@ -192,7 +220,8 @@ internal class SettingsControls(
                 }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
             }, 0, dp(48), 1f)
         }
-        controlRow("主题色", R.drawable.ic_pref_theme, colors, 48 * themes.size)
+        colors.minimumWidth = dp(48) * themes.size
+        controlRow("主题色", R.drawable.ic_pref_theme, colors)
     }
 
     private fun stepper(option: EditorOption) = with(ui) {
@@ -215,6 +244,7 @@ internal class SettingsControls(
             bind { isEnabled = draft.adjacent(option, direction) != null }
         }
         stack(true).apply {
+            minimumWidth = dp(48) * 2 + option.choices.maxOf { display.textWidth(option.title(it)) } + dp(24)
             place(step(-1), dp(48))
             place(display, 0, WRAP, 1f)
             place(step(1), dp(48))
@@ -255,13 +285,13 @@ internal class SettingsControls(
                 more.text = if (draft[option] in common) "⋯" else "${draft[option]}⌄"
                 more.contentDescription = "更多 Tab 宽度，当前 ${option.title(draft[option])}"
             }
-            return@with controlRow(option.label, icon, control, 192)
+            return@with controlRow(option.label, icon, control)
         }
         if (option == EditorOption.ADVICE) {
             val control = segments(option.label, option.choices.map(option::title),
                 { option.choices.indexOf(draft[option]) }) { index, _ -> select(option, option.choices[index]) }
-            return@with controlRow(option.label, icon, control, (246 * scale).toInt())
+            return@with controlRow(option.label, icon, control)
         }
-        controlRow(option.label, icon, stepper(option), 96 + (82 * scale).toInt())
+        controlRow(option.label, icon, stepper(option))
     }
 }

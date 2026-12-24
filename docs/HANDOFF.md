@@ -2,13 +2,26 @@
 
 ## 压缩后先读
 
-**2026-12-24 · 压缩后从 B5 开始。** 当前是 NeLua 0.1 Preview 内部开发，公开发行暂停。先核对[两仓与工作区](#先打开正确的目录)，再看[当前工作顺序](DEVELOPMENT_ROADMAP.md#当前工作顺序)和[本批源码与反例](#本次压缩后的源码入口)。默认入口为 `apps/ide`（`:native-ide`），`legacy/app` 和同级 Builder 仅供对照。
+**2026-12-24 · 下一件事：B5 工程效率与 L6 单文件重跑测量。** [两仓现状](#先打开正确的目录) → [正式排期](DEVELOPMENT_ROADMAP.md#当前工作顺序) → [产物与边界](language-runtime/06-validation.md#当前开发检查点) → [首轮对照](language-runtime/21-runtime-optimization.md#b5-与-l6-单文件重跑)。本次压缩只整理文档，未采集重跑数据。先测非当前 Lua 草稿改一行后多久能操作页面，不先实现跨进程缓存或修改选编策略。
 
-**下一件事：核对外部改写后哪个标签没有恢复，正文能否找回。** [A8 原始记录](language-runtime/06-validation.md#阶段-a8-materiallive)包含一次 16 → 15 → 16 的变化。补开后再次重启仍有 16 项。尚未证实丢稿。B5 仅整理了[恢复路径和待验场景](language-runtime/14-ide-product.md#b5-多标签草稿恢复)，未修改实现或新增行为验收。
+**开发基线。** 主仓 `ff8d1ecc` 的两条 native CI 均因旧提示文案断言失败。`bfdd52fd` 改为检查 `TaskApi.LAUNCH_CALLBACK.detail` 前缀并单验不可选中，允许追加工程说明。[Android CI 51535470431](https://github.com/znzsofficial/NeLuaJ/actions/runs/51535470431) 的 language、VM、hybrid 及两档模板与 APK 审计通过，Legacy 按条件跳过。Builder `6470bda`。以上均已推送，接手时重新核对。UI 对照另留设备画面。
 
-**压缩前已整理文档和离线帮助。** 已复核两仓及[最新压缩点证据](language-runtime/06-validation.md#b5-前的压缩点核对)。L5 第二批 IDE Debug 已含当时的组合超时和取消，未包含本次更新的手册。本次没有构建 APK、执行应用测试或启动模拟器。不要重复验收 L1–L5 或重跑旧发行流程。
+**B5 第一批完成，[设备与回归记录](language-runtime/06-validation.md#b5-设备重开与同文草稿)。** 复现 A8 的 16 → 15 → 16，跳过失配的干净项。另修复了磁盘与草稿相同时标签误跳过的问题。下一步接续 B5 工程效率，优先量测同一工程单文件修改到再次运行的分段耗时和复用边界。
+
+**接续边界。** [两轮 UI](language-runtime/14-ide-product.md#新版-ide-界面改进)和 B5 首批已在本地合稿，手册与离线帮助已同步。复测按[新菜单路径](manual/phone-project.md#文件草稿与恢复)定位；旧脚本依赖常驻底板、顶栏保存或「+」时须先修订副本。保留 [PRODUCT.md](../PRODUCT.md) 的交互约束。按[原始架构十项对照](language-runtime/24-post-a8-plan.md#原始架构十项目标对照)跟进未完成项。已验阶段按需补测，暂不重做 UI 或发行收尾。
 
 ### 本次压缩后的源码入口
+
+**测量后的下一项：[B5 离线手册正文全原生化](language-runtime/14-ide-product.md#离线手册原生正文)。** 当前六本手册的目录与导航已原生化，正文仍依赖随包 HTML 和 WebView。保留 Markdown 源稿；完成正文、旧锚点及离线生成校验迁移后再推进受控 View 原型。
+
+| 单文件重跑 | 先看代码 | 要回答的问题 |
+| --- | --- | --- |
+| 草稿和输入 | [EditorCommands.launch](../apps/ide/src/main/java/com/nekolaska/ide/EditorCommands.kt) → [EditorSession.snapshot](../apps/ide/src/main/java/com/nekolaska/ide/EditorSession.kt) → [NeLuaRun.prepareDirect](../ide/editor/src/android/java/com/nekolaska/editor/NeLuaRun.kt) → [NeLuaProject](../ide/editor/src/main/java/com/nekolaska/editor/NeLuaProject.kt) | 当前缓冲和另一个标签未保存的正文是否进入同一快照？记录输入、确认、取消与交接边界 |
+| 运行与导出 | [RunSnapshot](../language/frontend/src/main/java/com/nekolaska/language/RunSnapshot.java) → [RunPage](../runtime/runner-shared/src/main/java/com/nekolaska/runner/RunPage.java) 的 `compileLinked` / [PhonePack](../ide/packager/src/main/java/com/nekolaska/apk/PhonePack.kt) 的 `compileExport` → [PhoneBuild](../compiler/android/src/main/java/com/nekolaska/compiler/PhoneBuild.java) | 记录 `:nelua` 与 `:builder` 的进程身份、资源处理与[用户代码摘要](../compiler/android/src/main/java/com/nekolaska/compiler/UserCodeDigest.java)。同一 APK 内的两个进程各有内存缓存 |
+| 编译复用 | [BuildReport](../compiler/android/src/main/java/com/nekolaska/compiler/BuildReport.java)、[PhoneBundle](../compiler/phone/src/main/java/com/nekolaska/language/PhoneBundle.java)、[VmChunkCache](../compiler/phone/src/main/java/com/nekolaska/language/VmChunkCache.java)、[MixedPack](../compiler/jvm/src/dex/java/com/nekolaska/compiler/MixedPack.java)、[DexImageCache](../compiler/jvm/src/main/java/com/nekolaska/compiler/DexImageCache.java) | 区分省发射、省绑定、整份 D8 命中和仍要执行的工作。先读报告，再补缺少的时间点 |
+| 反例与测量 | [VmChunkCacheTest](../compiler/vm/src/test/java/com/nekolaska/language/VmChunkCacheTest.java)、[DexImageCacheTest](../compiler/vm/src/test/java/com/nekolaska/compiler/DexImageCacheTest.java)、[PhoneBuildTest](../compiler/android/src/test/java/com/nekolaska/compiler/PhoneBuildTest.java)、[旧 VM 探针](../tests/runtime/art/VM.md) | 先做同包无改动对照，再核对单模块草稿、撤销、仅资源变化和依赖删除。把编译报告与首次交互分开记录 |
+
+### 多标签恢复回归入口
 
 按工程身份和相对路径对照，保存首次重开前的工程与私有状态副本。重开会更新导航记录。复用测试目录时另起子目录，不覆盖 A8 证据。
 
@@ -54,7 +67,7 @@
 | L3 数值与调用 | [LeafShape](../compiler/application/src/main/kotlin/com/nekolaska/compiler/LeafShape.kt)、[PrimitiveLeaf](../compiler/jvm/src/main/java/com/nekolaska/compiler/PrimitiveLeaf.java)、[NumericReduction](../compiler/jvm/src/main/java/com/nekolaska/compiler/NumericReduction.java) | `NumericHintTest`、`MixedNumericLeafTest`、`FloatingReductionTest`、`LoopInvariantReductionTest`。常量样例反序 p95 回升留 L6 真机复核 |
 | L4 原生调用 | [JavaCallPlan](../compiler/jvm/src/main/java/com/nekolaska/compiler/JavaCallPlan.java)、[JavaCallRules](../core/host-contract/src/main/java/com/nekolaska/rules/JavaCallRules.java)、[JavaObject](../runtime/core/src/main/java/org/luajvm/bind/JavaObject.java)、[CompiledJavaCall](../runtime/core/src/main/java/org/luajvm/bind/CompiledJavaCall.java) | [CompiledJavaCallTest](../compiler/vm/src/test/java/com/nekolaska/compiler/CompiledJavaCallTest.java)、[宿主调用边界](language-runtime/10-host-interop.md)。先看原生页面实际走的 VM 路径 |
 
-本轮模拟器已停止。已验范围和未覆盖项查[最近验证记录](language-runtime/06-validation.md#l5-整组超时与主动取消)。直接 VM 的 `repeat` 条件必须在 `OP_CLOSE` 前分支，以免清理调用改写判断结果。恢复开发后可拆分独立改动，合稿后由主会话串行构建和设备验证。
+模拟器已停止。已验范围和未覆盖项查[当前开发检查点](language-runtime/06-validation.md#当前开发检查点)。直接 VM 的 `repeat` 条件必须在 `OP_CLOSE` 前分支，以免清理调用改写判断结果。恢复开发后可拆分独立改动，合稿后由主会话串行构建和设备验证。
 
 ### 已完成阶段与暂缓事项
 
@@ -80,7 +93,7 @@
 2. [路线图](DEVELOPMENT_ROADMAP.md#压缩后从这里开始)负责排期。历史 OpenChamber 计划 `b0470e8a-376c-4445-ac25-0893e17b063c` 和 C3 待办 `49fa173f-ff5a-4031-bdfd-5d3606b157e7` 仅作参考，无需恢复旧会话。旧工程只处理获授权的源码副本。
 3. [验证索引](language-runtime/06-validation.md#验证索引)记录开发包路径、摘要、设备与覆盖范围。交互细节见 [B2 操作对照](language-runtime/design/b2.md#合稿后的六条路径)。复用已有证据，独立修改合稿后串行验证受影响场景。用户取消的旧联建不重启。
 
-正式打包由用户完成。用户单独授权本次 B5 前的开发检查点，后续提交推送仍按用户明确通知处理。改版本、正式签名和发布另需授权。候选要求见[发行清单](language-runtime/07-preview.md#发布前仍需闭环)。
+正式打包由用户完成。此前开发检查点和 CI 修复已获授权并完成；后续提交与推送等用户新的明确通知。改版本、正式签名和发布另需授权。候选要求见[发行清单](language-runtime/07-preview.md#发布前仍需闭环)。
 
 **B5 前开发检查点。** 主仓和同级 Builder 分别提交到各自的 `main`。接手时核对实际 HEAD 与远端，已有检查点不重复提交。主仓推送会触发 [Android CI](../.github/workflows/android.yml)，以实际工作流结果为准。本批不创建版本标签。新版完成后再做 [JitPack 运行时与编译器依赖](language-runtime/09-project-build.md#新版完成后的-jitpack-库发布)，本轮未配置发布任务。
 
@@ -89,6 +102,10 @@
 函数级 AOT、基本类型特化和受守卫的静态直调已接入。Java 开发构建已接通 java/ 快照、草稿、ECJ、统一 D8 和按清单授权的会话类加载。见[编译契约](language-runtime/16-execution.md#java-源码接入边界)。混合 IDE 内置 ECJ 和 tools/java-platform 的基础声明，不再向设备复制 SDK。离线构建使用 D:/NeLuaJ-Test/java-probe/ecj.jar。页面与 Worker 支持 JSON 和 string.pack/unpack/packsize，页面另有文本另存。验证 Java 声明时设置 ORG_GRADLE_PROJECT_neluaCheckAndroid 指向 SDK 37.2 的 android.jar，见[声明核对](../tools/java-platform/README.md#声明核对)。
 
 ## 先打开正确的目录
+
+两轮 UI 与 B5 检查点前，主仓 `main` 为 `bfdd52fdd9f77a241a97e85f64fe1059f6734e80`，91 个已跟踪修改、5 个未跟踪文件。Builder `main` 为 `6470bda0233879d55fd803471c847892d62850d8`，工作区干净。两仓各一个工作树，暂存区与 stash 均空，本地 `HEAD...origin/main` 均为 `0 0`。这是本地跟踪引用；接手须重新核对，文档修订也会改变计数。
+
+**UI 与 B5 开发检查点。** 用户单独授权将本批 105 个修改和 5 个新文件提交并推送到主仓 `main`。以实际 HEAD 与对应 CI 核对结果。新增文件为 [ChoiceSheet](../apps/ide/src/main/java/com/nekolaska/ide/ChoiceSheet.kt)、[IdeWindow](../apps/ide/src/main/java/com/nekolaska/ide/IdeWindow.kt)、[PanelRows](../apps/ide/src/main/java/com/nekolaska/ide/PanelRows.kt)、[ic_filter_output](../apps/ide/src/main/res/drawable/ic_filter_output.xml)、[FullDeckRecoveryTest](../apps/ide/src/test/java/com/nekolaska/ide/FullDeckRecoveryTest.kt)。接手时保留此后的工作区修改。后续提交推送仍需新授权。
 
 直接打开现有 `C:\Users\NekoLaska\AndroidStudioProjects\NeLuaJ+`。下表保留本次阶段提交之前的工作区盘点，用于追溯迁移规模。接手时以两仓实际 HEAD 和 `git status --porcelain=v1 -uall` 为准，本机外部工具与验收记录不随 Git 分发。
 
@@ -133,7 +150,7 @@ git -C ../NeLuaJ+Builder worktree list
 - SDK 位于 D:/Programs/AndroidSDK。保留本地 SDK 和 Gradle 缓存，离线命令依赖已缓存的构建输入。
 - Android 16 AVD 根目录为 D:/NeLuaJ-Test/neluaj-ui-avd-android16-20261221，Android 14 为 D:/NeLuaJ-Test/neluaj-ui-avd-20261207。两者同名 NeLuaJ_UI，指定 ANDROID_AVD_HOME 后串行只读启动，隐藏界面和控制台。复用 D 盘镜像，不向 Temp 下载镜像。独立 ADB 端口 5068、模拟器端口 5576。暂停 API 26，冲突测试前留快照。
 - 证据根 `D:/NeLuaJ-Test/preview-1218/`。L4 首批：`stageA-l4bridge.log`、`stageA-l4merged.log`、`l4-bridge-cost.xml` 和 `auto-aot/l4-19c594df-89a2-4ae6-bfee-1503a6ceb753/`。本机 `l4bridge.ps1` 调用 `auto-aot/l4bridge.py`，只覆盖内置 Lite 纯 VM。旧脚本假定列表与详情同屏；现有 ProbeL4 已增加页面状态与工具栏，不可直接照搬操作。
-- B5 先看[历史 XML 与夹具差异](language-runtime/06-validation.md#阶段-a8-materiallive)。可复用 `auto-aot/a8rest.py` 的目录结构，但先修正副本中的导入顺序和新版 APK 路径，另存脚本与证据。`structure-run.ps1` 会按首参数写入 `stageA-<名称>.log`，须用新名称。最近运行时证据查[压缩点对照](language-runtime/06-validation.md#b5-前的压缩点核对)。
+- 复查早期标签差异才看[历史 XML 与夹具差异](language-runtime/06-validation.md#阶段-a8-materiallive)。可复用 `auto-aot/a8rest.py` 的目录结构，但先修正副本中的导入顺序和新版 APK 路径，另存脚本与证据。`structure-run.ps1` 会按首参数写入 `stageA-<名称>.log`，须用新名称。最新产物查[当前开发检查点](language-runtime/06-validation.md#当前开发检查点)。
 - 三批架构证据依次见[容量与分配](language-runtime/06-validation.md#前端分析与兼容输出)、[类型与绑定](language-runtime/06-validation.md#结构化类型与绑定-ir)、[Class 与 DEX](language-runtime/06-validation.md#jvm-调用计划与发射)。
 - L3 传参：`stageA-l3weight.log`、`stageA-l3weightcheck.log`、`l3weight-212049/`、`auto-aot/l3weight-214017/`；浮点循环：`stageA-l3fold.log`、`stageA-l3foldide.log`、`l3fold-2051/`、`auto-aot/l3fold-211335/`；混合签名：`stageA-l3numeric.log`、`stageA-l3verify.log`、`l3mixed-jvm.xml`、`l3art-205051/`。上述 L3 包属于历史对照；本机 Debug 路径会被后续构建改写。
 - 跨文件类型与同步异常：`stageA-l1import.log`、`stageA-l1importide.log`、`stageA-l2try.log`、`stageA-l12roots.log`、`stageA-l12tryide.log`、`auto-aot/l12try-202505/`；函数与清理：`stageA-l12merge.log`、`stageA-l12final.log`、`stageA-l12close.log` 和 `auto-aot/l12-194511/`；L1 容器：`auto-aot/l1-185355/`；J 与循环：`auto-aot/jl-182130/`、`auto-aot/jl-182432/`。
@@ -141,7 +158,7 @@ git -C ../NeLuaJ+Builder worktree list
 
 ## 按需验证
 
-从主仓根目录执行。按改动选择其中一组。B5 可先用 `:workspace-core:test` 过滤 `*EditorDocumentsTest`、`*DraftJournalTest`，或 `:native-ide:testDebugUnitTest` 过滤 `*DeckHistoryTest`、`*DocumentDeckTest`。涉及文本缓存再加 `*DocumentContentsTest`。不要把下方完整候选命令当作接手前置步骤。
+从主仓根目录执行。按改动选择其中一组。B5 重跑测量先按需核对 `:compiler:test` 的 `*VmChunkCacheTest`、`*DexImageCacheTest` 和 `:phone-build:test` 的 `*PhoneBuildTest`。只有改动恢复路径才用 `:workspace-core:test` 过滤 `*EditorDocumentsTest`、`*DraftJournalTest`，或 `:native-ide:testDebugUnitTest` 过滤 `*FullDeckRecoveryTest`、`*DeckHistoryTest`、`*DocumentDeckTest`。涉及文本缓存再加 `*DocumentContentsTest`。不要把下方完整候选命令当作接手前置步骤。
 
 ```powershell
 $jdk = Get-ChildItem 'C:/Program Files/Microsoft' -Directory -Filter 'jdk-21.*-hotspot' | Where-Object { (Test-Path "$($_.FullName)/lib/jvm.cfg") -and (Test-Path "$($_.FullName)/bin/javac.exe") } | Sort-Object { [version]($_.Name -replace '^jdk-|-hotspot$','') } -Descending | Select-Object -First 1

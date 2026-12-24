@@ -168,13 +168,14 @@ internal class ProjectStartForm(private val owner: AppCompatActivity, private va
     private fun creationPage(scroll: ScrollView): android.app.Dialog = with(owner) {
         val page = android.app.Dialog(owner, R.style.ProjectCreationPage)
         page.setContentView(stack().apply {
+            page.window?.fitContent(this)
             setBackgroundColor(ideColor(R.color.base))
             place(stack(true).apply {
                 pad(6, 4)
                 val back = iconButton(R.drawable.ic_back, "取消新建") { page.cancel() }
                 inputs.add(back)
                 place(back, dp(48), dp(48))
-                place(label("新建工程", 21, bold = true).oneLine(), 0, WRAP, 1f)
+                place(label("新建工程", IdeSize.HEADING, bold = true).oneLine(), 0, WRAP, 1f)
             })
             place(scroll, FILL, 0, 1f)
             place(stack().apply {

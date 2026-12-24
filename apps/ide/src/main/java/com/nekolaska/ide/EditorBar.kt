@@ -17,7 +17,7 @@ internal class EditorBar(private val owner: EditorActivity) {
         FIND("查找与替换"), OUTLINE("文件大纲"), DEFINITION("跳到定义"), REFERENCES("查找引用"), RETURN("返回原位置"),
         PREVIEW("预览布局"), LAYOUT("布局助手"), CONFIG("工程设置"), JSON_TREE("JSON 树编辑"), COPY("另存为"), RELOAD("重新读取"),
         HISTORY("本地历史与差异"), REDIRECT("重定向模块引用"), IMPORT("导入光标处的类"), DEPENDENCIES("工程依赖"),
-        DEBUG("调试当前脚本"), RESOURCES("工程资源"), RENAME_EXPORT("重命名导出成员"),
+        DEBUG("调试当前脚本"), DEBUG_PLAIN("标准 Lua 调试"), RESOURCES("工程资源"), RENAME_EXPORT("重命名导出成员"),
         PREFERENCES("编辑器设置"), HELP("开发参考"), SYMBOL_HELP("光标处帮助"), API("查 API"), OUTPUT("运行和打包输出")
     }
 
@@ -31,6 +31,9 @@ internal class EditorBar(private val owner: EditorActivity) {
     private var keyboard = false
     private var symbolsSelected = false
     private var dirty = false
+    private var lookup = false
+    private var tabCount = 0
+    private var conflict = false
     private val symbolBar = HorizontalScrollView(owner).apply {
         isHorizontalScrollBarEnabled = false
     }
@@ -42,72 +45,57 @@ internal class EditorBar(private val owner: EditorActivity) {
     private val find = owner.iconButton(R.drawable.ic_search, Action.FIND.label) { owner.execute(Action.FIND) }
     private val accessory = owner.stack(true).apply {
         setBackgroundColor(owner.ideColor(R.color.base))
-        pad(4, 0)
+        pad(IdeSpace.TIGHT, 0)
         place(switch, owner.dp(48), owner.dp(48))
+        place(contextStrip.api, owner.dp(contextStrip.apiWidth), owner.dp(48))
         place(tools, 0, WRAP, 1f)
         place(symbolBar, 0, WRAP, 1f)
         place(find, owner.dp(48), owner.dp(48))
+        place(contextStrip.problems, owner.dp(48), owner.dp(48))
+        place(contextStrip.location, owner.dp(48), owner.dp(48))
     }
     private var actions = EditorActions(0, false, false)
-    val messageAnchor: View? get() = listOf(contextStrip.status, accessory).firstOrNull { it.isShown }
+    val messageAnchor: View? get() = accessory.takeIf { it.isShown }
     private var shownFile: java.io.File? = null
-    private data class Toolbar(val slots: Int, val undo: Boolean, val symbols: Boolean)
+    private data class Toolbar(val slots: Int, val undo: Boolean, val symbols: Boolean, val find: Boolean)
     private var shownPlan: Toolbar? = null
     private val settings = EditorSettings(owner)
-    private val title = owner.label(owner.projectTitle, 17, bold = true).oneLine()
-    private val api = owner.textAction(Action.API.label) { owner.execute(Action.API) }.apply {
-        visibility = View.GONE
-        setSingleLine()
-    }
-    private val location = owner.label("", 12, R.color.subtle).oneLine().apply {
-        ellipsize = android.text.TextUtils.TruncateAt.END
-    }
-    private val fileHeading = owner.stack().apply {
-        minimumHeight = owner.dp(48)
+    private val title = owner.label(owner.projectTitle, 16, bold = true).oneLine().apply {
+        ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         gravity = Gravity.CENTER_VERTICAL
-        ripple()
-        tooltipText = Action.FILES.label
-        place(this@EditorBar.title)
-        place(location)
+        surfaceRipple()
         setOnClickListener { owner.execute(Action.FILES) }
+        setOnLongClickListener { tabStrip.showOverview(); true }
     }
-    // The workspace resolves /data/user/0 to /data/data before opening a project.
-    private val locationRoot = try {
-        if (owner.root.canonicalFile.toPath().startsWith(owner.filesDir.canonicalFile.toPath()))
-            "本机工程" else "共享工程"
-    } catch (_: java.io.IOException) { "工程" }
-    private var folder = locationRoot
     val progress = owner.busyIndicator(2)
 
     private fun LinearLayout.icon(drawable: Int, action: Action) {
         val run = action == Action.RUN
         val button = owner.iconButton(drawable, action.label,
             if (run) R.color.on_primary else R.color.ink, filled = run) { owner.execute(action) }
-        if (run) button.cornerRadius = owner.dp(13)
+        if (run) button.cornerRadius = owner.dp(12)
         place(button, owner.dp(48), owner.dp(48))
     }
 
     val content = with(owner) {
-        val top = stack(true).apply {
+        val topRow = stack(true).apply {
             setBackgroundColor(ideColor(R.color.paper))
-            pad(4, 4)
+            pad(IdeSpace.TIGHT, IdeSpace.TIGHT)
             icon(R.drawable.ic_folder, Action.FILES)
-            place(fileHeading, 0, WRAP, 1f)
-            place(api, dp(88), WRAP)
+            place(this@EditorBar.title, 0, dp(48), 1f)
             place(undo, dp(48), dp(48))
-            icon(R.drawable.ic_save, Action.SAVE)
             icon(R.drawable.ic_play, Action.RUN)
             val overflow = iconButton(R.drawable.ic_more, "更多操作") {
-                val hiddenTabs = tabStrip.view.visibility != View.VISIBLE && owner.session.tabs.size > 1
+                val hiddenTabs = tabStrip.view.visibility != View.VISIBLE && tabCount > 0
                 EditorMenu(owner, actions).show(if (hiddenTabs) tabStrip::showOverview else null)
             }
             place(overflow, dp(48), dp(48))
         }
         val symbols = stack(true).apply {
-            place(label("补全", 13, R.color.primary, true).apply {
+            place(label("补全", 14, R.color.primary, true).apply {
                 gravity = Gravity.CENTER
                 tooltipText = "显示代码提示（Ctrl+Space）"
-                ripple()
+                surfaceRipple(ink = owner.ideColor(R.color.primary))
                 setOnClickListener {
                     val file = owner.file
                     if (file?.extension !in listOf("lua", "xml") && file != owner.root.resolve("nelua.json"))
@@ -123,7 +111,7 @@ internal class EditorBar(private val owner: EditorActivity) {
                 gravity = Gravity.CENTER
                 typeface = Typeface.MONOSPACE
                 if (symbol == "⇥") contentDescription = "插入缩进"
-                ripple()
+                surfaceRipple()
                 setOnClickListener {
                     if (pane.isEditable) {
                         val text = if (symbol != "⇥") symbol else if (settings.tabs)
@@ -136,14 +124,14 @@ internal class EditorBar(private val owner: EditorActivity) {
         }
         symbolBar.addView(symbols)
         stack().apply {
-            place(top)
+            place(FrameLayout(owner).apply {
+                addView(topRow, FILL, FILL)
+                addView(progress, FrameLayout.LayoutParams(FILL, dp(2), Gravity.BOTTOM))
+            }, FILL, dp(56))
             place(tabStrip.view)
-            place(contextStrip.breadcrumb)
             place(recoveryPanel)
-            place(progress, FILL, dp(2))
             place(pane, FILL, 0, 1f)
             place(problemPanel, FILL, WRAP)
-            place(contextStrip.status)
             place(accessory)
         }
     }
@@ -166,7 +154,9 @@ internal class EditorBar(private val owner: EditorActivity) {
         pane.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> scheduleArrange() }
         settings.applyToPane()
         pane.setProblemCountListener { total ->
+            val before = contextStrip.issueWidth
             contextStrip.count(total)
+            if (before != contextStrip.issueWidth) scheduleArrange()
             owner.problems.count(total)
         }
         arrange()
@@ -183,51 +173,51 @@ internal class EditorBar(private val owner: EditorActivity) {
         fun View.visibleHeight() = if (visibility == View.VISIBLE) height else 0
         val available = content.height - content.paddingTop - content.paddingBottom - recoveryPanel.visibleHeight()
         val recovery = recoveryPanel.visibility == View.VISIBLE
-        problems.compact(keyboard || recovery || available < dp(440))
         val room = available - problemPanel.visibleHeight()
         val width = content.width - content.paddingLeft - content.paddingRight - accessory.paddingLeft - accessory.paddingRight
         val density = resources.displayMetrics.density
         // Source shortcuts must not insert into a hidden selection while typing a search or log filter.
         val panelInput = keyboard && problemPanel.hasFocus()
+        val lua = file?.extension == "lua"
         val plan = EditorRoom((width / density).toInt(), (room / density).toInt(), keyboard,
-            settings.symbols, recovery || panelInput, symbolsSelected)
+            settings.symbols, recovery || panelInput, symbolsSelected, tabCount,
+            if (lua) contextStrip.issueWidth else 0, contextStrip.locationWidth,
+            if (lookup) contextStrip.apiWidth else 0, windowTier() != WindowTier.COMPACT)
         val symbols = plan.showingSymbols
-        contextStrip.breadcrumb.visibility = if (plan.breadcrumb) View.VISIBLE else View.GONE
-        val docked = problemPanel.visibility == View.VISIBLE
-        contextStrip.showCoordinates(docked)
-        val status = if (plan.status && !docked) View.VISIBLE else View.GONE
-        if (contextStrip.status.visibility != status) {
-            contextStrip.status.visibility = status
-            position()
+        fun View.reserve(size: Int) {
+            val params = layoutParams
+            if (params.width != dp(size)) {
+                params.width = dp(size)
+                layoutParams = params
+            }
         }
+        contextStrip.problems.visibility = if (lua) View.VISIBLE else View.GONE
+        contextStrip.problems.reserve(plan.issues)
+        contextStrip.location.reserve(plan.location)
+        contextStrip.api.visibility = if (plan.api) View.VISIBLE else View.GONE
         val slots = plan.slots
         undo.visibility = if (plan.undo) View.VISIBLE else View.GONE
         accessory.visibility = if (plan.attachment) View.VISIBLE else View.GONE
+        tabStrip.jumpWhenCollapsed = if (plan.attachment) null else contextStrip::jump
         switch.visibility = if (plan.keys) View.VISIBLE else View.GONE
         tools.visibility = if (symbols) View.GONE else View.VISIBLE
-        find.visibility = if (symbols) View.VISIBLE else View.GONE
-        symbolBar.visibility = find.visibility
+        find.visibility = if (plan.find) View.VISIBLE else View.GONE
+        symbolBar.visibility = if (symbols) View.VISIBLE else View.GONE
         if ((tabStrip.view.visibility == View.VISIBLE) != plan.tabs) {
             tabStrip.view.visibility = if (plan.tabs) View.VISIBLE else View.GONE
             heading()
         }
-        val toolbar = Toolbar(slots, plan.undo, symbols)
-        if (api.visibility == View.VISIBLE) selectionHeading(true)
+        val toolbar = Toolbar(slots, plan.undo, symbols, plan.find)
         if (shownFile == file && shownPlan == toolbar) return@with
         shownPlan = toolbar
         switch.setIconResource(if (symbols) R.drawable.ic_editor_commands else R.drawable.ic_editor_code)
         switch.contentDescription = if (symbols) "显示常用命令" else "显示符号"
         switch.tooltipText = switch.contentDescription
-        if (shownFile != file) {
-            contextStrip.file(file)
-            folder = file?.parentFile?.relativeTo(root)?.invariantSeparatorsPath.orEmpty()
-                .replace("/", " › ").ifEmpty { locationRoot }
-        }
         shownFile = file
-        val lua = file?.extension == "lua"
         val layout = lua && file?.toPath()?.startsWith(root.resolve("res/layout").toPath()) == true
         val previous = actions
-        actions = EditorActions(slots, lua, layout, plan.undo, json = file?.extension.equals("json", true))
+        actions = EditorActions(slots, lua, layout, plan.undo, json = file?.extension.equals("json", true),
+            config = file == root.resolve("nelua.json"), bottomFind = plan.find)
         if (actions.visible == previous.visible) return@with
         tools.removeAllViews()
         for (action in actions.visible) {
@@ -237,13 +227,24 @@ internal class EditorBar(private val owner: EditorActivity) {
         }
     }
 
-    fun tabs(items: List<DocumentDeck.Tab>) = tabStrip.show(items)
+    fun tabs(items: List<DocumentDeck.Tab>) {
+        tabStrip.show(items)
+        conflict = items.any { it.selected && it.conflict }
+        if (tabCount != items.size) {
+            tabCount = items.size
+            arrange()
+        }
+        heading()
+    }
 
     private fun heading() {
         val compact = tabStrip.view.visibility != View.VISIBLE
         val caption = if (compact) owner.file?.name ?: owner.projectTitle else owner.projectTitle
-        title.text = if (compact && dirty) "$caption *" else caption
-        title.contentDescription = if (compact && dirty) "未保存，$caption" else caption
+        val marker = if (!compact) "" else (if (conflict) "! " else "") + (if (dirty) "● " else "")
+        title.text = marker + caption
+        title.setTextColor(owner.ideColor(if (compact && conflict) R.color.error_ink else R.color.ink))
+        val status = if (!compact) "" else (if (conflict) "磁盘内容已变化，" else "") + (if (dirty) "未保存，" else "")
+        title.contentDescription = "$status$caption，打开工程文件，长按查看已打开文件和路径"
     }
 
     fun update(dirty: Boolean) {
@@ -255,26 +256,15 @@ internal class EditorBar(private val owner: EditorActivity) {
     }
 
     fun position() {
-        val file = owner.file ?: return
+        if (owner.file == null) return
         val cursor = pane.cursor
         val lookup = pane.isSelectText && AndroidApiIndex.term(pane.text, pane.selectionStart, pane.selectionEnd).isNotEmpty()
-        selectionHeading(lookup)
+        val width = contextStrip.locationWidth
         val at = "${cursor.leftLine + 1}:${cursor.leftColumn + 1}"
         contextStrip.position(at)
-        location.text = if (contextStrip.status.isShown || contextStrip.breadcrumb.isShown) locationRoot else "$folder  $at"
-        location.contentDescription = "${file.name}，第 ${cursor.leftLine + 1} 行，第 ${cursor.leftColumn + 1} 列，$folder"
-    }
-
-    private fun selectionHeading(lookup: Boolean) {
-        val compact = lookup && content.width < owner.dp(460)
-        api.visibility = if (lookup) View.VISIBLE else View.GONE
-        fileHeading.visibility = if (compact) View.GONE else View.VISIBLE
-        val params = api.layoutParams as LinearLayout.LayoutParams
-        val width = if (compact) 0 else owner.dp(88)
-        if (params.width != width) {
-            params.width = width
-            params.weight = if (compact) 1f else 0f
-            api.layoutParams = params
+        if (this.lookup != lookup || width != contextStrip.locationWidth) {
+            this.lookup = lookup
+            scheduleArrange()
         }
     }
 

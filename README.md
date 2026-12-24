@@ -16,7 +16,7 @@
 
 **0.1 Preview is in internal testing.** [Installation and migration](docs/PREVIEW_0_1.md#安装与迁移) · [Compilation modes](docs/PREVIEW_0_1.md#怎么选编译策略) · [Changes and limitations](docs/PREVIEW_0_1.md#更新日志) · [Release checklist](docs/language-runtime/07-preview.md#发布前仍需闭环)
 
-The development build supports multiple documents and source diagnostics. The [in-editor Lua debugger](docs/manual/phone-project.md#调试当前脚本和工程模块) runs in an isolated VM with cross-file breakpoints, step into/over/out, stack frames and bounded table inspection. Use run output to locate errors in Android pages and Java callbacks.
+The development build supports multiple documents and source diagnostics. Long-press the title to switch files. Open the overflow menu to save or search commands. See [draft recovery and file conflicts](docs/manual/phone-project.md#文件草稿与恢复). The [in-editor Lua debugger](docs/manual/phone-project.md#调试当前脚本和工程模块) runs in an isolated VM with cross-file breakpoints, step into/over/out, stack frames and bounded table inspection. Use run output to locate errors in Android pages and Java callbacks.
 
 The development build supports annotations for [Lua lists and dictionaries](docs/manual/language.md#列表与字典), [callbacks and multiple return values](docs/manual/language.md#回调与多返回值), and [types shared across modules](docs/manual/language.md#跨文件复用结构类型). Type imports do not execute the module. Eligible synchronous modules on coroutine pages can [compile `for … in`, `defer`, and `try/catch/finally` to JVM bytecode and DEX](docs/language-runtime/16-execution.md#同步泛型循环).
 

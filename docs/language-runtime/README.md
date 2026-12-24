@@ -1,6 +1,6 @@
 # NeLua 语言与运行时
 
-**当前接续 [B5 多标签草稿恢复](14-ide-product.md#b5-多标签草稿恢复)。** [开发交接](../HANDOFF.md#压缩后先读) · [A8 原始证据](06-validation.md#阶段-a8-materiallive) · [最新产物与分批覆盖](06-validation.md#b5-前的压缩点核对)。[分析与兼容展开](05-compiler.md#分析与兼容展开)、[结构化类型与绑定 IR](05-compiler.md#结构化类型与绑定-ir)、[JVM 调用计划与发射](05-compiler.md#jvm-调用计划与发射)已有定向回归。
+**当前接续 [B5 工程效率与 L6 单文件重跑](21-runtime-optimization.md#b5-与-l6-单文件重跑)。** [开发交接](../HANDOFF.md#压缩后先读) · [原始架构十项对照](24-post-a8-plan.md#原始架构十项目标对照) · [最新产物与分批覆盖](06-validation.md#当前开发检查点) · [已验的草稿修复](06-validation.md#b5-设备重开与同文草稿)。[分析与兼容展开](05-compiler.md#分析与兼容展开)、[结构化类型与绑定 IR](05-compiler.md#结构化类型与绑定-ir)、[JVM 调用计划与发射](05-compiler.md#jvm-调用计划与发射)已有定向回归。
 
 已交付的语言与后端能力见[函数签名](03-language.md#函数签名与返回元组)、[跨文件类型](03-language.md#跨文件类型)、[同步 try](16-execution.md#同步-try)和[数值循环累加](16-execution.md#数值循环累加)。验证范围见[分批记录](06-validation.md#验证索引)。
 

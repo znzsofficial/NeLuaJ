@@ -43,12 +43,37 @@ internal class ProblemRows(val title: String, val rows: List<Row>) {
     val locations = rows.count { it.location != null }
     val errors = rows.count { it.error }
 
-    /** Re-anchor by event label after bounded output eviction. A new error has priority. */
-    data class Anchor(val label: String, val first: Int, val offset: Int, val lastError: String?) {
-        fun indexIn(rows: List<Row>): Int? {
-            if (lastError != rows.lastOrNull { it.error }?.label) return null
-            if (rows.getOrNull(first)?.label == label) return first
-            return rows.indexOfFirst { it.label == label }.takeIf { it >= 0 }
+    // A snapshot recreates output rows. Reuse only unchanged events from the same launch.
+    // Diagnostics always keep their own references, including the exact Fix instance.
+    fun outputRows(previous: List<Row>, previousRun: Long?, run: Long): List<Row> {
+        if (previousRun != run || previous.isEmpty()) return rows
+        val byLabel = previous.associateBy { it.label }
+        return rows.map { next ->
+            byLabel[next.label]?.takeIf {
+                it.detail == next.detail && it.location === next.location && it.error == next.error && it.fix === next.fix
+            } ?: next
+        }
+    }
+
+    data class Submission(val id: Long, val generation: Long, val run: Long?) {
+        fun current(latest: Long, opened: Long, activeRun: Long?, expanded: Boolean) =
+            expanded && id == latest && generation == opened && run == activeRun
+    }
+
+    data class Anchor(val row: Row, val offset: Int, val run: Long?, val following: Boolean) {
+        fun indexIn(rows: List<Row>, currentRun: Long?): Int? {
+            if (run != currentRun) return null
+            if (run == null) return rows.indexOf(row).takeIf { it >= 0 }
+            // Event numbers survive eviction and the addition of the stale-location suffix.
+            val event = row.label.substringBefore(' ')
+            return rows.indexOfFirst { it.label.substringBefore(' ') == event }.takeIf { it >= 0 }
+        }
+
+        fun position(rows: List<Row>, currentRun: Long?): Pair<Int, Int>? {
+            if (run != currentRun || rows.isEmpty()) return null
+            if (following && run != null) return rows.lastIndex to 0
+            val index = indexIn(rows, currentRun) ?: return 0 to 0
+            return index to offset
         }
     }
 

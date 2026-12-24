@@ -2,12 +2,16 @@ package com.nekolaska.ide
 
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.text.TextUtils
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
 import androidx.core.graphics.ColorUtils
+import androidx.recyclerview.widget.DiffUtil
+import androidx.recyclerview.widget.ListAdapter
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.card.MaterialCardView
 import com.nekolaska.config.ProjectBitmap
 import com.nekolaska.io.FileMutationEngine
 import com.nekolaska.layout.ImageAsset
@@ -18,7 +22,17 @@ import java.time.Instant
 import java.time.ZoneId
 
 internal class ProjectsAdapter(private val scope: CoroutineScope,
-                               private val more: (ProjectWorkspace.Row) -> Unit) : BaseAdapter() {
+                               private val ready: () -> Boolean,
+                               private val open: (File) -> Unit,
+                               private val more: (View, ProjectWorkspace.Row) -> Unit) :
+    ListAdapter<ProjectsAdapter.Card, ProjectsAdapter.Tile>(Diff) {
+    data class Card(val item: ProjectShelf.Item, val status: String, val assetRevision: Long)
+
+    private object Diff : DiffUtil.ItemCallback<Card>() {
+        override fun areItemsTheSame(oldItem: Card, newItem: Card) =
+            oldItem.item.project.root == newItem.item.project.root
+        override fun areContentsTheSame(oldItem: Card, newItem: Card) = oldItem == newItem
+    }
     private val decoder = Dispatchers.IO.limitedParallelism(1)
     private var generation = 0L
     private val icons = LinkedHashMap<String, Bitmap>()
@@ -44,17 +58,24 @@ internal class ProjectsAdapter(private val scope: CoroutineScope,
         icons[path] = bitmap
         return bitmap
     }
-    private var items = emptyList<ProjectShelf.Item>()
-    private var openedAt = emptyMap<File, Long>()
-    fun show(next: List<ProjectShelf.Item>, times: Map<File, Long>) {
-        items = next
-        openedAt = times
-        notifyDataSetChanged()
+    fun show(next: List<ProjectShelf.Item>, times: Map<File, Long>, committed: () -> Unit) {
+        val now = System.currentTimeMillis()
+        submitList(next.map { item ->
+            val project = item.project
+            val status = when {
+                item.resume -> "继续编辑"
+                project.error != null -> "待修复"
+                project.kind == ProjectWorkspace.Kind.LEGACY -> "迁移"
+                project.kind == ProjectWorkspace.Kind.BOTH -> "双配置"
+                else -> lastOpened(times[project.root], now)
+            }
+            // Both assets can change on disk while their paths stay the same.
+            Card(item, status, if (item.resume || project.icon != null) generation else 0L)
+        }) { committed() }
     }
 
-    private fun lastOpened(root: File): String {
-        val now = System.currentTimeMillis()
-        val time = openedAt[root]?.takeIf { it in 1..now } ?: return ""
+    private fun lastOpened(value: Long?, now: Long): String {
+        val time = value?.takeIf { it in 1..now } ?: return ""
         if (now - time < 60_000L) return "刚刚"
         val zone = ZoneId.systemDefault()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
@@ -67,64 +88,87 @@ internal class ProjectsAdapter(private val scope: CoroutineScope,
             else -> "${date.monthValue}/${date.dayOfMonth}"
         }
     }
-    override fun getCount() = items.size
-    override fun getItem(position: Int) = items[position]
-    override fun getItemId(position: Int) = position.toLong()
-    override fun getView(position: Int, recycled: View?, parent: ViewGroup): View {
-        return (recycled as? Tile ?: Tile(parent.context)).apply {
-            bind(getItem(position), position == 0, position == items.lastIndex)
-        }
-    }
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) = Tile(parent.context)
+    override fun onBindViewHolder(holder: Tile, position: Int) = holder.bind(getItem(position))
+    override fun onViewRecycled(holder: Tile) = holder.recycle()
 
-    private inner class Tile(c: android.content.Context) : FrameLayout(c) {
+    inner class Tile(c: android.content.Context) : RecyclerView.ViewHolder(MaterialCardView(c)) {
+        private val context = c
         private var request: Job? = null
         private val image = ImageView(c).apply { clipToOutline = true }
-        private val name = c.label("", 15, bold = true).apply { ellipsize = TextUtils.TruncateAt.END }
-        private val alternate = c.label("", 13, R.color.subtle).oneLine()
-        private val detail = c.label("", 12, R.color.subtle).oneLine()
-        private val resume = c.label("", 12, R.color.primary, true).oneLine()
+        private val name = c.label("", IdeSize.BODY_LARGE, bold = true).apply { ellipsize = TextUtils.TruncateAt.END }
+        private val detail = c.label("", IdeSize.CAPTION, R.color.subtle).oneLine()
+        private val resume = c.label("", IdeSize.CAPTION, R.color.primary, true).oneLine().apply {
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+        }
         private var locationRequest: Job? = null
-        private val status = c.label("", 12, R.color.primary).oneLine()
-        private val divider = View(c).apply { setBackgroundColor(c.ideColor(R.color.line)) }
+        private val status = c.label("", IdeSize.CAPTION, R.color.primary).oneLine()
         private var bound: ProjectShelf.Item? = null
         private val options = c.iconButton(R.drawable.ic_project_options, "工程选项", R.color.subtle) {
-            bound?.project?.let(more)
-        }.apply { isFocusable = false }
+            showOptions()
+        }
+
+        private fun current(): ProjectWorkspace.Row? {
+            if (!ready()) return null
+            return currentList.getOrNull(bindingAdapterPosition)?.item?.project
+                ?.takeIf { it.root == bound?.project?.root }
+        }
+
+        private fun showOptions() {
+            current()?.let { more(options, it) }
+        }
 
         init {
             val column = c.stack().apply {
-                pad(12, 0)
+                setPaddingRelative(c.dp(IdeSpace.ROW), 0, 0, 0)
                 place(name)
-                place(alternate)
-                place(detail.apply { setPadding(0, c.dp(3), 0, 0) })
-                place(resume.apply { setPadding(0, c.dp(3), 0, 0) })
+                place(detail.apply { setPadding(0, c.dp(IdeSpace.TIGHT), 0, 0) })
+                place(c.stack(true).apply {
+                    setPadding(0, c.dp(IdeSpace.TIGHT), 0, 0)
+                    place(status, WRAP)
+                    place(resume.apply { setPaddingRelative(c.dp(IdeSpace.SMALL), 0, 0, 0) }, 0, WRAP, 1f)
+                })
             }
-            addView(c.stack(true).apply {
-                minimumHeight = c.dp(77)
-                setPadding(c.dp(13), c.dp(10), 0, c.dp(10))
-                place(image, c.dp(43), c.dp(43))
+            val row = c.stack(true).apply {
+                minimumHeight = c.dp(76)
+                setPaddingRelative(c.dp(IdeSpace.ROW), c.dp(IdeSpace.SMALL), 0, c.dp(IdeSpace.SMALL))
+                place(image, c.dp(40), c.dp(40))
                 place(column, 0, WRAP, 1f)
-                place(status, WRAP)
-                place(options, c.dp(48), c.dp(48))
-            })
-            addView(divider, LayoutParams(FILL, c.dp(1), Gravity.BOTTOM).apply {
-                marginStart = c.dp(68)
-                marginEnd = c.dp(16)
-            })
+                place(options, c.dp(IdeSize.TARGET), c.dp(IdeSize.TARGET))
+            }
+            (itemView as MaterialCardView).apply {
+                layoutParams = RecyclerView.LayoutParams(FILL, WRAP)
+                radius = c.dp(IdeSize.CARD).toFloat()
+                cardElevation = 0f
+                clipToOutline = true
+                setCardBackgroundColor(c.ideColor(R.color.paper))
+                rippleColor = ColorStateList.valueOf(ColorUtils.setAlphaComponent(c.ideColor(R.color.ink), 0x1c))
+                strokeWidth = c.dp(2)
+                setStrokeColor(ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                    intArrayOf(c.ideColor(R.color.primary), Color.TRANSPARENT)
+                ))
+                isFocusable = true
+                addView(row, FILL, WRAP)
+                setOnClickListener { current()?.let { open(it.root) } }
+                setOnLongClickListener { showOptions(); true }
+            }
         }
 
-        fun bind(item: ProjectShelf.Item, first: Boolean, last: Boolean) {
-            if (bound === item) return
+        fun recycle() {
+            bound = null
+            request?.cancel()
+            locationRequest?.cancel()
+            image.setImageDrawable(null)
+        }
+
+        fun bind(card: Card) {
+            recycle()
+            val item = card.item
             bound = item
             val project = item.project
             options.contentDescription = "${project.root.name} 的工程选项"
-            val top = if (first) context.dp(18).toFloat() else 0f
-            val bottom = if (last) context.dp(18).toFloat() else 0f
-            background = context.shape(R.color.paper).apply {
-                cornerRadii = floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom)
-            }
-            divider.visibility = if (last) GONE else VISIBLE
-            request?.cancel()
+            options.tooltipText = options.contentDescription
             val (glyph, tint) = when (project.root.name.hashCode() and 3) {
                 0 -> R.drawable.ic_project_layers to R.color.primary
                 1 -> R.drawable.ic_box to R.color.primary_teal
@@ -132,13 +176,13 @@ internal class ProjectsAdapter(private val scope: CoroutineScope,
                 else -> R.drawable.ic_project_pen to R.color.code_string
             }
             val ink = context.ideColor(tint)
-            image.background = context.shape(R.color.muted, 13).apply {
+            image.background = context.shape(R.color.muted, IdeSize.FIELD).apply {
                 setColor(ColorUtils.blendARGB(context.ideColor(R.color.paper), ink, .14f))
             }
             image.imageTintList = ColorStateList.valueOf(ink)
-            image.pad(9, 9)
+            image.pad(IdeSpace.SMALL, IdeSpace.SMALL)
             image.setImageResource(glyph)
-            val expected = generation
+            val expected = card.assetRevision
             project.icon?.let { path ->
                 request = scope.launch {
                     val bitmap = icon(path, expected) ?: return@launch
@@ -148,35 +192,26 @@ internal class ProjectsAdapter(private val scope: CoroutineScope,
                     image.setImageBitmap(bitmap)
                 }
             }
-            name.maxLines = if (item.sameTitle) 3 else 1
+            name.maxLines = 1
             name.text = item.name
-            alternate.text = item.alternate
-            alternate.visibility = if (item.alternate == null) GONE else VISIBLE
-            detail.text = project.detail
-            locationRequest?.cancel()
-            resume.visibility = if (item.resume) VISIBLE else GONE
+            detail.text = listOfNotNull(item.alternate, project.detail).joinToString(" · ")
+            resume.visibility = View.GONE
             if (item.resume) {
                 resume.text = ""
-                resume.visibility = GONE
                 locationRequest = scope.launch {
                     val location = withContext(decoder) {
                         try { ProjectShelf.resumeLocation(context.filesDir.canonicalFile.resolve("documents"), project.root) }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
                     }
-                    if (bound === item && location != null) {
+                    if (bound === item && generation == expected && location != null) {
                         resume.text = location
-                        resume.visibility = VISIBLE
+                        resume.visibility = View.VISIBLE
                     }
                 }
             }
-            status.text = when {
-                item.resume -> "继续编辑"
-                project.error != null -> "待修复"
-                project.kind == ProjectWorkspace.Kind.LEGACY -> "迁移"
-                project.kind == ProjectWorkspace.Kind.BOTH -> "双配置"
-                else -> lastOpened(project.root)
-            }
+            status.text = card.status
+            status.visibility = if (card.status.isEmpty()) View.GONE else View.VISIBLE
             val badge = item.resume || project.error != null || project.kind == ProjectWorkspace.Kind.LEGACY ||
                 project.kind == ProjectWorkspace.Kind.BOTH
             val color = context.ideColor(when {
@@ -185,10 +220,10 @@ internal class ProjectsAdapter(private val scope: CoroutineScope,
                 else -> R.color.subtle
             })
             status.setTextColor(color)
-            status.background = if (!badge) null else context.shape(R.color.muted, 10).apply {
+            status.background = if (!badge) null else context.shape(R.color.muted, IdeSize.SMALL).apply {
                 setColor(ColorUtils.blendARGB(context.ideColor(R.color.paper), color, .1f))
             }
-            if (badge) status.pad(8, 4) else status.pad(0, 0)
+            if (badge) status.pad(IdeSpace.SMALL, IdeSpace.TIGHT) else status.pad(0, 0)
         }
     }
 }

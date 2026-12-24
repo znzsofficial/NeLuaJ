@@ -3,10 +3,11 @@ package com.nekolaska.ide
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Typeface
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.text.InputType
 import android.text.TextUtils
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +19,7 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.R as MaterialR
 import com.google.android.material.progressindicator.LinearProgressIndicator
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textview.MaterialTextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
@@ -28,7 +30,29 @@ import kotlin.math.roundToInt
 internal const val FILL = ViewGroup.LayoutParams.MATCH_PARENT
 internal const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 internal fun Context.dp(value: Int) = (resources.displayMetrics.density * value).roundToInt()
-internal fun Context.shape(color: Int, radius: Int = 14) = GradientDrawable().apply {
+internal object IdeSpace {
+    const val TIGHT = 4
+    const val SMALL = 8
+    const val ROW = 12
+    const val PAGE = 16
+    const val SECTION = 24
+}
+/** Text in sp, spacing, corners and targets in dp. Editor source text follows EditorOptions. */
+internal object IdeSize {
+    const val HEADING = 22
+    const val TITLE = 16
+    const val BODY_LARGE = 15
+    const val BODY = 14
+    const val LABEL = 14
+    const val CAPTION = 12
+    const val SMALL = 8
+    const val FIELD = 12
+    const val CARD = 16
+    const val SHEET = 24
+    const val TARGET = 48
+}
+
+internal fun Context.shape(color: Int, radius: Int = IdeSize.CARD) = GradientDrawable().apply {
     setColor(ideColor(color))
     cornerRadius = dp(radius).toFloat()
 }
@@ -40,7 +64,15 @@ internal fun LinearLayout.place(view: View, width: Int = FILL, height: Int = WRA
     addView(view, LinearLayout.LayoutParams(width, height, weight))
 
 internal fun View.pad(x: Int, y: Int) = setPadding(context.dp(x), context.dp(y), context.dp(x), context.dp(y))
-internal fun Context.label(value: String, sp: Int = 14, color: Int = R.color.ink, bold: Boolean = false) =
+internal fun ViewGroup.fadeControls(vararg controls: View) {
+    if (!isLaidOut || !android.animation.ValueAnimator.areAnimatorsEnabled()) return
+    val fade = android.transition.Fade().apply {
+        duration = 180L
+        controls.forEach { addTarget(it) }
+    }
+    android.transition.TransitionManager.beginDelayedTransition(this, fade)
+}
+internal fun Context.label(value: String, sp: Int = IdeSize.BODY, color: Int = R.color.ink, bold: Boolean = false) =
     MaterialTextView(this).apply {
         text = value
         textSize = sp.toFloat()
@@ -51,11 +83,19 @@ internal fun TextView.oneLine() = apply {
     setSingleLine()
     ellipsize = TextUtils.TruncateAt.END
 }
-internal fun View.ripple() {
-    val attr = TypedValue()
-    if (context.theme.resolveAttribute(android.R.attr.selectableItemBackground, attr, true))
-        setBackgroundResource(attr.resourceId)
+/** Use resolved surface colors, so day/night and dynamic color stay local to this view. */
+internal fun View.surfaceRipple(radius: Int = IdeSize.FIELD, fill: Int = Color.TRANSPARENT,
+                                ink: Int = context.ideColor(R.color.ink)) {
+    fun layer(color: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = context.dp(radius).toFloat()
+    }
+    val state = ColorStateList.valueOf((ink and 0xffffff) or 0x1c000000)
+    background = RippleDrawable(state, layer(fill), layer(Color.WHITE))
+    isFocusable = true
 }
+
+internal fun View.ripple() = surfaceRipple()
 internal fun Context.iconButton(icon: Int, title: String, color: Int = R.color.ink,
                                 filled: Boolean = false, click: () -> Unit) =
     MaterialButton(this, null, if (filled) MaterialR.attr.materialIconButtonFilledStyle
@@ -65,8 +105,8 @@ internal fun Context.iconButton(icon: Int, title: String, color: Int = R.color.i
         iconSize = dp(24)
         iconPadding = 0
         iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
-        minWidth = dp(48)
-        minHeight = dp(48)
+        minWidth = dp(IdeSize.TARGET)
+        minHeight = dp(IdeSize.TARGET)
         pad(0, 0)
         contentDescription = title
         tooltipText = title
@@ -79,9 +119,9 @@ internal fun Context.textAction(title: String, click: () -> Unit) =
         isAllCaps = false
         minWidth = dp(48)
         minHeight = dp(48)
-        textSize = 14f
+        textSize = IdeSize.LABEL.toFloat()
         letterSpacing = 0f
-        pad(8, 0)
+        pad(IdeSpace.SMALL, 0)
         setOnClickListener { click() }
     }
 
@@ -90,12 +130,12 @@ internal fun Context.inlineInput(placeholder: String) = TextInputEditText(this).
     hint = placeholder
     setSingleLine()
     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-    textSize = 14f
+    textSize = IdeSize.BODY.toFloat()
     minimumHeight = dp(48)
     setTextColor(ideColor(R.color.ink))
     setHintTextColor(ideColor(R.color.subtle))
-    background = shape(R.color.muted, 12)
-    pad(12, 0)
+    background = shape(R.color.muted, IdeSize.FIELD)
+    pad(IdeSpace.ROW, 0)
 }
 
 /** A single filter stays checked even when the selected chip is tapped again. */
@@ -106,7 +146,7 @@ internal fun <T> Context.filterStrip(
         isSingleLine = true
         isSingleSelection = true
         isSelectionRequired = true
-        pad(16, 0)
+        pad(IdeSpace.PAGE, 0)
     }
     val chips = options.map { option ->
         Chip(this).apply {
@@ -140,7 +180,26 @@ internal fun Context.primary(title: String, icon: Int, click: () -> Unit) = Mate
     setIconResource(icon)
     setOnClickListener { click() }
 }
-internal fun Context.note(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+internal fun AppCompatActivity.feedback(message: String, duration: Int = Snackbar.LENGTH_SHORT): Snackbar {
+    val anchor = when {
+        this is EditorActivity -> messageAnchor
+        this is ProjectsActivity && windowTier() == WindowTier.COMPACT -> findViewById<View>(R.id.home_settings)
+        else -> null
+    }
+    return Snackbar.make(findViewById<View>(android.R.id.content), message, duration).apply {
+        if (anchor?.isShown == true) setAnchorView(anchor)
+    }
+}
+
+internal fun Context.note(value: String) {
+    val activity = this as? AppCompatActivity
+    // Dialogs and finishing screens cannot reliably present a message in the underlying activity.
+    if (activity == null || !activity.hasWindowFocus() || activity.isFinishing) {
+        Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
+        return
+    }
+    activity.feedback(value).show()
+}
 internal fun AppCompatActivity.message(title: String, detail: String) {
     if (!isFinishing && !isDestroyed)
         MaterialAlertDialogBuilder(this).setTitle(title).setMessage(detail)

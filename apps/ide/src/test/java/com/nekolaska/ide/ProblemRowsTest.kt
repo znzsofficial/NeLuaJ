@@ -10,6 +10,30 @@ class ProblemRowsTest {
     private val root = File("project")
     private val file = root.resolve("main.lua")
 
+    @Test fun onlyTheLatestCommitMayPositionTheSameOpenPanelAndRun() {
+        val submitted = ProblemRows.Submission(8, 3, 7)
+        assertTrue(submitted.current(8, 3, 7, true))
+        assertFalse(submitted.current(9, 3, 7, true))
+        assertFalse(submitted.current(8, 3, 7, false))
+        assertFalse(submitted.current(8, 4, 7, true))
+        assertFalse(submitted.current(8, 3, 8, true))
+        assertFalse(submitted.current(8, 3, null, true))
+    }
+
+    @Test fun identicalLabelsDoNotTransferNavigationBetweenSourcesOrLaunches() {
+        val hit = NeLuaRun.Location(file.path, 1, null, 0)
+        fun data(location: NeLuaRun.Location?) = ProblemRows("", listOf(ProblemRows.Row("#1", "same", location)))
+        val old = data(hit).rows
+        assertSame(old.single(), data(hit).outputRows(old, 1L, 1L).single())
+        assertNotSame(old.single(), data(hit).outputRows(old, 1L, 2L).single())
+        assertNull(data(null).outputRows(old, 1L, 1L).single().location)
+        val other = data(hit.copy(path = root.resolve("other.lua").path)).rows
+        val anchor = ProblemRows.Anchor(old.single(), -9, null, false)
+        assertNull(anchor.indexIn(other, null))
+        assertEquals(1 to -9, anchor.position(other + old, null))
+        assertNull(anchor.position(old, 1L))
+    }
+
     @Test fun onlyTheCurrentStructuredSuggestionMayEditItsOwnFile() {
         val fix = EditorDiagnostics.Fix(4, "titel", "title", "改为 title")
         val issue = EditorDiagnostics.Problem(4, "L1:5    未知字段", fix = fix)

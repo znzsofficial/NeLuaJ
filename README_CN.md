@@ -16,7 +16,7 @@
 
 **0.1 Preview 目前仅供内部试用。** [安装与迁移](docs/PREVIEW_0_1.md#安装与迁移) · [编译策略](docs/PREVIEW_0_1.md#怎么选编译策略) · [更新日志与已知限制](docs/PREVIEW_0_1.md#更新日志) · [发布清单](docs/language-runtime/07-preview.md#发布前仍需闭环)
 
-工作台支持多文档和源码诊断。开发版可在编辑器内[调试 Lua 脚本](docs/manual/phone-project.md#调试当前脚本和工程模块)，设置跨文件断点、步入、越过、步出并查看调用栈和有限的 Table 字段。Android 页面和 Java 回调通过运行输出定位错误。
+工作台支持多文档和源码诊断。长按标题可查看已打开文件；「更多操作」提供保存、分组与命令搜索。外部文件有变化时，参见[草稿恢复和冲突处理](docs/manual/phone-project.md#文件草稿与恢复)。开发版可在编辑器内[调试 Lua 脚本](docs/manual/phone-project.md#调试当前脚本和工程模块)，设置跨文件断点、步入、越过、步出并查看调用栈和有限的 Table 字段。Android 页面和 Java 回调通过运行输出定位错误。
 
 开发版可标注 [Lua 列表与字典](docs/manual/language.md#列表与字典)、[回调和多返回值](docs/manual/language.md#回调与多返回值)，也可[跨文件复用结构类型](docs/manual/language.md#跨文件复用结构类型)。类型导入不执行模块。协程页面中符合条件的同步模块可将 `for … in`、`defer` 和 `try/catch/finally` [编译为 JVM 字节码并生成 DEX](docs/language-runtime/16-execution.md#同步泛型循环)。
 

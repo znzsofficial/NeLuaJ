@@ -35,7 +35,7 @@ class EditorActivity : AppCompatActivity() {
     internal var file: File? = null
         private set
     private lateinit var bar: EditorBar
-    internal val messageAnchor get() = bar.messageAnchor
+    internal val messageAnchor get() = if (::bar.isInitialized) bar.messageAnchor else null
     internal lateinit var problems: EditorProblems
         private set
     private lateinit var binding: DocumentBinding
@@ -55,6 +55,8 @@ class EditorActivity : AppCompatActivity() {
     private var busy = false
     private var draftWarning = false
     private lateinit var workspace: FrameLayout
+    internal lateinit var editorFrame: FrameLayout
+        private set
     private var debugger: DebugWorkbench? = null
 
     internal fun openDebugger(request: DebugRequest, cursor: Int) {
@@ -135,7 +137,10 @@ class EditorActivity : AppCompatActivity() {
         problems.onOutputLocation = commands::selectOutput
         suggestions = EditorSuggestions(this, pane, root, { file?.path.orEmpty() }, { revision }, commands::rename)
         workspace = FrameLayout(this).apply { addView(bar.content, FILL, FILL) }
-        setContentView(documents.wrap(workspace))
+        // DrawerLayout lays out its children at the window origin. Inset the entire drawer.
+        editorFrame = FrameLayout(this).apply { addView(documents.wrap(workspace), FILL, FILL) }
+        fitContent(editorFrame)
+        setContentView(editorFrame)
         pane.setBufferEditListener(::edited)
         // SourcePane's selection listener intentionally ignores moves without a selection.
         caretEvents = pane.subscribeEvent(SelectionChangeEvent::class.java) { _, _ -> bar.position() }
@@ -346,7 +351,7 @@ class EditorActivity : AppCompatActivity() {
                 busy = false
                 if (!isDestroyed) {
                     pane.isEditable = document != null && debugger == null
-                    bar.progress.visibility = View.INVISIBLE
+                    bar.progress.visibility = View.GONE
                     if (document != null) {
                         images.receive()
                         libraries.receive()

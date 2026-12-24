@@ -1,5 +1,6 @@
 package com.nekolaska.apk
 
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -13,10 +14,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
-import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.google.android.material.textview.MaterialTextView
 import com.nekolaska.apk.PackTimeline.Group
@@ -47,17 +49,16 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
             setTextColor(tint)
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
-    private fun LinearLayout.text(value: String, size: Int = 15, tint: Int = colors.ink, top: Int = 6) =
+    private fun LinearLayout.text(value: String, size: Int = 15, tint: Int = colors.ink, top: Int = 8) =
         label(value, size, tint).also { place(it, top = top) }
     private fun icon(id: Int, tint: Int = colors.ink) = ImageView(host).apply {
         setImageResource(id)
         imageTintList = ColorStateList.valueOf(tint)
     }
     private fun toolbar() = MaterialToolbar(host).apply {
-        setBackgroundColor(colors.paper)
+        setBackgroundColor(colors.base)
         minimumHeight = dp(56)
-        title = "打包 APK"
-        setTitleTextColor(colors.ink)
+        addView(label("打包 APK", 22).apply { ViewCompat.setAccessibilityHeading(this, true) })
         setNavigationIcon(R.drawable.pack_back)
         setNavigationIconTint(colors.ink)
         navigationContentDescription = "返回编辑器"
@@ -74,18 +75,19 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
         val control = MaterialButton(host).apply {
             text = name
             isAllCaps = false
-            textSize = 15f
+            textSize = 14f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setSingleLine(false)
             setTextColor(tint)
             gravity = if (plain) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
             minHeight = dp(48)
             insetTop = 0
             insetBottom = 0
-            cornerRadius = dp(14)
-            setPaddingRelative(dp(if (plain) 4 else 16), dp(10), dp(16), dp(10))
+            cornerRadius = dp(if (primary) 24 else 12)
+            setPaddingRelative(dp(if (plain) 4 else 16), dp(12), dp(if (plain) 4 else 16), dp(12))
             iconTint = ColorStateList.valueOf(tint)
             backgroundTintList = ColorStateList.valueOf(if (primary) colors.primary else Color.TRANSPARENT)
-            rippleColor = ColorStateList.valueOf((tint and 0xffffff) or 0x30000000)
+            rippleColor = ColorStateList.valueOf((tint and 0xffffff) or 0x1c000000)
             strokeColor = ColorStateList.valueOf(colors.line)
             strokeWidth = if (primary || plain) 0 else dp(1)
             setOnClickListener { click() }
@@ -94,25 +96,28 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
         return control
     }
 
-    private val root = stack().apply { setPadding(dp(16), dp(16), dp(16), dp(32)) }
+    private val root = stack()
     private val scroll = ScrollView(host).apply { addView(root) }
     private val identity = stack(true)
     private val configuration = stack()
     private val status = label(size = 16, bold = true).apply {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val counter = label(tint = colors.subtle)
+    private val counter = label(size = 12, tint = colors.subtle).apply { setPaddingRelative(dp(8), 0, 0, 0) }
     private val spinner = LinearProgressIndicator(host).apply {
         isIndeterminate = true
         setIndicatorColor(colors.primary)
         trackColor = colors.line
-        trackThickness = dp(6)
-        trackCornerRadius = dp(3)
+        trackThickness = dp(4)
+        trackCornerRadius = dp(2)
     }
     private val stages = stack()
     private val rows = Group.entries.map { group ->
-        val mark = label(size = 15, bold = true).apply { gravity = Gravity.CENTER }
-        val duration = label(size = 13, tint = colors.subtle)
+        val mark = label(size = 12, bold = true).apply {
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+        }
+        val duration = label(size = 12, tint = colors.subtle)
         stages.place(stack(true).apply {
             minimumHeight = dp(40)
             place(stack().apply {
@@ -123,10 +128,10 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
                     }, dp(2), 0, 1f)
                 }
                 connector(group != Group.CHECK)
-                place(mark, dp(22), dp(22))
+                place(mark, dp(24), dp(24))
                 connector(group != Group.SIGN)
-            }, dp(22), -1)
-            place(label(group.title).apply { setPadding(dp(14), dp(6), dp(6), dp(6)) }, 0, -2, 1f)
+            }, dp(24), -1)
+            place(label(group.title).apply { setPaddingRelative(dp(12), dp(4), dp(8), dp(4)) }, 0, -2, 1f)
             place(duration, -2)
         })
         mark to duration
@@ -138,8 +143,6 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
     }
     private val actions = stack()
     private val primaryBar = stack().apply {
-        setBackgroundColor(colors.paper)
-        setPadding(dp(16), 0, dp(16), dp(10))
         visibility = View.GONE
     }
     private fun primaryAction(title: String, action: () -> Unit) {
@@ -147,7 +150,7 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
         primaryBar.button(title, primary = true, click = action)
         primaryBar.visibility = View.VISIBLE
     }
-    private val log = label(size = 13, tint = colors.subtle).apply {
+    private val log = label(size = 14, tint = colors.ink).apply {
         setTextIsSelectable(true)
         typeface = Typeface.MONOSPACE
         background = shape(colors.paper)
@@ -168,12 +171,31 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
 
     init {
         colors.applyBars()
-        val window = stack().apply {
-            fitsSystemWindows = true
+        // The activity handles rotation itself. Measure against the current safe width on every resize.
+        val window = object : LinearLayout(host) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val available = View.MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
+                val gutter = when {
+                    available >= dp(840) -> (available - dp(760)) / 2
+                    available >= dp(600) -> dp(24)
+                    else -> dp(16)
+                }
+                root.setPadding(gutter, dp(12), gutter, dp(24))
+                primaryBar.setPadding(gutter, 0, gutter, dp(12))
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(colors.base)
             place(toolbar())
             place(scroll, -1, 0, 1f)
             place(primaryBar)
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(window) { view, insets ->
+            val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or
+                WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
         }
         root.place(identity)
         root.place(configuration)
@@ -181,8 +203,8 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
             place(status, 0, -2, 1f)
             place(counter, -2)
         }, top = 16)
-        root.place(spinner, -1, dp(12), top = 6)
-        root.place(stages, top = 6)
+        root.place(spinner, -1, dp(12), top = 8)
+        root.place(stages, top = 8)
         root.place(message, top = 8)
         toggle = root.button("查看日志", plain = true) { showLog(log.visibility != View.VISIBLE) }
         toggle.indicate(false)
@@ -218,7 +240,7 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
                 else -> ""
             }
             mark.setTextColor(if (done) colors.onPrimary else if (error) colors.error else colors.primary)
-            mark.background = shape(if (done) colors.primary else Color.TRANSPARENT, 11).apply {
+            mark.background = shape(if (done) colors.primary else Color.TRANSPARENT).apply {
                 if (!done) setStroke(dp(2), when {
                     error -> this@PackPage.colors.error
                     group == active -> this@PackPage.colors.primary
@@ -245,7 +267,13 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
         log.visibility = if (expand) View.VISIBLE else View.GONE
         toggle.text = if (expand) "收起日志" else "查看日志"
         toggle.indicate(expand)
-        if (expand) scroll.post { scroll.smoothScrollTo(0, toggle.top) }
+        if (expand) reveal(toggle)
+    }
+    private fun reveal(target: View) {
+        scroll.post {
+            val y = (target.top - dp(12)).coerceAtLeast(0)
+            if (ValueAnimator.areAnimatorsEnabled()) scroll.smoothScrollTo(0, y) else scroll.scrollTo(0, y)
+        }
     }
     fun collapseLog(): Boolean {
         if (log.visibility != View.VISIBLE) return false
@@ -260,7 +288,7 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
     fun notice(value: String) {
         message.visibility = View.VISIBLE
         message.text = value
-        scroll.post { scroll.smoothScrollTo(0, (stages.top - dp(54)).coerceAtLeast(0)) }
+        reveal(message)
     }
     fun busy(message: String) {
         render(message)
@@ -273,6 +301,12 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
     fun running(step: PackStep, cancel: () -> Unit) {
         timeline.change(step)
         render(step.title)
+        if (step == PackStep.TEMPLATE) {
+            // After confirmation keep the live stage and result actions ahead of the configuration.
+            root.removeView(configuration)
+            root.place(configuration)
+            scroll.scrollTo(0, 0)
+        }
         if (step == PackStep.SNAPSHOT || step == PackStep.TEMPLATE) {
             actions.removeAllViews()
             primaryAction("取消打包", cancel)
@@ -283,27 +317,26 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
         identity.removeAllViews()
         val picture = if (bitmap != null) ImageView(host).apply { setImageBitmap(bitmap) }
             else icon(R.drawable.pack_box, colors.onPrimary).apply {
-                background = shape(colors.primary, 16)
-                setPadding(dp(15), dp(15), dp(15), dp(15))
+                background = shape(colors.primary, 12)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
             }
-        identity.place(picture, dp(68), dp(68))
+        identity.place(picture, dp(48), dp(48))
         identity.place(stack().apply {
-            setPadding(dp(16), 0, 0, 0)
-            place(label(name, 20, bold = true))
-            text(app.packageName, 14, colors.subtle, 3).setTextIsSelectable(true)
-            text("v${app.versionName.orEmpty()} (${app.versionCode})", 14, colors.subtle, 2)
+            setPaddingRelative(dp(12), 0, 0, 0)
+            place(label(name, 16, bold = true))
+            text(app.packageName, 14, colors.subtle, 4).setTextIsSelectable(true)
+            text("v${app.versionName.orEmpty()} (${app.versionCode})", 12, colors.subtle, 0)
         }, 0, -2, 1f)
     }
 
     private fun LinearLayout.fact(resource: Int, key: String, value: String): TextView {
-        if (childCount > 0) place(MaterialDivider(host).apply { dividerColor = colors.line })
         val detail = label(value, 14, colors.subtle).apply { gravity = Gravity.END }
         place(stack(true).apply {
-            minimumHeight = dp(48)
-            setPadding(0, dp(6), 0, dp(6))
-            place(icon(resource), dp(22), dp(22))
-            place(label(key).apply { setPadding(dp(12), 0, dp(6), 0) }, 0, -2, .88f)
-            place(detail, 0, -2, 1.12f)
+            minimumHeight = dp(40)
+            setPadding(0, dp(8), 0, dp(8))
+            place(icon(resource, colors.subtle), dp(24), dp(24))
+            place(label(key, 14).apply { setPaddingRelative(dp(12), 0, dp(8), 0) }, -2)
+            place(detail, 0, -2, 1f)
         })
         return detail
     }
@@ -312,9 +345,9 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
         timeline.change(null)
         configuration.removeAllViews()
         identity(config.appName, ApkIdentity(config.packageName, config.versionName, config.versionCode), bitmap)
-        configuration.place(label("构建配置", 16, bold = true), top = 18)
+        configuration.place(label("构建配置", 16, bold = true), top = 16)
         val facts = stack().apply {
-            setPadding(dp(12), 0, dp(12), 0)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
             fact(R.drawable.pack_runtime, "运行底包", when (config.runtime.id) {
                 "androidx" -> "AndroidX"
                 "material" -> "Material"
@@ -327,19 +360,19 @@ internal class PackPage(private val host: NeLuaPackActivity, private val install
             setCardBackgroundColor(colors.paper)
             cardElevation = 0f
             radius = dp(16).toFloat()
-            strokeColor = colors.line
-            strokeWidth = dp(1)
+            strokeWidth = 0
             addView(facts, -1, -2)
         }, top = 8)
         configuration.text(platformSummary(config), 14)
         val permissions = (listOf("android.permission.INTERNET") + config.permissions.sorted())
             .joinToString("、") { it.removePrefix("android.permission.") }
-        configuration.text("清单权限（${config.permissions.size + 1}）  $permissions", 13, colors.subtle)
-        configuration.text("返回编辑器修改 nelua.json 后可重新打包。", 13, colors.subtle)
+        configuration.text("清单权限（${config.permissions.size + 1}）  $permissions", 14, colors.subtle)
+        configuration.text("返回编辑器修改 nelua.json 后可重新打包。", 12, colors.subtle)
         render("等待确认")
+        stages.visibility = View.GONE
         actions.removeAllViews()
         primaryAction("开始打包", start)
-        actions.text("实验签名仅供测试。打包后可用自己的 PKCS12 密钥重新签名。", 13, colors.subtle)
+        actions.text("实验签名仅供测试。打包后可用自己的 PKCS12 密钥重新签名。", 14, colors.subtle)
         actions.button("取消打包", click = cancel)
     }
 
