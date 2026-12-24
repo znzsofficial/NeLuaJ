@@ -169,7 +169,7 @@ Lua 运行时保留了熟悉的声明式开发体验——`loadlayout`、`luajav
 - **实现说明：**[首页与编辑器](./docs/legacy/HOME.md) · [Agent](./docs/legacy/AIAgent.md) · [运行时](./docs/legacy/LuaJRuntime.md) · [Activity](./docs/legacy/LuaActivity.md) · [布局](./docs/legacy/LuaLayout.md) · [构建器交接](./docs/legacy/BuilderHandoff.md)。
 - **历史背景：**[历史设计与记录](./docs/legacy/README.md#历史设计与记录)，不作为当前能力保证。
 
-仓库维护文档以中文为主，应用内指南按目录提供中英文版本。HTML 文档可在应用的帮助页或本地浏览器阅读；GitHub 链接可能显示源码而非渲染页面。
+新版 IDE 的「参考」用原生控件显示[六本离线手册](./docs/manual/README.md)。以上 Legacy 指南按目录提供中英文版本，可在旧版帮助页或本地浏览器阅读 HTML。
 
 `tests/bench_override.lua` 是仅真机可运行的 override/dx 基准。桌面 JVM 能生成 dex 字节，但不能加载。
 

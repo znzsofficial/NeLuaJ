@@ -2,6 +2,10 @@
 
 IDE「参考」与编辑器「光标处帮助」共用手册。维护正文请修改本目录的 Markdown。首次执行 `./tools/render-nelua-help.ps1 -Install`，之后通过 `./tools/render-nelua-help.ps1` 离线更新资产，使用 `-Check` 运行生成器测试并检查同步状态。需要 Python 3.10+，用户手机无需安装。
 
+六本手册由原生控件离线显示。代码和宽表格可横向滚动，「复制代码」保留原始缩进。运行时 API 的单个条目可复制对应的 JSON 契约。「继续阅读」会返回最近的章节和阅读位置。
+
+生成工具从本目录的四份正文、[AI 速查](../ai/NELUA.md)和 [API 契约](../ai/api.json)生成六份带版本的 JSON，放在 `apps/ide/src/main/assets/res/doc/`。旧 `.html#…` 标识保留给书签和章节链接。只维护源稿，更新后连同生成文件一起核对。
+
 迁移已有工程可直接查 [Legacy LuaActivity 和全局 API 对照](legacy-api.md)，包括原生控件、页面回调、线程、网络、文件和暂缺工具。
 
 使用原生预览版时，从[在手机上开发 NeLua 工程](phone-project.md)开始。原生页面异常见[第一次运行](phone-project.md#第一次运行)，断点、步进与变量树见[调试当前脚本和工程模块](phone-project.md#调试当前脚本和工程模块)。重新打开工程时查看[标签与草稿恢复](phone-project.md#文件草稿与恢复)，换机前查看[源码备份](phone-project.md#备份与移机)。

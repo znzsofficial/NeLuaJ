@@ -6,6 +6,8 @@
 
 新建工程先读[原生页面入口](../manual/language.md#原生页面入口)。维护宿主时按场景查[系统返回](#注册与消费)、[菜单](#菜单与工具栏事件)、[外部结果](#通用外部-activity-结果)、[L4 属性与监听器](10-host-interop.md#l4-与-c1-接续边界)、[L5 组合与取消](04-async.md#原生页面的-taskgather)。
 
+**设计与现状分开。** [原生开发入口收整](26-native-ui.md)保留本页已交付接口。`LuaDrawable`、`screen.state`、`screen.bind` 仍为计划。静态布局预览不运行用户代码。
+
 ## C1 返回与宿主转发
 
 **2026-12-24 原生页返回。** [ProbeL4](../../tests/runtime/pipeline/ProbeL4/main.lua) 选择行后隐藏列表，第一次返回清除选择和旧监听器，再次返回执行宿主默认行为。列表和详情共用一个 Activity。工程子页 `page.open` 的结果协议独立。见[用户写法](../manual/language.md#原生页面的系统返回)和[验证范围](06-validation.md#c1-原生页返回)。
@@ -148,6 +150,7 @@ views.name.setTextColor(theme.color("onSurface"))
 | 使用 Activity | 同步页面有 activity，默认协程页授权后可用 ui.activity() | 不能在切页后复用旧 Activity。关闭后已传出的 Java 引用无法撤回 |
 | 创建控件 | 同步页面可直接构造控件，默认页保留 ui.nativeView | 扩大真实工程中的类与方法可用性验证 |
 | 加载布局 | loadlayout 返回真实根，ui.inflate 保持原方法表和快照语义 | 验证复杂布局、动态资源与主题重建 |
+| 原生绘制 | 现有 `ui.drawable`；[单一 onDraw 实验](10-host-interop.md#受控子类首个验证场景)已做内置对照 | 先补兼容绘制入口；通用继承和独立安装另验 |
 | 处理事件 | 原生页支持同步长按、异步点击、按接口方法名绑定的事件表及属性提示 | 继续核对其他接口的默认方法与返回值约束 |
 | 等待结果 | 两种页面用 `Task.all` 合并宿主请求。原生页另有 `Task.gather`、整组超时与句柄取消 | 进程死亡后的业务恢复、通用任务作用域尚未交付 |
 | 系统交互 | 已接入返回、菜单与外部 Activity 结果 | 文件分享、跨应用授权和更完整的生命周期转发见 [C1 剩余项](../DEVELOPMENT_ROADMAP.md#原生应用接续与暂缓项) |

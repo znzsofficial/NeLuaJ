@@ -1,5 +1,8 @@
 package com.nekolaska.ide
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 internal enum class Guide(val title: String, val file: String) {
     API("运行时 API", "nelua_api.html"),
     PROJECT("手机工程与打包", "nelua_project.html"),
@@ -9,12 +12,34 @@ internal enum class Guide(val title: String, val file: String) {
     AI("AI 编码参考", "nelua_ai.html")
 }
 
-/** Only consumes the fixed, escaped output of render-nelua-help.ps1. Neither
- * search queries nor a WebView URL are used to construct HTML or asset paths. */
 internal class HelpBook(read: (String) -> String) {
-    class Chapter(val guide: Guide, val anchor: String, val title: String, val body: String) {
+    data class Run(val text: String, val bold: Boolean = false, val italic: Boolean = false,
+                   val code: Boolean = false, val href: String? = null)
+
+    sealed interface Block
+    data class Text(val runs: List<Run>, val style: String = "", val prefix: String = "") : Block
+    data class Code(val language: String, val source: String) : Block
+    data class Table(val rows: List<List<List<Run>>>) : Block
+
+    class Chapter(val guide: Guide, val anchor: String, val title: String, val blocks: List<Block>) {
         val href = guide.file + if (anchor.isEmpty()) "" else "#$anchor"
-        val text = plain(body)
+        val text = buildString {
+            append(title)
+            for (block in blocks) {
+                append(' ')
+                when (block) {
+                    is Text -> {
+                        append(block.prefix)
+                        block.runs.forEach { append(it.text) }
+                    }
+                    is Code -> append(block.source)
+                    is Table -> for (row in block.rows) for (cell in row) {
+                        cell.forEach { append(it.text) }
+                        append(' ')
+                    }
+                }
+            }
+        }.replace(space, " ").trim()
         val label = if (anchor.isEmpty()) guide.title else "$title（${guide.title}）"
 
         fun excerpt(query: String): String {
@@ -29,15 +54,17 @@ internal class HelpBook(read: (String) -> String) {
         }
     }
 
-    private val css = read("doc.css")
+    // Keep the original href for saved positions and cross-guide links.
     val chapters = Guide.entries.flatMap { guide ->
-        val source = read(guide.file)
-        val body = source.substringAfter("<main class=\"markdown-export\">").substringBefore("</main>")
-        val headings = heading.findAll(body).toList()
-        headings.mapIndexed { i, match ->
-            val end = headings.getOrNull(i + 1)?.range?.first ?: body.length
-            Chapter(guide, match.groupValues[1], match.groupValues[2], body.substring(match.range.first, end))
-        }.also { require(it.first().anchor.isEmpty()) { guide.file } }
+        val asset = guide.file.removeSuffix(".html") + ".json"
+        val root = JSONObject(read(asset))
+        require(root.get("version") == 1) { "Unsupported guide version: $asset" }
+        val anchors = mutableSetOf<String>()
+        root.getJSONArray("chapters").objects { chapter ->
+            val anchor = chapter.string("anchor")
+            require(anchors.add(anchor)) { "Duplicate anchor: $asset#$anchor" }
+            Chapter(guide, anchor, chapter.string("title"), chapter.getJSONArray("blocks").objects(::block))
+        }.also { require(it.firstOrNull()?.anchor == "") { "Missing guide root: $asset" } }
     }
 
     fun lookup(href: String) = chapters.firstOrNull { it.href == href }
@@ -49,51 +76,41 @@ internal class HelpBook(read: (String) -> String) {
         }.sortedByDescending { ch -> words.count { ch.title.contains(it, ignoreCase = true) } }
     }
 
-    data class Page(val html: String, val snippets: List<String>)
-
-    fun html(current: Chapter) = render(current).html
-
-    fun render(current: Chapter, dark: Boolean = false, accent: Int? = null): Page {
-        val i = chapters.indexOf(current)
-        val snippets = mutableListOf<String>()
-        val body = block.replace(current.body) { match ->
-            val language = match.groupValues[1]
-            val source = decode(match.groupValues[2])
-            val index = snippets.size
-            snippets += source
-            val content = if (language == "lua" || language == "nelua") GuideCode.highlight(source)
-                else match.groupValues[2]
-            """<div class="code-block"><div class="code-toolbar"><span>${language.ifEmpty { "代码" }}</span>""" +
-                """<a class="copy-code" href="/copy/$i/$index">复制代码</a></div><pre><code>$content</code></pre></div>"""
-        }
-        val color = accent?.let { ":root { --accent:#%06x; }".format(it and 0xffffff) }.orEmpty()
-        // Only the native reader can dispatch this action. Shared static docs have no such URL.
-        val contract = if (current.guide == Guide.API && current.anchor.isNotEmpty())
-            """<p><a class="contract" href="/contract">复制此接口的 JSON</a></p>""" else ""
-        val nav = listOfNotNull(chapters.getOrNull(i - 1), chapters.getOrNull(i + 1))
-            .joinToString("") { ch ->
-                val direction = if (ch === chapters.getOrNull(i - 1)) "上一篇" else "下一篇"
-                """<a href="${ch.href}">$direction ${ch.title}</a>"""
-            }
-        return Page("""
-            <!doctype html><html lang="zh-CN" class="${if (dark) "dark" else "light"}"><head><meta charset="utf-8">
-            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-            <meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>$css
-            $color</style></head><body><main class="markdown-export">
-            $body
-            $contract
-            <nav>$nav</nav></main></body></html>
-        """.trimIndent(), snippets)
-    }
-
     companion object {
-        private val block = Regex("""<pre><code(?: class="language-([a-zA-Z0-9_+-]+)")?>([^<]*)</code></pre>""")
-        private val heading = Regex("""<h[123](?: id="([^"]+)")?>([^<]+)</h[123]>""")
-        private val tag = Regex("<[^>]+>")
         private val space = Regex("\\s+")
-        private fun decode(html: String) = html.replace("&lt;", "<").replace("&gt;", ">")
-            .replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
-        private fun plain(html: String) = decode(tag.replace(html, " ")).replace(space, " ").trim()
+
+        private fun <T> JSONArray.objects(parse: (JSONObject) -> T) = List(length()) { parse(getJSONObject(it)) }
+        private fun JSONObject.string(key: String) = get(key) as? String ?: error("Expected string: $key")
+        private fun JSONObject.optional(key: String) = if (has(key)) string(key) else null
+        private fun JSONObject.flag(key: String): Boolean {
+            if (!has(key)) return false
+            require(get(key) == true) { key }
+            return true
+        }
+
+        private fun JSONArray.runs() = objects {
+            Run(it.string("text"), it.flag("bold"), it.flag("italic"), it.flag("code"), it.optional("href"))
+        }
+
+        private fun block(value: JSONObject): Block = when (val type = value.string("type")) {
+            "text" -> {
+                val style = value.optional("style")
+                require(style == null || style == "quote" || style == "heading" || style == "item") { "Invalid style: $style" }
+                Text(value.getJSONArray("runs").runs(), style.orEmpty(), value.optional("prefix").orEmpty())
+            }
+            "code" -> Code(value.string("language"), value.string("source"))
+            "table" -> {
+                val rows = value.getJSONArray("rows")
+                require(rows.length() > 0) { "Missing table header" }
+                val columns = rows.getJSONArray(0).length()
+                require(columns > 0) { "Empty table header" }
+                Table(List(rows.length()) { i ->
+                    val row = rows.getJSONArray(i)
+                    require(row.length() == columns) { "Inconsistent table columns" }
+                    List(row.length()) { j -> row.getJSONArray(j).runs() }
+                })
+            }
+            else -> error("Unknown block: $type")
+        }
     }
 }

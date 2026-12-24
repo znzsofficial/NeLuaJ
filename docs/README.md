@@ -9,7 +9,8 @@
 | 写应用、查配置与示例 | [开发者手册](./manual/README.md) · [Agent / MCP 参考](./ai/README.md) |
 | 了解候选版本、更新日志与已知限制 | [NeLua IDE 0.1 Preview](./PREVIEW_0_1.md) |
 | 压缩后接手、核对环境与授权 | [开始提示词](OPENCODE.md#压缩后开始提示词) · [开发交接](./HANDOFF.md) · [本地包与 CI 范围](language-runtime/06-validation.md#当前开发检查点) |
-| 当前 B5 工程效率与 L6 | [重跑测量方案](language-runtime/21-runtime-optimization.md#b5-与-l6-单文件重跑) · [源码与回归入口](HANDOFF.md#本次压缩后的源码入口) |
+| 下一批原生开发入口 | [收整 ui 与 LuaDrawable](language-runtime/26-native-ui.md#原生入口收整) · [响应式设计稿](language-runtime/26-native-ui.md#推荐的响应式写法) · [L4 受控 View 验收](language-runtime/06-validation.md#l4-受控绘制-view) |
+| B5 原生手册与测量 | [正文迁移](language-runtime/14-ide-product.md#离线手册原生正文) · [重跑测量方案](language-runtime/21-runtime-optimization.md#b5-与-l6-单文件重跑) · [源码与回归入口](HANDOFF.md#本次压缩后的源码入口) |
 | 核对原始技术目标 | [十项对照](language-runtime/24-post-a8-plan.md#原始架构十项目标对照) · [任务取舍](DEVELOPMENT_ROADMAP.md#评审后的四项取舍) · [受控子类原型范围](language-runtime/10-host-interop.md#受控子类首个验证场景) |
 | 界面与草稿恢复 | [两轮 UI](language-runtime/14-ide-product.md#新版-ide-界面改进) · [恢复源码](language-runtime/14-ide-product.md#b5-多标签草稿恢复) · [设备重开与同文修复](language-runtime/06-validation.md#b5-设备重开与同文草稿) |
 | 核对原生页面与 Java 桥 | [返回与菜单](language-runtime/15-android-pages.md#c1-返回与宿主转发) · [外部 Activity](language-runtime/15-android-pages.md#通用外部-activity-结果) · [属性读取](language-runtime/10-host-interop.md#原生属性读取与菜单形参) · [ProbeL4](../tests/runtime/pipeline/README.md#原生列表与详情) |
@@ -34,7 +35,7 @@
 
 ## 文档维护规则
 
-- 新版随包内容以 `manual/`、`ai/` 的手册正文及 [api.json](ai/api.json) 为源。运行 `pwsh -File tools/render-nelua-help.ps1` 生成离线页，追加 `-Check` 校验同步。生成页不单独编辑。
+- 新版随包内容以 `manual/`、`ai/` 的手册正文及 [api.json](ai/api.json) 为源。运行 `pwsh -File tools/render-nelua-help.ps1` 生成六份章节 JSON，追加 `-Check` 校验同步。生成文件不单独编辑。
 - 用户 API 和操作说明放应用内帮助；模块内部设计放研发文档。历史记录标明批次，排期只在路线图维护。
 - 手册后续按工程与布局、页面与异步、数据与 Android、打包与迁移四类逐步拆分。各节给出操作、预期结果、适用宿主和失败处理；完整示例只维护一份，契约另按接口检索。
 - 修改工具、套件、模块或文档文件时，同步相关索引并运行 `tests/check_documentation_inventory.ps1`；不要在介绍中手写易过期的测试/工具总数。

@@ -46,7 +46,7 @@
 |`ide-editor`|U83|共享分析与布局，app、Standard 部分、native-ide|`ide/editor`，I/L，先移测试|
 |`ide-workspace`|U10|共享工程操作，app、native-ide|`ide/workspace`，I/L|
 |`ide-sora`|U25|共享编辑器适配及声明，两 IDE|`ide/sora`，I/L，核对 NOTICE|
-|`ide-content`|U39|共享模板、资源、帮助，两 IDE 及 compiler 输入|`ide/content`，I/L、帮助同步检查|
+|`ide-content`|U39|共享模板、资源，两 IDE 及 compiler 输入|`ide/content`。B5 后手册分属 `apps/ide/src/main/assets/res/doc`（原生 JSON）和 `legacy/app/src/main/assets/res/doc`（旧版 HTML 与目录）|
 |`pack-ui`|U47|新版打包界面，由 native-ide 使用|`ide/packager`，A/P，保留本地 libs|
 |`language`|M26 U16|共享词法和语言前端，IDE、编译链、Standard|`language/frontend`，J/L|
 |`application-frontend`|M1 U6|共享应用前端，IDE、编译链和 app|`compiler/application`，J/I|

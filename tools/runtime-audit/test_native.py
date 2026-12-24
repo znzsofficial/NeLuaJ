@@ -82,8 +82,13 @@ class ProfilesTest(unittest.TestCase):
         root = audit.ROOT / 'ide/content/src/main/assets'
         templates = root / 'templates/nelua'
         expected = {'assets/' + file.relative_to(root).as_posix() for file in templates.rglob('*.tpl')}
-        with patch.object(audit, 'check_copy') as copy:
-            audit.check_ide_assets(None)
+        guides = {'assets/res/doc/' + f.name: f.read_bytes() for f in
+                  (audit.ROOT / 'apps/ide/src/main/assets/res/doc').glob('*.json')}
+        with ZipFile(io.BytesIO(archive(guides))) as apk, patch.object(audit, 'check_copy') as copy:
+            audit.check_ide_assets(apk)
+        with ZipFile(io.BytesIO(archive({**guides, 'assets/res/doc/doc.css': b'old'}))) as apk, \
+                patch.object(audit, 'check_copy'), self.assertRaisesRegex(ValueError, 'six native guide'):
+            audit.check_ide_assets(apk)
         inspected = {call.args[1] for call in copy.call_args_list if call.args[1].startswith('assets/templates/')}
         self.assertEqual(expected, inspected)
 

@@ -294,7 +294,7 @@ class AgentToolExecutorVerificationTest {
 
     private fun docRoots(): List<File> {
         val root = if (File("legacy/app/src/main/assets").isDirectory) File(".") else File("../..")
-        return listOf("legacy/app", "ide/content").map { root.resolve("$it/src/main/assets/res/doc") }
+        return listOf(root.resolve("legacy/app/src/main/assets/res/doc"))
     }
 
     @Test

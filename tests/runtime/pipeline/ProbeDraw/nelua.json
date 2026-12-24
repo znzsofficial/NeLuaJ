@@ -1,0 +1,8 @@
+{
+  "appName": "ProbeDraw",
+  "packageName": "com.example.probedraw",
+  "runtime": "lite",
+  "trustedJava": true,
+  "experimentalSyncUi": true,
+  "jvmModules": []
+}

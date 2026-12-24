@@ -132,7 +132,7 @@ tasks.withType<Test>().configureEach {
         inputs.files(folder.resolve("commons-csv-1.10.0.jar"), folder.resolve("circleimageview-3.1.0.aar"))
         systemProperty("neluaDeckLibs", folder.absolutePath)
     }
-    inputs.dir(rootProject.file("ide/content/src/main/assets/res/doc"))
+    inputs.dir(rootProject.file("apps/ide/src/main/assets/res/doc"))
     inputs.file(rootProject.file("docs/ai/api.json"))
     inputs.dir(rootProject.file("ide/content/src/main/assets/templates/nelua"))
     inputs.file(rootProject.file("samples/lua-cards/src/main/data/cards.tsv"))

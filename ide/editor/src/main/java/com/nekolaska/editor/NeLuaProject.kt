@@ -1,6 +1,7 @@
 package com.nekolaska.editor
 
 import com.nekolaska.config.ProjectConfig
+import com.nekolaska.rules.DrawViewContract
 import com.nekolaska.io.EditorDocumentTree
 import com.nekolaska.io.EditorDocuments
 import com.nekolaska.io.FileMutationEngine
@@ -350,6 +351,20 @@ object NeLuaProject {
                 if (sourceIssue == null && offset in 0..source.length && problems.size < 32)
                     sourceIssue = SourceIssue(file, offset, line, versions[file], message.take(300))
                 issue("$path:$line：$message")
+            }
+            if (path == "main.lua" && configIssue == null) {
+                try {
+                    val view = DrawViewContract.declaration(source, projectConfig?.trustedJava == true,
+                        projectConfig?.experimentalSyncUi == true)
+                    if (view != null) {
+                        if (!direct) diagnostic(0, "自定义 View 仅支持新版 IDE 的工程编译入口")
+                        else if (view in local?.names.orEmpty() || "java/${view.replace('.', '/')}.java" in javaFiles)
+                            diagnostic(0, "自定义 View 与工程类重名 $view")
+                        else if (includeAdvice) advice.add("自定义 View $view：构建时生成并通过 D8 装载")
+                    }
+                } catch (invalid: IllegalArgumentException) {
+                    diagnostic(0, invalid.message ?: "自定义 View 声明无效")
+                }
             }
             val facts = analysis.read(root, path, source, includeAdvice, direct, context, analysisInputs, stats)
             views?.add(name, path, facts)

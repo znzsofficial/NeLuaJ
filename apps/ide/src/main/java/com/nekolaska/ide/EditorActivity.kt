@@ -241,6 +241,7 @@ class EditorActivity : AppCompatActivity() {
 
     private fun edited() {
         if (document == null || busy) return
+        runMark("edit")
         pane.marks = emptySet()
         session.revision++
         commands.invalidate()

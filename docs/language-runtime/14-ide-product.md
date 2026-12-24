@@ -39,11 +39,11 @@
 
 ## 离线手册原生正文
 
-**B5 待做。** 当前 [HelpBook](../../apps/ide/src/main/java/com/nekolaska/ide/HelpBook.kt) 从六份 HTML 读取章节，[GuideActivity](../../apps/ide/src/main/java/com/nekolaska/ide/GuideActivity.kt) 用受限 WebView 显示正文。目录、搜索入口和历史由原生页面管理。前两轮 UI 没有替换正文。
+**B5 第三批。** [生成器](../../tools/render_nelua_help.py)将四份手册 Markdown、AI 速查和 API 契约转换为六份 `version: 1` 的 JSON。每章有锚点、标题和有序内容块。文本按字形样式和链接分段，代码保留语言和源串，表格首行为表头。生成器遇到未支持的结构、重复锚点和失效内部链接即失败。
 
-1. 保留 [Markdown 源稿](../manual/README.md) 与 [API 契约](../ai/api.json)。优先评估构建时生成带版本的章节和内容块，手机端用原生 View 展示；避免在设备上再解析 HTML 或引入第二份手写正文。
-2. 核对六本手册的标题、段落、列表、行内样式、代码块、表格、链接及实际存在的其他块。保留原锚点、旧 `.html#…` 书签映射、跨章返回、搜索、光标帮助、续读、代码缩进和单条 API JSON 复制。外部链接维持现有访问限制，示例不自动执行。
-3. 长章节按块复用，检查大字体、窄屏、深浅色、横屏、旋转与冷启动。新旧输出逐章对照后再切换生成器、测试和 APK 审计。交付条件：六本正文均不创建 WebView，离线可用，IDE 不再依赖随包 HTML 正文，独立应用不携带手册。范围不含用户工程 Markdown 通用编辑器。
+1. [HelpBook](../../apps/ide/src/main/java/com/nekolaska/ide/HelpBook.kt)只按固定枚举读取资产。搜索与光标帮助共享章节文本。`.html#…` 仅用于匹配旧书签和内部链接。外部链接只显示文字，示例不执行。
+2. [GuideActivity](../../apps/ide/src/main/java/com/nekolaska/ide/GuideActivity.kt)保留 48 项导航历史。续读使用章标识、首个可见块和顶部偏移。旧版 WebView 像素位置无法对应原生排版，升级后首次恢复到原章开头。
+3. [GuideRows](../../apps/ide/src/main/java/com/nekolaska/ide/GuideRows.kt)按块显示，代码与表格独立横向滚动。Lua 高亮复用编辑器词法；复制取源串。单接口 JSON 通过 AgentContract 从随包契约提取。维护见[开发者手册](../manual/README.md)。用户工程和 Legacy 的 WebView 能力不受影响。
 
 ## B5 工程效率
 

@@ -12,7 +12,7 @@ import java.net.Socket
 class McpDocumentationTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private val assets = listOf(File("src/main/assets"), File("../../ide/content/src/main/assets"))
+    private val assets = listOf(File("src/main/assets"))
     private val readAsset: (String) -> String = { path ->
         assets.map { it.resolve(path) }.single { it.isFile }.readText(Charsets.UTF_8)
     }

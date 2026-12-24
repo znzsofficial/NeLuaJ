@@ -1,6 +1,6 @@
 # NeLua 语言与运行时
 
-**当前接续 [B5 工程效率与 L6 单文件重跑](21-runtime-optimization.md#b5-与-l6-单文件重跑)。** [开发交接](../HANDOFF.md#压缩后先读) · [原始架构十项对照](24-post-a8-plan.md#原始架构十项目标对照) · [最新产物与分批覆盖](06-validation.md#当前开发检查点) · [已验的草稿修复](06-validation.md#b5-设备重开与同文草稿)。[分析与兼容展开](05-compiler.md#分析与兼容展开)、[结构化类型与绑定 IR](05-compiler.md#结构化类型与绑定-ir)、[JVM 调用计划与发射](05-compiler.md#jvm-调用计划与发射)已有定向回归。
+**当前接续 [原生开发入口与 LuaDrawable](26-native-ui.md#原生入口收整)。** [开发交接](../HANDOFF.md#压缩后先读) · [原始架构十项对照](24-post-a8-plan.md#原始架构十项目标对照) · [最新产物与分批覆盖](06-validation.md#当前开发检查点) · [已验的草稿修复](06-validation.md#b5-设备重开与同文草稿)。[分析与兼容展开](05-compiler.md#分析与兼容展开)、[结构化类型与绑定 IR](05-compiler.md#结构化类型与绑定-ir)、[JVM 调用计划与发射](05-compiler.md#jvm-调用计划与发射)已有定向回归。
 
 已交付的语言与后端能力见[函数签名](03-language.md#函数签名与返回元组)、[跨文件类型](03-language.md#跨文件类型)、[同步 try](16-execution.md#同步-try)和[数值循环累加](16-execution.md#数值循环累加)。验证范围见[分批记录](06-validation.md#验证索引)。
 
@@ -20,6 +20,7 @@ Java 混编已进入维护。按需查[平台设计与实验](25-java-platform.m
 | 从哪里接手、接下来做什么 | [开发交接](../HANDOFF.md#压缩后先读) · [工作顺序](../DEVELOPMENT_ROADMAP.md#当前工作顺序) · [历史批次](08-framework.md#接续位置) |
 | Legacy 功能保留哪些，新界面先做什么 | [差距清单](13-ide-inventory.md) · [IDE 产品设计与重构顺序](14-ide-product.md) |
 | 工程配置、Builder、Runtime 版本和手机 D8 | [工程与构建](09-project-build.md) |
+| 原生开发入口、兼容 ui、共享属性、响应式原型 | [原生页面入口与响应式布局](26-native-ui.md)（设计稿） · [当前可用的绘制接口](../manual/language.md#原生绘制与主题取色) |
 | 页面、任务、数据服务、接口实现和 override | [应用宿主与 Java 桥](10-host-interop.md) |
 | 布局助手、资源、主题和 API 参考 | [布局与资源](11-layout-resources.md) |
 | IDE 迁移、旧实现清理、调试和插件 | [IDE 与开发工具](12-ide-tools.md) |

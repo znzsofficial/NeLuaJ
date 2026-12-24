@@ -13,6 +13,19 @@ import org.junit.rules.TemporaryFolder
 class NeLuaProjectTest {
     @get:Rule val temp = TemporaryFolder()
 
+    @Test fun drawViewChecksTheSameDraftAndOwnerAsTheBuild() {
+        val main = temp.newFile("main.lua")
+        val config = temp.newFile("nelua.json")
+        val source = "--@preview-view demo.MeterView extends android.view.View onDraw(android.graphics.Canvas)\nreturn 1"
+        fun check(body: String, owner: Boolean) = NeLuaProject.snapshot(temp.root, main, body,
+            direct = true, overlays = mapOf(config to """{"appName":"Demo","packageName":"demo.test",
+                "trustedJava":true,"experimentalSyncUi":$owner,"jvmModules":[]}"""))
+        assertEquals(1, check(source, false).sourceIssue?.line)
+        assertEquals(1, check(source.replace("onDraw", "onClick"), true).sourceIssue?.line)
+        val valid = check(source, true)
+        assertEquals(valid.report, source, valid.sources["main.lua"])
+    }
+
     @Test fun allOpenDraftsReachChecksAndTheDirectPhoneArchiveWithoutPublishing() {
         val main = temp.newFile("main.lua")
         val other = temp.newFile("other.lua").apply { writeText("return broken") }

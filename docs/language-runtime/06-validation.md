@@ -12,6 +12,8 @@
 
 | 核对内容 | 证据与适用范围 |
 | --- | --- |
+| L4 受控子类 | [Lite 自绘、异常跳转、无 D8 反例和导出编译](#l4-受控绘制-view) · [Java 对照与复跑](../../tests/runtime/pipeline/README.md#受控绘制-view-原型) |
+| B5 第二、三批 | [单文件重跑](#b5-单文件重跑实测) · [六本原生手册及新旧资产隔离](#b5-原生手册验收) |
 | B5 草稿 | [JVM 复现](#b5-十六标签首次重开) · [设备重开与同文修复](#b5-设备重开与同文草稿) · [原 A8 记录](#阶段-a8-materiallive) |
 | 新版界面 | [第一轮](#新版-ide-界面验收) · [第二轮](#第二轮界面与操作验收) |
 | L5 第二批 | [整组超时与主动取消](#l5-整组超时与主动取消) · [计时与清理](04-async.md#整组超时与主动取消) |
@@ -39,16 +41,55 @@
 
 ### 当前开发检查点
 
-2026-12-24，压缩前复查本地文件摘要、既有构建日志和源码入口。仅整理文档，未新增构建、设备或性能样本。[下一次测量](21-runtime-optimization.md#b5-与-l6-单文件重跑)从下表第一行核实可复用输入。
+2026-12-24，主仓 `527b9d6e` 之后本地已做[单文件重跑](#b5-单文件重跑实测)、[原生手册](#b5-原生手册验收)和 [L4 受控绘制 View](#l4-受控绘制-view)。最近本地 Debug 摘要见 L4 一节。原生入口与响应式布局仍是[设计稿](26-native-ui.md)，未新增行为验证。以下保留原检查点。
 
 | 证据 | 标识和范围 |
 | --- | --- |
-| 最新本地 IDE Debug | `apps/ide/build/outputs/apk/debug/native-ide-debug.apk`，SHA-256 `4961b1df466e9d6e81ec776d63dba0425429dd09d2c67f60743ed78b4e504512`。包含两轮 UI 和同文草稿修复。`stageA-b5matching-red.log` 先失败，`stageA-b5matching-green.log` 40 项通过；此前的 53 项与此有重叠 |
+| B5 首批 IDE Debug | `apps/ide/build/outputs/apk/debug/native-ide-debug.apk`，SHA-256 `4961b1df466e9d6e81ec776d63dba0425429dd09d2c67f60743ed78b4e504512`。包含两轮 UI 和同文草稿修复。`stageA-b5matching-red.log` 先失败，`stageA-b5matching-green.log` 40 项通过；此前的 53 项与此有重叠 |
 | 界面回归 | `stageA-ui24deck.log` 与 `stageA-ui25merge.log` 各 595 + 38 项通过，后续 `ui25frame` 定向 90 项。不同工作树与测试集合，不累加，也不声称 B5 最终包重新执行全部用例 |
-| 主仓 CI | [bfdd52fd / 51535470431](https://github.com/znzsofficial/NeLuaJ/actions/runs/51535470431) 的 language、VM、hybrid 通过，Legacy 跳过。早于本地两轮 UI 和 B5 修复，交付时需在获授权的候选提交上复验 |
+| 主仓 CI | [527b9d6e / 51566990012](https://github.com/znzsofficial/NeLuaJ/actions/runs/51566990012) language、VM、hybrid 通过，Legacy 跳过。Hybrid 首轮下载 ECJ 遇 429，重跑通过。含两轮 UI 与恢复修复，未含本轮测点 |
 | 最近独立安装对照 | `D:/NeLuaJ-Test/preview-1218/auto-aot/l3weight-214017/org.example.iter.apk`，SHA-256 `8bf204b985fc8c7562a8680f3457328b73c168a96991f7d0e2046793eef67f89`。早于编译器整理、L4、C1、L5；[较早的分档表](#b5-前的压缩点核对)中模板 DEX 和内置运行分别解读 |
 
 后续单列 C1/L4/L5 独立安装、ARM64、进程回收、低内存和升级。API 26 暂停。开发包与独立应用按各自源码、配置和摘要记录，不跨设备推算速度。
+
+### L4 受控绘制 View
+
+2026-12-24，`D:/NeLuaJ-Test/preview-1218/`。Hybrid IDE Debug `apps/ide/build/outputs/apk/debug/native-ide-debug.apk` SHA-256 `c6838c180b30080e4a10715db2352554877744502be24520eeec5fcebd3da2ed`。设备证据 `draw-l4-1224/`，Android 16 x86_64 Lite。已保留同摘要本地副本 `D:/NeLuaJ-Test/preview-1218/draw-l4-1224/NeLuaJ-0.1-Preview-Debug-c6838c18.apk`，不随仓库发布。复跑见[夹具说明](../../tests/runtime/pipeline/README.md#受控绘制-view-原型)。
+
+- `stageA-drawl4first.log`：同步代理 9、PhoneBuild 10、DrawView 3、编辑器草稿 1 项及 Debug 构建通过。`drawl4vm` 无 D8 版 3 项通过，包含明确拒绝。`drawl4abi` Hybrid 两个绘制测试类 4 项、PageClasses 4 项，含同名父加载器冲突。`drawl4real` 将内置与导出编译对照改为完整 ProbeDraw 夹具后单验通过：同 DEX、同代码摘要、入口仍为 VM，类清单仅 `demo.MeterView`。测试集有重叠。SDK 37.2 `javap` 核对公开非 final 父类、公开构造器及 protected 方法描述符；ASM 检查两个父调用各一次、先于相应宿主调用。APK 审计 15 项通过，IDE 和三档模板 DEX 均有 ViewFrame 和 Painter，均未预置工程类。
+- `java/generated/again` 和对应 `Done`：手写 Java 对照与两次构建期子类的截图区域 `(0,110)–(1080,1100)` 分别逐像素一致。点击前 RGB `(30,80,220)`，点击后 `(255,150,20)`。同一 `:nelua` 进程 3298 中 View 身份 150028776 → 75677997，先销毁再重建；第二次 VM 与 D8 命中。`end.log` 中创建、绘制、点击、暂停和销毁均在 main 线程。
+- `errorback/jump`：绘制故意抛错后仍能重绘，返回点击输出跳到 `main.lua:27`。`asyncdraw` 异步绘制在 `main.lua:21` 注册时拒绝。`duplicate` 同名 JAR 在编辑器 `main.lua:1` 拦截。销毁后旧回调失效由 JVM 反例验证，未做堆快照。独立编译仅覆盖 `compileExport`，未签名、安装、升级或验证 ARM64。同一夹具的交付证据留 C2/C3 补验。
+
+### B5 原生手册验收
+
+2026-12-24，证据根 `D:/NeLuaJ-Test/preview-1218/`，设备与对照脚本在 `native-guide-1224/`。`compare.py` 从当时 HEAD `527b9d6e` 取旧 HTML，比对六份 JSON：175 章的顺序、标题、锚点一致；1037 个新块中，153 个代码块原文逐字符一致，13 张表逐单元格对照，32 个链接目标一致。普通文本和表格忽略空白比较。目录隔离后重跑对照时，须固定旧提交并从 `apps/ide/src/main/assets/res/doc` 读取新资产。
+
+- `tools/render-nelua-help.ps1 -Check`：生成器 6 项通过，API 97 条、TaskApi 35 项、ViewMethod 6 项。`stageA-nativeguide1224.log`：HelpBookTest 和 SymbolHelpTest 各 5 项通过，Hybrid Debug `c32270b1079be2a8a1263b719e5aebaba32fb3ddf5b8f971b5a097bf760e70a4`。`apk.py` 调用 `check_ide_assets` 核对源文件并打开三档嵌入模板检查手册隔离。未做发行签名或独立安装。
+- Android 16 x86_64 只读模拟器。`language/project/code/search/hits/api`：从参考页打开语言手册、跨手册跳转、返回、目录、搜索 appfile.delete。`pasted/json`：将剪贴板回贴到输入框，示例 424 个字符与原串一致，JSON 解析后仅含 appfile.delete。`scroll1/next/scroll2/scroll3/rotate`：滚动后下一篇再返回、关闭强停后继续阅读、横屏，示例后段落顶部均为 554 px。旧 WebView 书签只保证原章节，原像素偏移不迁移。
+- `darktable/tablepan/legacy/ai`：320 dp、1.3 倍字体、深色，布局表右列可横滑查看，迁移手册和 AI 原文可打开。抽样页面树无 WebView。光标帮助以 JVM 测试为据，未逐章在设备上点击。
+- `stageA-nativeguidewrap1224.log`：AI 速查长段落改为自动折行。最终 `apps/ide/build/outputs/apk/debug/native-ide-debug.apk` SHA-256 `8239d6fbf380d41a2f0790ba22595724e21250a0454119557c842d7c4ad90a5a`。覆盖安装后「继续阅读」打开上次已保存的 Legacy 迁移章节，改从 AI 编码参考进入。`wrapped.png` 验证 320 dp 深色大字折行。`aicopy.xml` 只读到前 5000 字符，另在隔离工程 GuidePaste 粘贴并保存，24882 字节与 `docs/ai/NELUA.md` 完全相同。复核最终 APK 的 IDE 资产及三档模板隔离通过，未重跑首包全部交互。
+
+- 初次清单检查报 59 处差异：原 `ide/content` 同时供 Legacy 使用。将六份旧 HTML 和 CSS 原样迁到 `legacy/app/src/main/assets/res/doc/`，逐字节对照旧提交；新版 JSON 放入 `apps/ide/src/main/assets/res/doc/`。`stageA-nativeguideassets1224.log` 新版 10 项及重建通过，APK 摘要与上面折行包完全一致。`stageA-nativeguidelegacy1224.log` Legacy MCP 7 项及 Agent 目录 1 项通过。生成器 6 项、APK 审计测试 15 项、文档清单 1600 项引用通过。未运行 Legacy 整套设备测试。
+
+### B5 单文件重跑实测
+
+2026-12-24，Android 16 x86_64，SwiftShader，2240×3100，420 dpi，1536 MiB，Lite，可信 Java 权限。`D:/NeLuaJ-Test/preview-1218/` 下 `stageA-l6run2001.log` 为 Hybrid 构建，`stageA-l6metrics2018.log` 为补断言后 PhoneBuildTest 10 项通过。Debug SHA-256 `446f4e32ed7d879237cc9cc46c17055d4ed751f7525d27d18f19729daaf0a054`。本地 `l6-1224-200057/data/` 保存环境、输入摘要、逐次日志、界面树、RSS、报告 XML 和 results.csv。[复跑步骤](../../tests/runtime/art/rerun/README.md)按实际分段执行顺序整理；收尾加强了全新模拟器检查和 XML 编码，未从头再跑整套。
+
+31 次成功交互，另有一次预期失败和关测点检查。下表为 ms，扣除信任确认（首次 3320 ms）；快照等子项包含在总时长内。点击列包含自动化取日志及注入等待。编辑到运行 6042–6833 ms 主要含 UI 树读取与切标签，单列。首次与重启 PID 2945 → 3940。
+
+| 输入 | VM 编译/复用 | 编译总计 | 其中 Lua | 到内容帧 | 到点击回调 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 首次 / 强停重开 | 3/0 | 323 / 585 | 273 / 468 | 2055 / 2076 | 2251 / 2322 |
+| AA1 / AA2 | 0/3 | 6.24 / 0.58 | 0.46 / 0.23 | 592 / 565 | 1006 / 992 |
+| 草稿 B / 撤销 A | 1/2 → 0/3 | 24.3 / 16.8 | 14.5 / 10.4 | 859 / 723 | 1273 / 1057 |
+| 资源 R2 / 恢复依赖 | 0/3 | 1.99 / 4.67 | 1.15 / 1.15 | 686 / 618 | 1060 / 938 |
+| 原生自动选编 A / 热 A / B / 撤销 | 2/0 → 0/2 → 1/1 → 0/2 | 1535 / 83 / 34 / 55 | 543 / 82 / 17 / 54 | 3396 / 1033 / 792 / 704 | 3691 / 1531 / 1240 / 1083 |
+| 协程纯 VM 首次 / 热 A | 3/0 → 0/3 | 60 / 0.91 | 55 / 0.62 | 1997 / 522 | 2179 / 890 |
+| 协程显式选编 A / 热 A / B / 撤销 | 2/0 → 0/2 → 1/1 → 0/2 | 860 / 12 / 95 / 76 | 207 / 4 / 94 / 74 | 2367 / 499 / 671 / 692 | 2551 / 891 / 1074 / 1055 |
+
+- `B-vm` 编辑器至交接 145 ms，至运行页创建另 60 ms；绑定 11.38、发射 1.19。loader 结束至夹具 ready 264，至内容帧另 332。AA1、AA2、vm5–7 热跑到帧 459–592，Lua 0.18–0.46。设备注入前至设置文字后约 32–44（13 次，10 ms 精度）；后续绘制完成约 160–209（11 次，auto6 和 C-auto-back 的帧结束值无效留空）。初轮没有帧统计，保留空列。运行进程 RSS 单点见 CSV，不代表峰值。
+- `marker.lua` 磁盘始终为 1。纯 VM A → B → A 摘要前缀 `811d0b → b20cbe → 811d0b`。仅资源变化读到 R2，代码摘要不变。移走 label.lua 后在编辑器报 `main.lua:5：缺少模块 label`，未交接；恢复后 DONE-A。未直接触发运行进程的缺依赖检查。
+- 两档选编报告均仅 `label.lua`，2696 B DEX。草稿 B 改变代码摘要且 D8 命中。改选编目标为 C，自动 / 显式 D8 重新生成 334.64 / 267.71，恢复命中 0.38 / 2.58，摘要 `8a69db → b45e80 → 8a69db`。自动绑定含在 Lua 总计，独立 bind 只计可缓存 VM 路径。工程资源归档校验另计，未含 Android XML 链接、Java 源码、JAR/AAR 或导出。INFO 关闭后只剩夹具日志，点击有效。
 
 ### B5 十六标签首次重开
 

@@ -8,6 +8,7 @@ import com.nekolaska.config.ProjectLibraries;
 import com.nekolaska.config.AarManifest;
 import com.nekolaska.config.ModuleSelection;
 import com.nekolaska.layout.ResourceArchive;
+import com.nekolaska.rules.DrawViewContract;
 import java.io.*;
 import java.nio.channels.*;
 import java.util.*;
@@ -18,7 +19,12 @@ import java.util.function.BooleanSupplier;
 public final class PhoneBuild {
     private PhoneBuild() {}
     public record Image(Map<String,byte[]> assets, byte[] dex, String codeSha256, String report,
-                        String resourceSummary, AndroidInput android) {}
+                        String resourceSummary, AndroidInput android, Metrics metrics) {}
+
+    /** Numeric counterpart of BuildReport. Never retain compiled inputs or a second asset map. */
+    public record Metrics(int compiled, int reused, long lookupNs, long bindNs, long emitNs, long luaNs,
+                          int whole, int partial, int extracted, long javaNs, long d8Ns, boolean d8Reused,
+                          long resourceCheckNs) {}
 
     /** IDs belong to a particular linked package, never to a previous build or a different host. */
     public record Symbols(Map<String,Map<String,Integer>> ids, Map<String,int[]> styleables, byte[] preview) {}
@@ -92,6 +98,22 @@ public final class PhoneBuild {
         if (!exporting && !libraries.nativeLibraries().isEmpty())
             throw new IOException("工程含 JNI 原生库。内置运行不加载 .so，请打包后在匹配 ABI 的设备上安装。");
         var dependencies = new TreeMap<>(libraries.classes());
+        String drawView = null;
+        byte[] entrySource = lua.get("main.lua");
+        if (entrySource != null && entrySource.length != 0 && (entrySource[0] == '-' || entrySource[0] == (byte) 0xef)) {
+            try {
+                drawView = DrawViewContract.declaration(new String(entrySource, java.nio.charset.StandardCharsets.UTF_8),
+                        trustedJava, selection.owner);
+            } catch (IllegalArgumentException invalid) {
+                throw new IOException("main.lua:1: " + invalid.getMessage(), invalid);
+            }
+            if (drawView != null) {
+                if (dependencies.containsKey(drawView) || javaSources.containsKey("java/" + drawView.replace('.', '/') + ".java"))
+                    throw new IOException("main.lua:1: 自定义 View 与工程类重名 " + drawView);
+                check(cancelled);
+                dependencies.put(drawView, DrawViewEmitter.emit(drawView));
+            }
+        }
         for (var file : libraries.androidResources().entrySet()) {
             if (!RunSnapshot.androidResource(file.getKey()) || resources.putIfAbsent(file.getKey(), file.getValue()) != null)
                 throw new IOException("Android 资源无效或重名：" + file.getKey());
@@ -131,7 +153,7 @@ public final class PhoneBuild {
         if (!java && effectiveMode(selection) == ModuleSelection.Mode.VM) {
             var vm = PhoneBundle.compileVm(lua, cancelled);
             String details = BuildReport.vm(vm);
-            return image(vm.assets(), null, automatic ? "全 VM（此 IDE 未内置 D8）" : "全 VM", details, android, cancelled);
+            return image(vm.assets(), null, automatic ? "全 VM（此 IDE 未内置 D8）" : "全 VM", details, android, cancelled, vm, 0, null);
         }
         // The runner and packager live in different processes. Keep the inode stable.
         try (var file = new RandomAccessFile(new File(privateDir, "nelua-d8.lock"), "rw");
@@ -148,18 +170,19 @@ public final class PhoneBuild {
             var title = owner ? "原生页面有界自动编译" : automatic ? "自动编译" : paths.isEmpty() ? "Lua 全 VM" : "指定编译";
             var report = new StringBuilder();
             if (probe == null) BuildReport.mixed(report, result, whole, automatic, java);
+            if (drawView != null) report.append("\n自定义 View  ").append(drawView);
             if (automatic) plan.forEach((path, reason) -> report.append("\n")
                     .append(reason == null ? "DEX  " : "VM  ").append(path)
                     .append(reason == null ? "" : "\n  " + reason));
             else for (String path : paths) report.append("\nDEX  ").append(path);
             if (probe != null) report.append(probe.report());
-            if (!java) return image(result.assets(), result.dex(), title, report, android, cancelled);
+            if (!java) return image(result.assets(), result.dex(), title, report, android, cancelled, result.lua(), whole, result);
             var assets = new LinkedHashMap<>(result.assets());
             var names = result.projectDescriptors();
             assets.put("assets/" + ProjectClasses.ASSET, ProjectClasses.encode(names));
             for (String path : javaSources.keySet()) report.append("\nJava  ").append(path);
             for (String path : archives.keySet()) report.append("\n依赖  ").append(path);
-            return image(Collections.unmodifiableMap(assets), result.dex(), title + "（Java 类 " + names.size() + " 个）", report, android, cancelled);
+            return image(Collections.unmodifiableMap(assets), result.dex(), title + "（Java 类 " + names.size() + " 个）", report, android, cancelled, result.lua(), whole, result);
         } catch (OverlappingFileLockException conflict) {
             throw busy();
         } catch (LinkageError e) {
@@ -188,10 +211,12 @@ public final class PhoneBuild {
     }
 
     private static Image image(Map<String, byte[]> assets, byte[] dex, String title, CharSequence details,
-                               AndroidInput android, BooleanSupplier cancelled) throws IOException {
+                               AndroidInput android, BooleanSupplier cancelled, PhoneBundle.VmBuild lua,
+                               int whole, MixedPack.Result mixed) throws IOException {
         check(cancelled);
         // Both embedded execution and export consume this exact archive. Never interpret assets
         // as resource declarations or look for a second copy in a mutable project directory.
+        long checkStart = System.nanoTime();
         String resources = "";
         byte[] archive = assets.get("assets/" + ResourceArchive.NAME);
         if (archive != null) {
@@ -202,6 +227,7 @@ public final class PhoneBuild {
                 resources = "工程资源 " + catalog.references().size() + " 项，已合并 " + catalog.fragmentCount() + " 个分片";
             check(cancelled);
         }
+        long resourceCheck = System.nanoTime() - checkStart;
         String code = UserCodeDigest.compute(assets, dex, android.nativeLibraries());
         if (!android.nativeLibraries().isEmpty()) {
             var abis = new TreeSet<String>();
@@ -214,7 +240,11 @@ public final class PhoneBuild {
         String summary = resources.isEmpty() ? "" : "\n" + resources;
         if (!android.files().isEmpty()) summary += "\nAndroid 资源 " + android.files().size() + " 个文件" +
                 (android.preview() == null ? "" : "，页面资源包已生成");
-        return new Image(assets, dex, code, title + "\n用户代码 SHA-256  " + code + summary + details, resources, android);
+        return new Image(assets, dex, code, title + "\n用户代码 SHA-256  " + code + summary + details, resources, android,
+                new Metrics(lua.compiled(), lua.reused(), lua.lookupNanos(), lua.bindNanos(), lua.emitNanos(),
+                        lua.totalNanos(), whole, lua.partialModules(), lua.extractedFunctions(),
+                        mixed == null ? 0 : mixed.javaNanos(), mixed == null ? 0 : mixed.dexNanos(),
+                        mixed != null && mixed.dexReused(), resourceCheck));
     }
 
     private static void check(BooleanSupplier cancelled) {

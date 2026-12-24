@@ -13,6 +13,14 @@ import kotlin.coroutines.resume
 import java.io.File
 import java.util.function.Consumer
 
+// Same boot clock as RunPage; never record document contents, paths or identities.
+internal fun EditorActivity.runMark(event: String) {
+    if (github.znzsofficial.neluaj.BuildConfig.DEBUG &&
+        android.util.Log.isLoggable("NeLuaBench", android.util.Log.DEBUG)) {
+        android.util.Log.d("NeLuaBench", "$event t=${android.os.SystemClock.elapsedRealtimeNanos()}")
+    }
+}
+
 /** Commands consume the same source snapshot as the Sora pane. The editor
  * remains responsible for the final edit and never runs a project on preflight. */
 internal class EditorCommands(
@@ -173,6 +181,7 @@ internal class EditorCommands(
     private fun launch(pack: Boolean) {
         val log = screen.session.output
         if (log.launching) return
+        if (!pack) screen.runMark("run")
         val id = screen.revision
         val input = screen.buffer()
         val cache = screen.cacheDir.path
@@ -184,12 +193,16 @@ internal class EditorCommands(
         screen.operation(title, failure = { panel.output(run, it.summary(), error = true) }) {
             var pending: NeLuaRun.Plan? = null
             try {
+                if (!pack) screen.runMark("snapshot")
                 val overlays = screen.session.snapshot(input).await()
+                if (!pack) screen.runMark("overlays")
                 val (plan, scope) = withContext(Dispatchers.IO) {
                     require(NeLuaConfig.present(screen.root.path)) { "工程配置已移动，请重新打开工程" }
                     val stamp = if (pack) null else ProjectIdentity.stamp(screen.root)
+                    if (!pack) screen.runMark("prepare")
                     val frozen = NeLuaRun.prepareDirect(cache, screen.root.path, input.document.file.path, input.text, pack,
                         overlays, screen.session.identity.runtime).also { pending = it }
+                    if (!pack) screen.runMark("prepared")
                     frozen to if (stamp == null || frozen.error != null) null else {
                         require(stamp == ProjectIdentity.stamp(screen.root)) { "工程目录已更换，请重新打开工程" }
                         RunScope(screen.session.identity, stamp,
@@ -207,12 +220,14 @@ internal class EditorCommands(
                 }
                 val reminders = RunReminder(screen)
                 val confirm = scope?.takeIf(reminders::needsConfirmation)
+                if (confirm != null) screen.runMark("confirm")
                 if (confirm != null && (!confirmRun(confirm) || !screen.current(id) ||
                             !screen.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
                     panel.output(run, "已取消运行")
                     return@operation
                 }
                 val sync = scope?.synchronousUi == true
+                if (confirm != null) screen.runMark("confirmed")
                 val trusted = scope?.trustedJava == true
                 panel.output(run, if (pack) "正在启动内置打包器" else
                     "正在启动内置运行时 · ${if (sync) "原生同步页面" else "协程页面"} · ${plan.runtime.id}")
@@ -220,6 +235,7 @@ internal class EditorCommands(
                 val events = if (pack) null else log.connect(run, trusted, sync) { entry ->
                     if (log.revision != null) plan.locateSource(entry) else null
                 }
+                if (!pack) screen.runMark("handoff")
                 val started = NeLuaRun.launchDiagnostic(screen, plan, pack, output,
                     appearance = if (pack) IdeTheme.packAppearance(screen) else null, events = events) { error ->
                     if (events != null) events.problem(error, true)

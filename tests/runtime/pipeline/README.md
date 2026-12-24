@@ -8,6 +8,14 @@
 
 [已有设备证据](../../../docs/language-runtime/06-validation.md#b5-前的压缩点核对)按构建、档位和操作分别记录。下方是当前样例的复现步骤。ProbeL4 和 ProbeL5 在不同批次增加过控件和断言，旧截图、坐标与当前代码不一定对应。
 
+## 受控绘制 View 原型
+
+[ProbeDraw](ProbeDraw/main.lua) 使用 [Lite 可信原生页](ProbeDraw/nelua.json)。开发实验仅识别 `main.lua` 的首行 `--@preview-view demo.MeterView extends android.view.View onDraw(android.graphics.Canvas)`。入口仍走 VM，生成类需要 Hybrid IDE 的 D8。该注释只供原型验证，不能据此推断任意 Java 继承或手动 `super` 已支持。
+
+1. IDE 构建后，设置 JDK 21 的 `JAVA_HOME`，从仓库根目录通过 `tools/with-test-temp.ps1` 执行 `pwsh -NoProfile -File tests/runtime/art/draw/control.ps1 -AndroidJar <SDK 的 android.jar> -Output <全新目录>`。将其中的 `DrawControl` 与 `ProbeDraw` 分别放进隔离测试设备。对照工程用[手写 Java 子类](../art/draw/control/demo/MeterView.java)的单类 JAR；SDK 和宿主类不进 JAR。
+2. 点击运行并确认信任，初始蓝色、READY；点击绘图区后橙色、DONE。`ProbeDraw` 日志应先创建再同步绘制。离开重开后核实 View 身份更新、旧回调失效。DRAW ERROR 应定位到 Lua 中的显式 `error`，检查不会造成宿主闪退。
+3. 关闭可信 Java 或改为协程页、替换父类或方法签名、与源码或本地依赖重名时应阻止生成。画布限当前同步调用使用，不保存，不异步转交。比较内置与导出编译的 VM 入口、工程类清单、DEX 和用户代码摘要；独立安装另验。
+
 ## 原生异步函数组合
 
 [ProbeL5](ProbeL5/main.lua) 使用[可信原生页、纯 VM](ProbeL5/nelua.json)。

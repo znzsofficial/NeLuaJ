@@ -118,7 +118,9 @@ Compare-Inventory 'Layout modules vs LuaLayout inventory' $layoutFiles $document
 
 # Keep the bundled API catalog complete, including support files. Read declarations
 # as text; neither HTML scripts nor the Lua help catalog are executed here.
-$bundledRoots = @('legacy/app','ide/content') | ForEach-Object { Join-Path $Root "$_/src/main/assets/res/doc" }
+$bundledRoots = @(Join-Path $Root 'legacy/app/src/main/assets/res/doc')
+$nativeGuides = Get-ChildItem -LiteralPath (Join-Path $Root 'apps/ide/src/main/assets/res/doc') -File -Recurse
+Compare-Inventory 'Native IDE guides' @($nativeGuides.Name) @('nelua_ai.json','nelua_api.json','nelua_language.json','nelua_layout.json','nelua_legacy.json','nelua_project.json')
 $catalogText = Read-RepositoryText 'legacy/app/src/main/assets/res/doc/agent_docs.md'
 # Match the reader's catalog syntax, including the separator and a description.
 # A path merely mentioned in prose does not make the article discoverable.

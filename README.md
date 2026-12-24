@@ -170,7 +170,7 @@ The Lua runtime keeps the familiar declarative ergonomics — `loadlayout`, `lua
 - **Implementation:** [home/editor](./docs/legacy/HOME.md) · [Agent](./docs/legacy/AIAgent.md) · [tool tasks](./docs/legacy/TOOL_TASKS.md) · [file transactions](./docs/legacy/FILE_MUTATIONS.md) · [MCP server](./docs/legacy/MCP_SERVER.md) · [runtime](./docs/legacy/LuaJRuntime.md) · [Activity](./docs/legacy/LuaActivity.md) · [layout](./docs/legacy/LuaLayout.md) · [builder handoff](./docs/legacy/BuilderHandoff.md).
 - **History:** [historical design index](./docs/legacy/README.md#历史设计与记录) — retained for context, not current capability guarantees.
 
-Repository maintenance documents are primarily Chinese; bundled guides include English versions where listed. Open bundled HTML through the app's Help page or a local browser; GitHub may show its source instead of rendering it.
+The new IDE renders [six offline guides](./docs/manual/README.md) with native Android views. The Legacy guides above include English versions where listed. Open their HTML in the Legacy Help page or a local browser.
 
 `tests/bench_override.lua` is a device-only benchmark of the override/dx pipeline. A desktop JVM can generate the dex bytes, but it cannot load them.
 

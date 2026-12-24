@@ -50,7 +50,9 @@ class SymbolHelpTest {
 
     @Test fun fallbackKeepsTheSearchTermAndDisplaysAnOfflineExcerpt() {
         val book = HelpBook {
-            if (it == "doc.css") "" else """<main class="markdown-export"><h1>帮助</h1><p>TextView 设置标题</p></main>"""
+            """{"version":1,"chapters":[{"anchor":"","title":"帮助","blocks":[
+                {"type":"text","runs":[{"text":"TextView 设置标题"}]}
+            ]}]}"""
         }
         val match = SymbolHelp.reference("TextView", book)
         assertEquals("TextView", match.apiTerm)

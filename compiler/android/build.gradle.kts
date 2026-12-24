@@ -13,6 +13,7 @@ tasks.withType<JavaCompile>().configureEach { options.release.set(17) }
 val hybrid = gradle.extra["neluaFullIde"] as Boolean
 tasks.test {
     inputs.dir(rootProject.file("tests/runtime/pipeline/Probe26"))
+    inputs.dir(rootProject.file("tests/runtime/pipeline/ProbeDraw"))
     inputs.dir(rootProject.file("samples/lua-releases/phone"))
     inputs.dir(rootProject.file("samples/lua-cards/mixed"))
     providers.gradleProperty("neluaDeckLibs").orNull?.let {
@@ -21,7 +22,10 @@ tasks.test {
         systemProperty("neluaDeckLibs", libs.absolutePath)
     }
 }
-if (!hybrid) sourceSets.main { java.srcDirs("src/vmOnly/java", "src/noJava/java") }
+if (hybrid) {
+    sourceSets.main { java.srcDir("src/hybrid/java") }
+    sourceSets.test { java.srcDir("src/hybridTest/java") }
+} else sourceSets.main { java.srcDirs("src/vmOnly/java", "src/noJava/java") }
 dependencies {
     api(project(":host-contract"))
     implementation(project(":phone-compiler"))

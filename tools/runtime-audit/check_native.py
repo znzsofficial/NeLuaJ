@@ -42,6 +42,7 @@ HOST = {'org.luajvm.vm.LuaPlatform', 'org.luajvm.core.LuaThread', SPI, PROVIDER,
 EMBEDDED_PAGES = {'com.nekolaska.embedded.SupportRunActivity$AndroidX',
                   'com.nekolaska.embedded.SupportRunActivity$Material'}
 UI = {'com.nekolaska.ui.LuaApplication', 'com.nekolaska.ui.LuaScreenActivity',
+      'com.nekolaska.ui.ViewFrame', 'com.nekolaska.ui.ViewFrame$Painter',
       'com.nekolaska.ui.ProjectPageActivity', 'com.nekolaska.ui.LuaUi'}
 IDE = {'com.nekolaska.ide.ProjectsActivity', 'com.nekolaska.ide.EditorActivity',
        'com.nekolaska.io.FileMutationEngine', 'com.nekolaska.home.ProjectInventory',
@@ -88,10 +89,13 @@ def contract_id(data):
 
 def check_ide_assets(apk):
     assets = ROOT / 'ide/content/src/main/assets'
-    for name in ('android.json', 'res/doc/doc.css', 'res/doc/nelua_ai.html',
-                 'res/doc/nelua_language.html', 'res/doc/nelua_layout.html', 'res/doc/nelua_project.html',
-                 'res/doc/nelua_legacy.html', 'res/doc/nelua_api.html'):
-        check_copy(apk, 'assets/' + name, assets / name)
+    check_copy(apk, 'assets/android.json', assets / 'android.json')
+    guides = {f'assets/res/doc/nelua_{name}.json' for name in
+              ('ai', 'language', 'layout', 'project', 'legacy', 'api')}
+    require({p for p in apk.namelist() if p.startswith('assets/res/doc/') and not p.endswith('/')} == guides,
+            'expected only the six native guide assets')
+    for name in guides:
+        check_copy(apk, name, ROOT / 'apps/ide/src/main' / name)
     for preset in ('files', 'android', 'starter', 'form', 'pages'):
         files = ['main.lua.tpl', 'layout.lua.tpl', 'README.md.tpl']
         if preset not in ('starter', 'form'):

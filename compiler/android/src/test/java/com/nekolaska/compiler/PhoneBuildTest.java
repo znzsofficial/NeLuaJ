@@ -49,6 +49,9 @@ public class PhoneBuildTest {
                 "other.lua", "return function(s) return s + 1 end".getBytes());
         var vm = PhoneBuild.compile(dir.getRoot(), sources, ModuleSelection.VM, () -> false);
         assertNull(vm.dex());
+        assertEquals(3, vm.metrics().compiled() + vm.metrics().reused());
+        assertEquals(0, vm.metrics().d8Ns());
+        assertEquals(0, vm.metrics().whole());
         assertTrue(vm.report(), vm.report().contains("缓存查询"));
         assertFalse(vm.report().contains("运行收益"));
         assertTrue(vm.assets().containsKey("assets/validate.luac"));
@@ -60,6 +63,9 @@ public class PhoneBuildTest {
             assertNotNull(image.dex());
             assertFalse(image.assets().containsKey("assets/validate.luac"));
             assertTrue(image.report(), image.report().contains("DEX  validate.lua"));
+            assertEquals(1, image.metrics().whole());
+            assertEquals(2, image.metrics().compiled() + image.metrics().reused());
+            assertEquals(0, image.metrics().partial());
             assertTrue(image.report(), image.report().contains("VM  other.lua"));
             assertTrue(image.report(), image.report().contains("Lua AOT 覆盖 1/3 个模块\n整模块 1"));
             assertTrue(image.report(), image.report().contains("纯 VM 2"));

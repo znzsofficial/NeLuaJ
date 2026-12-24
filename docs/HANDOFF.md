@@ -2,17 +2,21 @@
 
 ## 压缩后先读
 
-**2026-12-24 · 下一件事：B5 工程效率与 L6 单文件重跑测量。** [两仓现状](#先打开正确的目录) → [正式排期](DEVELOPMENT_ROADMAP.md#当前工作顺序) → [产物与边界](language-runtime/06-validation.md#当前开发检查点) → [首轮对照](language-runtime/21-runtime-optimization.md#b5-与-l6-单文件重跑)。本次压缩只整理文档，未采集重跑数据。先测非当前 Lua 草稿改一行后多久能操作页面，不先实现跨进程缓存或修改选编策略。
+**2026-12-24 · 下一批：[原生入口收整与 LuaDrawable](language-runtime/26-native-ui.md#原生入口收整)。** 先查[两仓状态](#先打开正确的目录)、[正式顺序](DEVELOPMENT_ROADMAP.md#当前工作顺序)和[最近验收](language-runtime/06-validation.md#当前开发检查点)。本次压缩前只调整后续设计和文档。`LuaDrawable`、`screen.state` 和 `screen.bind` 尚未在新版实现。
 
-**开发基线。** 主仓 `ff8d1ecc` 的两条 native CI 均因旧提示文案断言失败。`bfdd52fd` 改为检查 `TaskApi.LAUNCH_CALLBACK.detail` 前缀并单验不可选中，允许追加工程说明。[Android CI 51535470431](https://github.com/znzsofficial/NeLuaJ/actions/runs/51535470431) 的 language、VM、hybrid 及两档模板与 APK 审计通过，Legacy 按条件跳过。Builder `6470bda`。以上均已推送，接手时重新核对。UI 对照另留设备画面。
+**开发基线。** 主仓 `527b9d6e` 已含两轮 UI、B5 第一批及文档，[CI 51566990012](https://github.com/znzsofficial/NeLuaJ/actions/runs/51566990012) 第二次通过。Builder `6470bda`。此后 B5 测点、原生手册与 Legacy 目录隔离、L4 自绘 View 原型和新排期同属一次开发检查点。以实际 HEAD 和对应 CI 为准，后续提交需新授权。模拟器已关闭。
 
-**B5 第一批完成，[设备与回归记录](language-runtime/06-validation.md#b5-设备重开与同文草稿)。** 复现 A8 的 16 → 15 → 16，跳过失配的干净项。另修复了磁盘与草稿相同时标签误跳过的问题。下一步接续 B5 工程效率，优先量测同一工程单文件修改到再次运行的分段耗时和复用边界。
+**已验边界。** B5 [草稿恢复与冲突](language-runtime/06-validation.md#b5-设备重开与同文草稿)、[单文件重跑](language-runtime/06-validation.md#b5-单文件重跑实测)、[六本原生手册](language-runtime/06-validation.md#b5-原生手册验收)均已有定向证据。L4 [单个自绘 View](language-runtime/06-validation.md#l4-受控绘制-view)只验 Lite 内置交互、宿主模板类与导出编译。近期独立安装证据仍早于这些改动，未验 ARM64。
 
 **接续边界。** [两轮 UI](language-runtime/14-ide-product.md#新版-ide-界面改进)和 B5 首批已在本地合稿，手册与离线帮助已同步。复测按[新菜单路径](manual/phone-project.md#文件草稿与恢复)定位；旧脚本依赖常驻底板、顶栏保存或「+」时须先修订副本。保留 [PRODUCT.md](../PRODUCT.md) 的交互约束。按[原始架构十项对照](language-runtime/24-post-a8-plan.md#原始架构十项目标对照)跟进未完成项。已验阶段按需补测，暂不重做 UI 或发行收尾。
 
 ### 本次压缩后的源码入口
 
-**测量后的下一项：[B5 离线手册正文全原生化](language-runtime/14-ide-product.md#离线手册原生正文)。** 当前六本手册的目录与导航已原生化，正文仍依赖随包 HTML 和 WebView。保留 Markdown 源稿；完成正文、旧锚点及离线生成校验迁移后再推进受控 View 原型。
+1. 先看 [LuaUi](../runtime/host/src/android/java/com/nekolaska/ui/LuaUi.java) 的 `synchronousAccess`、`drawable`、`loadlayout`，以及 [PageEnvironment](../runtime/host/src/android/java/com/nekolaska/ui/PageEnvironment.java)、[PageController](../runtime/host/src/android/java/com/nekolaska/ui/PageController.java) 的注册与授权。对照[当前绘制示例](manual/language.md#原生绘制与主题取色)和 [API 契约](ai/api.json)。
+2. 复用 [PageDrawable](../runtime/host/src/android/java/com/nekolaska/ui/PageDrawable.java) 的画布恢复、透明度、重入与同步代理。每实例新增独立画笔，不复用内部图层画笔。原生页 `LuaDrawable` 用 `(canvas, paint, width, height)`，兼容双参数；原 `ui.drawable` 保留 `(canvas, width, height)`。沿用 [同步代理反例](../runtime/core/src/test/java/com/nekolaska/runtime/SynchronousProxyTest.java)。不需要为 Drawable 生成 View 子类。
+3. 首批可并行只读梳理 [Java 属性规则](language-runtime/26-native-ui.md#共享属性规则)，第二批再实现。之后按路线图先补 C1，再验证 [screen.state 与 screen.bind](language-runtime/26-native-ui.md#推荐的响应式写法)。不把设计样稿当作当前 API，已验单文件缓存和 L4 子类无需重做。
+
+### B5 重跑复测入口
 
 | 单文件重跑 | 先看代码 | 要回答的问题 |
 | --- | --- | --- |
@@ -103,9 +107,11 @@
 
 ## 先打开正确的目录
 
-两轮 UI 与 B5 检查点前，主仓 `main` 为 `bfdd52fdd9f77a241a97e85f64fe1059f6734e80`，91 个已跟踪修改、5 个未跟踪文件。Builder `main` 为 `6470bda0233879d55fd803471c847892d62850d8`，工作区干净。两仓各一个工作树，暂存区与 stash 均空，本地 `HEAD...origin/main` 均为 `0 0`。这是本地跟踪引用；接手须重新核对，文档修订也会改变计数。
+**B5 测量、手册与 L4 绘制检查点前的记录。** 主仓 `main@527b9d6e3cb10332085e088ee54dadf61cd61621`，同级 Builder `main@6470bda0233879d55fd803471c847892d62850d8`。两仓均一个工作树，暂存和 stash 为空，`HEAD...origin/main` 均为 `0 0`，仅代表本地跟踪引用。Builder 干净；主仓有未提交和未跟踪工作。以下计数仅供追溯，接手先实际检查。
 
-**UI 与 B5 开发检查点。** 用户单独授权将本批 105 个修改和 5 个新文件提交并推送到主仓 `main`。以实际 HEAD 与对应 CI 核对结果。新增文件为 [ChoiceSheet](../apps/ide/src/main/java/com/nekolaska/ide/ChoiceSheet.kt)、[IdeWindow](../apps/ide/src/main/java/com/nekolaska/ide/IdeWindow.kt)、[PanelRows](../apps/ide/src/main/java/com/nekolaska/ide/PanelRows.kt)、[ic_filter_output](../apps/ide/src/main/res/drawable/ic_filter_output.xml)、[FullDeckRecoveryTest](../apps/ide/src/test/java/com/nekolaska/ide/FullDeckRecoveryTest.kt)。接手时保留此后的工作区修改。后续提交推送仍需新授权。
+**本次检查点包含的关键文件。** 重点核对 `tests/runtime/art/rerun/` 与 `RunBench.java`，`GuideRows.kt`、`GuideText.kt` 与六份 `apps/ide/src/main/assets/res/doc/*.json`，`legacy/app/src/main/assets/res/doc/` 的六份 HTML 和 CSS，以及 L4 的 `DrawViewContract`、Hybrid 和 VM 两种 `DrawViewEmitter`、`ViewFrame`、`ProbeDraw`、Java 对照与测试。`ide/content/src/main/assets/res/doc/` 的七个删除是迁移配套变更，勿从旧版单独还原。提交前共 44 改、7 删、35 未跟踪；七个旧版文件均为等内容迁移。已有检查点不重复提交。
+
+**更早记录。** 两轮 UI 与 B5 首批已随 `527b9d6e` 推送，五个新增文件均已入仓。此前 `bfdd52fd`、105 改与 5 个未跟踪均属历史状态。旧授权已用完。
 
 直接打开现有 `C:\Users\NekoLaska\AndroidStudioProjects\NeLuaJ+`。下表保留本次阶段提交之前的工作区盘点，用于追溯迁移规模。接手时以两仓实际 HEAD 和 `git status --porcelain=v1 -uall` 为准，本机外部工具与验收记录不随 Git 分发。
 
@@ -158,7 +164,9 @@ git -C ../NeLuaJ+Builder worktree list
 
 ## 按需验证
 
-从主仓根目录执行。按改动选择其中一组。B5 重跑测量先按需核对 `:compiler:test` 的 `*VmChunkCacheTest`、`*DexImageCacheTest` 和 `:phone-build:test` 的 `*PhoneBuildTest`。只有改动恢复路径才用 `:workspace-core:test` 过滤 `*EditorDocumentsTest`、`*DraftJournalTest`，或 `:native-ide:testDebugUnitTest` 过滤 `*FullDeckRecoveryTest`、`*DeckHistoryTest`、`*DocumentDeckTest`。涉及文本缓存再加 `*DocumentContentsTest`。不要把下方完整候选命令当作接手前置步骤。
+原生入口首批优先覆盖 `SynchronousProxyTest`、`OwnerLuaPageTest` 中受影响的回调与关页行为，连同新增绘制及补全反例集中执行。涉及 Android 时用 Lite 原生页实测，并留一份旧 `ui.drawable` 及协程页兼容证据。新旧接口均验收后再更新契约和生成资产。下面的命令按历史任务保留，不能直接当作本批验收清单。
+
+从主仓根目录执行。按改动选择其中一组。复查 B5 重跑时按需核对 `:compiler:test` 的 `*VmChunkCacheTest`、`*DexImageCacheTest` 和 `:phone-build:test` 的 `*PhoneBuildTest`。只有改动恢复路径才用 `:workspace-core:test` 过滤 `*EditorDocumentsTest`、`*DraftJournalTest`，或 `:native-ide:testDebugUnitTest` 过滤 `*FullDeckRecoveryTest`、`*DeckHistoryTest`、`*DocumentDeckTest`。涉及文本缓存再加 `*DocumentContentsTest`。不要把下方完整候选命令当作接手前置步骤。
 
 ```powershell
 $jdk = Get-ChildItem 'C:/Program Files/Microsoft' -Directory -Filter 'jdk-21.*-hotspot' | Where-Object { (Test-Path "$($_.FullName)/lib/jvm.cfg") -and (Test-Path "$($_.FullName)/bin/javac.exe") } | Sort-Object { [version]($_.Name -replace '^jdk-|-hotspot$','') } -Descending | Select-Object -First 1

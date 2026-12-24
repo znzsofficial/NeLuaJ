@@ -5,7 +5,7 @@
 **当前处于内部开发，暂停公开发行。** 先按[开发路线](../DEVELOPMENT_ROADMAP.md#当前工作顺序)解决[实际开发缺口](23-product-review.md)。首版只交付一个 NeLua IDE APK，内置 Lua VM、自动 AOT、Java 编译器、D8 和打包器。无 D8 构建仅用于回归。Legacy 77 独立维护。
 
 - 试用者先看[安装、迁移与已知限制](../PREVIEW_0_1.md)。维护者按下表决定能否发布。
-- [发行收尾](06-validation.md#发行收尾与隔离检出)已验证 Windows 上隔离检出的完整 IDE、三档 Runtime 与随包声明。[基线 CI](06-validation.md#当前开发检查点) 已通过；两轮 UI 与 B5 检查点按对应提交核实 CI；正式候选仍需单独验证。正式签名与 ARM64 结果仍缺。
+- [发行收尾](06-validation.md#发行收尾与隔离检出)已验证 Windows 上隔离检出的完整 IDE、三档 Runtime 与随包声明。[基线 CI](06-validation.md#当前开发检查点) 覆盖 `527b9d6e` 的两轮 UI 和草稿恢复。后续重跑测点、原生手册和绘制原型按新的开发检查点核实 CI，正式候选须单独验证。正式签名与 ARM64 结果仍缺。
 - [第十三批](06-validation.md#第十三批-单一-ide-候选)记录当时工作区离线构建完整 IDE 的结果，已核验未签名 Release、三档模板、依赖提示和配置编辑。手机上的运行验证使用 Debug。
 - [第十二批](06-validation.md#第十二批-preview-候选)证明此前的 Material 工程可以导出、安装和覆盖升级。升级对象是用户应用。不能据此确认本次 IDE 的正式签名或升级兼容性。
 

@@ -38,7 +38,7 @@
 | 单方法接口和多方法表 | 绑定时检查抽象签名及处理器。多方法表按名分派，同名重载共用函数。原生属性和显式 setter 可绑定同一张表；未注册的默认方法会明确报错 | 评估按完整签名分派和默认方法的 Android 兼容范围 |
 | 外部 void 事件 | 按注册实例投递。[java.releaseProxy](../../runtime/core/README.md#页面接口代理) 可分别解除共享闭包的代理，排队事件交付前复核归属 | 设备验证 Activity 重建、事件源注销和迟到事件 |
 | 同步返回 | 默认协程页要求正在执行所属状态；原生页在所属主线程进入。需要立即返回值的接口拒绝异步处理器和不匹配的返回类型 | 继续验证重入、异常传播和 Android 触摸事件 |
-| 类重写 | 新宿主尚未实现 Lua 子类生成 | 按[路线图](../DEVELOPMENT_ROADMAP.md#原生应用接续与暂缓项)先验证一个自定义 View 的构造、父类调用、销毁和 DEX 归属 |
+| 类重写 | [自绘 View 构建期原型](#受控子类首个验证场景)已接通，仅一个固定父类和方法 | 独立安装、通用父类元数据和抽象方法检查尚未完成 |
 
 Java 重载匹配对 Lua 函数优先选择可代理的单抽象方法接口，同分需显式指定签名。单参数、无返回值的实例 `setOn…Listener` 成功替换或清空后释放此前自动创建的代理。显式 `java.proxy` 可能由多个对象共用，仍由调用方管理。嵌套 setter 以最后成功安装或清空的代理为准。原生页的[显式异步事件](15-android-pages.md#原生异步事件的验收约定)在接受事件时固定处理函数，并在启动前复核注册。
 
@@ -70,7 +70,12 @@ Java 重载匹配对 Lua 函数优先选择可代理的单抽象方法接口，�
 
 ### 受控子类首个验证场景
 
-**B5 重跑测量之后的原型，尚未交付。** 目标是在可信原生页用 Lua 定义一个自绘 View，用一次点击更新画面，离开后释放回调。先以等价工程 Java 类作行为对照。`override`、`super` 只是讨论用语，暂不冻结新语法或扩展到任意继承。
+**L4 实验，已做[内置交互与导出编译对照](06-validation.md#l4-受控绘制-view)。** [ProbeDraw](../../tests/runtime/pipeline/ProbeDraw/main.lua) 用第一行实验注释指定工程类名和绘制方法。Lua 调用 `MeterView(activity, function(view, canvas) … end)`，通过 `invalidate()` 请求重绘。此入口用于验证单个场景，未纳入稳定语言、AI 契约和自动补全，不冻结 `override` 或 `super` 语法。
+
+- [DrawViewContract](../../core/host-contract/src/main/java/com/nekolaska/rules/DrawViewContract.java) 只接受 `main.lua` 首行、带包名的合法工程类、Android SDK 的 `View(Context)` 与 `onDraw(Canvas)`。由 IDE 快照与 PhoneBuild 分别检查，构建模式另存 owner 标志，避免把 `jvmModules: []` 误当作协程页。缺少信任、非原生页、非法签名和同名类拒绝生成。只固定这一组 SDK 描述符，尚未统一 JavaCatalog、JavaPlatformTypes 和依赖来源。
+- [DrawViewEmitter](../../compiler/android/src/hybrid/java/com/nekolaska/compiler/DrawViewEmitter.java) 直接发射 Java 8 Class。公开 final 子类构造器先调用父构造器，每次进入 protected `onDraw` 先调用父方法一次。类随工程类进入 D8、`nelua.classes`、代码摘要和同一轮加载器。Lua 入口仍由 VM 执行。内部无 D8 版明确失败。
+- [ViewFrame](../../runtime/host/src/android/java/com/nekolaska/ui/ViewFrame.java) 防止绘制回调重入，成对保存和恢复画布。`Painter` 使用 `SynchronousCallback`，同步桥禁止挂起和延迟排队，解绑随页面关闭。普通 `BiConsumer` 仍允许异步事件，不能替代 Painter。Canvas 只在本次回调期间有效，可信工程不得保存或交给异步代码。代理约束无法阻止用户自行保存对象。
+- 后续把同一工程纳入独立安装和升级测试。验证前保留工程 Java 对照，暂不扩大到 Adapter、任意父类、触摸覆写或动态生成。扩大范围时按以下条件复核：
 
 1. 在构建期确定可访问父类、构造器、一个可重写实例方法和明确的父类调用目标。先验证描述符、生成类名、DEX 归属、重复类与类加载器边界。元数据保留 SDK、Runtime、工程依赖来源，IDE 分析不执行用户代码。
 2. 比较构造时机、父方法调用次数、同步回调、异常定位、页面销毁和重建。拒绝非法覆写、挂起式同步回调和未受支持的签名；缺少生成能力时给出明确诊断。保留原生页面 VM 语义及权限隔离。

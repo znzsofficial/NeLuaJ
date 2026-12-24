@@ -187,16 +187,76 @@ public class SynchronousProxyTest {
         @Override public Varargs call(Varargs args) { throw new AssertionError(); }
     }
 
-    public interface Borrowed extends PageJavaContext.SynchronousCallback { void draw(Object value); }
+    public static final class Canvas {}
+    public interface Borrowed extends PageJavaContext.SynchronousCallback { void draw(View view, Canvas canvas); }
 
     @Test public void eventSupportDoesNotLetBorrowedArgumentsEscapeSynchronousCallbacks() {
         var g = LuaStandard.standardGlobals();
         try (var context = PageJavaContext.synchronous(getClass().getClassLoader(),
-                callback -> g.withExecutionLock(callback::get), failure -> fail(), event -> fail())) {
+                callback -> g.withExecutionLock(callback::get), null, event -> fail())) {
             context.install(g);
             assertTrue(context.acceptsFunction(Runnable.class, new Async()));
             assertFalse(context.acceptsFunction(Borrowed.class, new Async()));
             assertThrows(IllegalArgumentException.class, () -> context.createProxy(new Class<?>[]{Borrowed.class}, new Async()));
+            var table = g.execute("return {draw=function(v, c) end}").arg1();
+            var painter = (Borrowed) context.createProxy(new Class<?>[]{Borrowed.class}, table);
+            table.set("draw", new Async());
+            assertThrows(IllegalArgumentException.class, () -> painter.draw(new View(1), new Canvas()));
+        } finally { g.close(); }
+    }
+
+    @Test public void borrowedDrawRunsInlineWithoutYieldAndDetachesOnClose() {
+        var g = LuaStandard.standardGlobals();
+        var view = new View(42);
+        var canvas = new Canvas();
+        try (var context = PageJavaContext.synchronous(getClass().getClassLoader(),
+                callback -> g.withExecutionLock(callback::get), failure -> fail(), event -> fail())) {
+            context.install(g);
+            g.set("view", Coercion.toLua(g, view));
+            g.set("canvas", Coercion.toLua(g, canvas));
+            g.set("depth", new LuaFunction() {
+                @Override public Varargs call(Varargs args) { return LuaValue.valueOf(g.running.nny); }
+            });
+            var draw = g.execute("""
+                    frames = 0
+                    return function(v, c)
+                        assert(rawequal(v, view) and rawequal(c, canvas))
+                        inside = depth()
+                        frames = frames + 1
+                    end
+                    """).arg1();
+            var painter = (Borrowed) context.createProxy(new Class<?>[]{Borrowed.class}, draw);
+            int before = g.running.nny;
+            painter.draw(view, canvas);
+            assertEquals(1, g.get("frames").toint());
+            assertTrue(g.get("inside").toint() > before);
+            assertEquals(before, g.running.nny);
+            assertTrue(PageJavaContext.owns(g, draw));
+            context.close();
+            assertFalse(PageJavaContext.owns(g, draw));
+            painter.draw(view, canvas);
+            assertEquals(1, g.get("frames").toint());
+        } finally { g.close(); }
+    }
+
+    @Test public void queuedPageRequiresInlineDrawButStillPostsOrdinaryVoidEvents() {
+        var g = LuaStandard.standardGlobals();
+        var events = new ArrayList<PageJavaContext.Event>();
+        try (var context = new PageJavaContext(getClass().getClassLoader(), events::add)) {
+            context.install(g);
+            var draw = g.execute("return function(v, c) drawn = true end").arg1();
+            var painter = (Borrowed) context.createProxy(new Class<?>[]{Borrowed.class}, draw);
+            var view = new View(42);
+            var canvas = new Canvas();
+            assertThrows(IllegalStateException.class, () -> painter.draw(view, canvas));
+            assertTrue(g.get("drawn").isnil());
+            g.runGuarded(() -> painter.draw(view, canvas));
+            assertSame(LuaValue.TRUE, g.get("drawn"));
+            assertTrue(events.isEmpty());
+            var tap = (Tap) context.createProxy(new Class<?>[]{Tap.class}, draw);
+            tap.invoke(new Button());
+            assertEquals(1, events.size());
+            assertEquals("invoke", events.get(0).method());
         } finally { g.close(); }
     }
 

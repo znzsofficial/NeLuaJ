@@ -81,9 +81,12 @@ public final class PageJavaContext implements LuaJavaContext, AutoCloseable {
     /** Some void interfaces borrow their arguments for the duration of the call only. */
     public interface SynchronousCallback {}
 
+    private static boolean borrowsArguments(Method method) {
+        return SynchronousCallback.class.isAssignableFrom(method.getDeclaringClass());
+    }
+
     private static boolean immediate(Method method) {
-        return method.getReturnType() != void.class ||
-                SynchronousCallback.class.isAssignableFrom(method.getDeclaringClass());
+        return method.getReturnType() != void.class || borrowsArguments(method);
     }
 
     /** Register a host implementation only for stateless interface defaults.
@@ -422,7 +425,7 @@ public final class PageJavaContext implements LuaJavaContext, AutoCloseable {
                 }
             }
             if (current == null || Globals.currentExecution() != current.state) {
-                if (method.getReturnType() != void.class) throw new IllegalStateException("Synchronous proxy requires its executing Lua page");
+                if (immediate(method)) throw new IllegalStateException("Synchronous proxy requires its executing Lua page");
                 if (current != null) current.delivery.dispatcher.post(new Event(this, method, args));
                 return null;
             }
@@ -441,7 +444,9 @@ public final class PageJavaContext implements LuaJavaContext, AutoCloseable {
             }
             LuaValue[] values = new LuaValue[args == null ? 0 : args.length];
             for (int i = 0; i < values.length; i++) values[i] = Coercion.toLua(current.state, args[i]);
-            LuaValue result = LuaCall.callLua(fn, Varargs.of(values)).arg1();
+            Varargs arguments = Varargs.of(values);
+            LuaValue result = (borrowsArguments(method) ? LuaCall.callNoYield(fn, arguments)
+                    : LuaCall.callLua(fn, arguments)).arg1();
             if (resultType == void.class) return null;
             if (result.isnil() && !resultType.isPrimitive()) return null;
             if (result.isnil() || Coercion.getCoercion(resultType).score(result) >= Coercion.SCORE_UNCOERCIBLE)

@@ -1,0 +1,8 @@
+{
+  "appName": "NeLuaRerun",
+  "packageName": "com.example.neluarerun",
+  "runtime": "lite",
+  "trustedJava": true,
+  "experimentalSyncUi": true,
+  "jvmModules": []
+}
