@@ -1,0 +1,15 @@
+package android.widget;
+
+public class FrameLayout extends android.view.ViewGroup {
+    public FrameLayout(android.content.Context context) { super(context); }
+    protected native void onLayout(boolean changed, int left, int top, int right, int bottom);
+
+    public static class LayoutParams extends android.view.ViewGroup.MarginLayoutParams {
+        public int gravity;
+        public LayoutParams(int width, int height) { super(width, height); }
+        public LayoutParams(int width, int height, int gravity) { super(width, height); }
+        public LayoutParams(android.view.ViewGroup.LayoutParams source) { super(source); }
+        public LayoutParams(android.view.ViewGroup.MarginLayoutParams source) { super(source); }
+        public LayoutParams(LayoutParams source) { super(source); }
+    }
+}

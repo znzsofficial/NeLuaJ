@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local Rows = assert(loadfile(assets .. "activities/home/HomeRows.lua"))()
 local data, visible, events, builds = {}, {}, {}, 0
 local function label(item) return item.id .. ":" .. item.value end

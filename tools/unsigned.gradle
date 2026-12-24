@@ -1,4 +1,4 @@
-// Local packaging only. Sign the resulting APKs separately. See docs/BUILDING.md.
+// Local packaging only. Sign the resulting APKs separately. See docs/legacy/BUILDING.md.
 gradle.beforeProject { p ->
     if (p.path == ':app') p.pluginManager.withPlugin('com.android.application') {
         p.androidComponents.finalizeDsl { dsl ->

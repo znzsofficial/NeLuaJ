@@ -1,0 +1,11 @@
+<!-- Render at 512 x 512 with resvg 0.45 or @resvg/resvg-js 2.6.2 to src/main/res/drawable/nelua_icon.png.
+     Keep a single PNG entry so the phone packager can replace it without rewriting resource references. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+<rect x="2" y="2" width="104" height="104" rx="26" fill="#E6EFFF"/>
+<path fill="#5260DC" d="M20 38 L54 55 L88 38 V69 Q88 72 85 74 L57 90 Q54 92 51 90 L23 74 Q20 72 20 69Z"/>
+<path fill="#283491" d="M54 55 L88 38 V69 Q88 72 85 74 L57 90 Q55.5 91 54 91Z"/>
+<path fill="#60D8EF" d="M20 35 L50 18 Q54 16 58 18 L88 35 L54 53Z"/>
+<path fill="#8797FF" d="M20 35 L54 53 L54 68 L20 49 Z"/>
+<path fill="#4264E6" d="M54 53 L88 35 L88 49 L54 68Z"/>
+<path fill="#FFFFFF" d="M34 27 L43 22 L77 41 L77 57 L68 62 L68 46Z"/>
+</svg>

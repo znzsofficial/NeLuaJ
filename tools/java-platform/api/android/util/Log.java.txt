@@ -1,0 +1,9 @@
+package android.util;
+
+public final class Log {
+    private Log() {}
+    public static native int d(String tag, String text);
+    public static native int i(String tag, String text);
+    public static native int w(String tag, String text);
+    public static native int e(String tag, String text);
+}

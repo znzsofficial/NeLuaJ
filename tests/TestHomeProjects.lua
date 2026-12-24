@@ -1,6 +1,9 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local memory, refs, serial = {}, {}, 0
+-- Native storage, merge and bounds are exercised by HomeProjectHistoryTest.
+-- Feed snapshots back through the actual Lua bridge and homepage renderer here.
+local history, historyError, recorded, renamed = {}, nil, nil, nil
 local realOpen = io.open
 io.open = function(path, mode)
   if mode ~= "rb" then return realOpen(path, mode) end
@@ -10,6 +13,7 @@ end
 local background, reads, permission, denied = false, 0, true, 0
 local rootType, scanFails = "directory", false
 local entries = { { name = "Older", isDir = true, mtime = 9000 }, { name = "Newer", isDir = true, mtime = 1 } }
+local manifests = {}
 local metadata = {
   ["/Projects/Older"] = { app_name = "Reader", package_name = "com.example.reader" },
   ["/Projects/Newer"] = { app_name = "Writer", package_name = "com.example.writer" },
@@ -72,21 +76,77 @@ luajava = {
   createProxy = function(_, object) return object.run end,
   kotlinObject = function(name)
     if name ~= "com.nekolaska.data.ProjectInitEditor" then return util end
-    return { summary = function(path)
+    local function summary(path)
       assert(background, "init.lua metadata reads must stay off UI")
       reads = reads + 1
       return { ok = metadata[path] ~= nil, values = metadata[path] }
-    end }
+    end
+    return { summary = summary, explicitMetadata = summary }
   end,
   bindClass = function(name)
+    if name == "com.nekolaska.home.HomeProjectHistory" then return function(path)
+      assert(path == "/kv/home/recent-projects.json", "preserve the configured LuaKV location")
+      return {
+        list = function() return { count = #history, error = historyError,
+          recordAt = function(index) return history[index + 1] end } end,
+        record = function(key, time) recorded = {key, time} return historyError end,
+        rename = function(old, new) renamed = {old, new} return historyError end,
+      }
+    end end
+    if name == "com.nekolaska.home.HomeProjectDirectory" then return {
+      scan = function(root)
+        assert(background, "inventory scan must stay off UI")
+        if rootType == "file" then return { status = "root_not_directory" } end
+        if rootType ~= "directory" then return { status = "error" } end
+        local rows = {}
+        for _, item in ipairs(util.listMeta(root)) do
+          if not item.staging then table.insert(rows, 1, item) end
+        end
+        local function recentSelection()
+          return { include = function(path)
+            for i, item in ipairs(rows) do
+              if path == root .. "/" .. item.name then return { index = i - 1, name = item.name } end
+            end
+            if path:match("^/Other/") then return { name = path:match("[^/]+$") } end
+          end }
+        end
+        local function displayOrder()
+          local keys, order = {}, {}
+          for i, item in ipairs(rows) do keys[i - 1], order[i] = item.name, i - 1 end
+          return {
+            setLabel = function(index, title) keys[index] = title end,
+            indices = function()
+              table.sort(order, function(a, b) return keys[a]:lower() < keys[b]:lower() end)
+              local result = {}
+              for i, index in ipairs(order) do result[i - 1] = index end
+              return result
+            end,
+          }
+        end
+        return { status = "ready", count = #rows, displayOrder = displayOrder,
+          recentSelection = recentSelection, entryAt = function(i)
+          local item = rows[i + 1]
+          local path = root .. "/" .. item.name
+          return { path = path, name = item.name, mtime = item.mtime, modern = manifests[path] ~= nil,
+            legacyStamp = item.stamp or tostring(util.lastModified(path .. "/init.lua")), legacyIcon = item.icon }
+        end }
+      end,
+      chooseDirectory = function(path) return path:match("^/.*") end,
+    } end
+    if name == "com.nekolaska.editor.NeLuaConfig" then return { present = function(path) return manifests[path] ~= nil end, read = function(path)
+      assert(background)
+      return manifests[path]
+    end } end
     if name == "com.google.android.material.R" then return { style = { Widget_Material3_TextInputLayout_OutlinedBox = 123 } } end
     if name == "java.io.File" then return function(path)
       return {
-        exists = function() return rootType ~= "missing" end,
+        exists = function()
+          return rootType ~= "missing"
+        end,
         isDirectory = function() return rootType ~= "file" and rootType ~= "missing" end,
         canRead = function() return rootType ~= "unreadable" end,
         listFiles = function() return rootType == "unreadable" and nil or {} end,
-        isFile = function() return false end,
+        isFile = function() return metadata[path:match("^(.+)/init%.lua$")] ~= nil end,
         getCanonicalPath = function() return path:gsub("/+$", "") end,
       }
     end end
@@ -170,12 +230,13 @@ KV.configure({ root = function() return "/kv" end,
   decode = function(text) return refs[text] end })
 local Recent = require "mods.project.RecentProjects"
 assert(Recent.record("/Projects/Older", 100))
-assert(Recent.record("/Projects/Newer/", 200))
-assert(Recent.list()[1].path == "/Projects/Newer")
+assert(recorded[1] == "/Projects/Older" and recorded[2] == 100)
+assert(Recent.record("/Projects/Newer"))
+assert(recorded[1] == "/Projects/Newer" and recorded[2] == nil)
 assert(Recent.rename("/Projects/Older", "/Projects/Newer"))
-assert(#Recent.list() == 1 and Recent.list()[1].openedAt == 200)
-assert(Recent.rename("/Projects/Older", "/Projects/Newer"), "migration is idempotent")
-assert(Recent.record("/Projects/Older", 100))
+assert(renamed[1] == "/Projects/Older" and renamed[2] == "/Projects/Newer")
+history = { { path = "/Projects/Newer", openedAt = 200 }, { path = "/Projects/Older", openedAt = 100 } }
+assert(Recent.list()[1].path == "/Projects/Newer" and Recent.list()[2].openedAt == 100)
 local Data = require "mods.project.HomeProjects"
 background = true
 local first = Data.scan("/Projects")
@@ -183,6 +244,8 @@ assert(first.status == "ready" and #first.projects == 2)
 assert(Data.filter(first.projects, " ") == first.projects, "empty search need not copy the full project array")
 assert(first.projects[1].searchText:find("com.example.reader", 1, true), "scan prepares search text off the UI thread")
 assert(first.recent[1].name == "Newer", "history must ignore directory mtime")
+assert(first.recent[1].appName == "Writer" and first.recent[2].pkg == "com.example.reader",
+  "join by original inventory position before applying display order")
 assert(#Data.filter(first.projects, "reader") == 1)
 assert(#Data.filter(first.projects, "com.example.writer") == 1)
 assert(#Data.filter(first.projects, "newer") == 1)
@@ -190,21 +253,51 @@ assert(Data.filter(first.projects, "writer")[1].appName == "Writer", "use the ap
 local oldReads = reads
 Data.scan("/Projects")
 assert(reads == oldReads, "unchanged init files use cache")
+entries[1].icon = "/Projects/Older/icon.png"
+assert(Data.scan("/Projects").projects[1].icon == entries[1].icon and reads == oldReads)
+entries[1].icon, entries[1].stamp = nil, "100:new-size"
+assert(not Data.scan("/Projects").projects[1].icon and reads == oldReads + 1)
+oldReads = reads
 do
-  local recentFile = "/kv/home/recent-projects.json"
-  local originalEntries, originalRecent = entries, memory[recentFile]
+  local originalEntries, originalRecent = entries, history
   local stage = ".neluaj-stage-01234567-89ab-4cde-8fab-0123456789ab"
   local ordinary = stage .. "-demo"
-  entries = { entries[1], entries[2], { name = stage, isDir = true },
+  entries = { entries[1], entries[2], { name = stage, isDir = true, staging = true },
     { name = ordinary, isDir = true }, { name = ".neluaj-stage-demo", isDir = true } }
-  assert(Recent.record("/Projects/" .. stage, 300))
-  assert(Recent.record("/Other/" .. stage, 400))
+  history = { { path = "/Other/" .. stage, openedAt = 400 }, { path = "/Projects/" .. stage, openedAt = 300 },
+    history[1], history[2] }
   local scan = Data.scan("/Projects")
   assert(#scan.projects == 4 and reads == oldReads + 2, "staging entries must stay out of metadata reads")
   assert(#Data.filter(scan.projects, ordinary) == 1 and #Data.filter(scan.projects, ".neluaj-stage-demo") == 1)
   assert(#scan.recent == 3 and scan.recent[1].path == "/Other/" .. stage and scan.recent[2].name == "Newer",
     "only staging entries under the scanned Projects root are excluded from recent cards")
-  entries, memory[recentFile] = originalEntries, originalRecent
+  entries, history = originalEntries, originalRecent
+end
+do
+  local reader = require "mods.project.InitReader"
+  local path = "/Projects/Older"
+  local initial = reads
+  local config = { appName = "Modern", packageName = "org.example.modern",
+    versionCode = "3", versionName = "1.2", icon = path .. "/assets/logo.png" }
+  manifests[path] = config
+  local row = Data.filter(Data.scan("/Projects").projects, "older")[1]
+  assert(row.appName == "Modern" and row.pkg == config.packageName and row.icon == config.icon)
+  assert(reads == initial, "a new manifest invalidates the legacy cache without reading init.lua")
+  local values, issue, modern = reader.load(path, true)
+  assert(modern and values.ver_code == "3" and values.ver_name == "1.2")
+  assert(issue.detail:find("Modern ≠ Reader", 1, true) and issue.detail:find("package_name", 1, true))
+  assert(metadata[path].app_name == "Reader")
+  manifests[path] = { error = "invalid", appName = "Partial" }
+  row = Data.filter(Data.scan("/Projects").projects, "older")[1]
+  assert(not row.appName and not row.pkg and not row.icon)
+  values, issue, modern = reader.load(path, true)
+  assert(modern and not values.app_name and issue.detail:find("invalid", 1, true))
+  assert(reads == initial + 1, "invalid JSON never triggers a legacy read")
+  manifests[path] = nil
+  assert(Data.filter(Data.scan("/Projects").projects, "older")[1].appName == "Reader")
+  manifests["/Projects/Only"] = config
+  values, issue, modern = reader.load("/Projects/Only", true)
+  assert(modern and values.app_name == "Modern" and not issue)
 end
 rootType = "file"
 assert(Data.scan("/Projects").status == "root_not_directory")
@@ -354,8 +447,7 @@ allViews.search.setText("Writer")
 Recreated.refresh()
 finish(#jobs)
 assert(#adapters[3].data == 1 and adapters[3].data[1].title == "Writer")
-local savedRecent = memory["/kv/home/recent-projects.json"]
-memory["/kv/home/recent-projects.json"] = "corrupt"
+historyError = "recent_corrupt"
 Recreated.refresh()
 local partial = finish(#jobs)
 assert(partial.status == "ready" and #partial.projects == 2 and partial.recentError == "recent_corrupt" and partial.recent == nil)
@@ -366,13 +458,9 @@ assert(allViews.historyStatus.text == "home_recent_read_failed_retained" and all
 allViews.search.setText("Writer")
 local migrated, migrationError = Recent.rename("/Projects/Older", "/Projects/Again")
 assert(migrated == false and migrationError == "recent_corrupt", "do not discard corrupt history during rename")
-local oldRead, oldGet, oldExists = KV.read, KV.get, KV.exists
-KV.read = function() return nil, "missing" end
-KV.get = function() return nil end
-KV.exists = function() return true end
-migrated, migrationError = Recent.rename("/Projects/Older", "/Projects/Again")
-assert(migrated == false and migrationError == "recent_corrupt", "existing undecodable history is not a no-op")
-KV.read, KV.get, KV.exists = oldRead, oldGet, oldExists
+historyError = "recent_write_failed"
+local saved, writeError = Recent.record("/Projects/Newer")
+assert(saved == false and writeError == "recent_write_failed", "native write errors must reach Lua")
 
 allViews.openDirectory.onClick()
 local directoryDialog, directoryInput = shownDialog, allViews.directoryInput
@@ -394,7 +482,7 @@ assert(directoryInput.error == nil, "retry clears the previous field error")
 finish(#jobs)
 assert(directoryDialog.dismissed and nav.route == "editor" and nav.path == "/Projects/Newer")
 
-memory["/kv/home/recent-projects.json"] = savedRecent
+historyError = nil
 Recreated.refresh(); finish(#jobs)
 local currentAdapter = adapters[3]
 local beforeNotify, beforeInflate, beforeDrawable = currentAdapter.notifications, inflations, drawables

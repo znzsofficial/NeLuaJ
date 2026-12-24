@@ -1,0 +1,6 @@
+{
+  "appName": "Probe28",
+  "packageName": "com.example.probe28",
+  "trustedJava": true,
+  "experimentalSyncUi": true
+}

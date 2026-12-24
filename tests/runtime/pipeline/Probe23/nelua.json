@@ -1,0 +1,10 @@
+{
+  "appName": "Probe23",
+  "packageName": "com.example.probe23",
+  "trustedJava": true,
+  "experimentalSyncUi": true,
+  "endpoints": {
+    "index": "https://www.lua.org/ftp/",
+    "missing": "https://www.lua.org/ftp/nelua-missing.txt"
+  }
+}

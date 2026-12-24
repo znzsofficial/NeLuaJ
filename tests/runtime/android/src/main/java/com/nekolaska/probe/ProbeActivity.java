@@ -9,6 +9,9 @@ import android.widget.TextView;
 import com.nekolaska.async.TaskScope;
 import com.nekolaska.host.HostProbe;
 import com.nekolaska.host.LuaTaskHost;
+import com.nekolaska.host.LuaPage;
+import com.nekolaska.light.LightPageTasks;
+import com.nekolaska.compiler.LightTask;
 import com.nekolaska.host.ScreenTasks;
 import org.luajvm.core.LuaThread;
 import org.luajvm.bind.TrustedJava;
@@ -21,7 +24,7 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Disposable test application. No permissions, file loading or externally supplied code. */
+/** Disposable test application. Only fixed loopback requests and packaged code. */
 public final class ProbeActivity extends Activity {
     private static final String TAG = "NeLuaProbe";
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -43,13 +46,22 @@ public final class ProbeActivity extends Activity {
             startCheck(false);
             return;
         }
+        boolean network = getIntent().getBooleanExtra("network", false);
+        var memory = getSystemService(android.app.ActivityManager.class);
+        Log.i(TAG, "RAM_PROFILE lowRam=" + memory.isLowRamDevice() + " heapMiB=" + memory.getMemoryClass());
         new Thread(() -> {
             try {
                 if (LuaThread.coroutineThreadsIsVirtual()) throw new AssertionError("Missing platform SPI");
                 GeneratedCases.run();
                 BackendProbe.run();
+                LightMetrics.run();
                 checkAndroidApi();
                 HostProbe.run();
+                com.nekolaska.host.LightPageProbe.run();
+                Log.i(TAG, "LIGHT_PAGE_OK");
+                PageMetrics.run();
+                checkAwaitTrace();
+                if (network) NetworkPageProbe.run();
                 PressureProbe.run();
                 Log.i(TAG, "VM_DEX_AND_HOST_OK");
                 main.post(() -> { if (!destroyed) startCheck(true); });
@@ -57,6 +69,30 @@ public final class ProbeActivity extends Activity {
                 main.post(() -> { if (!destroyed) failed(failure); });
             }
         }, "NeLua-checks").start();
+    }
+
+    private void checkAwaitTrace() throws Exception {
+        var done = new CompletableFuture<TaskScope.Result<Object[]>>();
+        var fetch = LightTask.compile("local function fetch()\n return await('fetch')\nend\nreturn fetch()", "fetch.lua");
+        var tasks = new LightPageTasks(java.util.Collections.singletonMap("fetch", fetch), 5000);
+        try (var host = new LuaPage(1, 0, done::completeExceptionally, g -> {}, (key, reply) -> {
+            main.post(() -> reply.failure(new IllegalStateException("offline")));
+            return null;
+        }, () -> {}, tasks)) {
+            host.launch("view.lua", """
+                    local f=__nl_async(function()
+                        local value=__nl_await(Task.request("light","fetch"))
+                        return value
+                    end)
+                    local result=__nl_await(f())
+                    return result
+                    """, 5000, done::complete);
+            var result = done.get(7, TimeUnit.SECONDS);
+            String message = result.error == null ? "" : result.error.getMessage();
+            if (!message.startsWith("fetch.lua:2: offline") || !message.contains("fetch.lua:4") || !message.contains("view.lua:2") ||
+                    !message.contains("view.lua:5")) throw new AssertionError(message);
+            Log.i(TAG, "AWAIT_TRACE_OK fetch.lua:2 fetch.lua:4 view.lua:2 view.lua:5");
+        }
     }
 
     private void checkAndroidApi() throws Exception {

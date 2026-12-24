@@ -1,0 +1,9 @@
+package java.io;
+
+public class BufferedReader extends Reader {
+    public BufferedReader(Reader input) {}
+    public BufferedReader(Reader input, int size) {}
+    public native String readLine() throws IOException;
+    public native int read(char[] buffer, int offset, int length) throws IOException;
+    public native void close() throws IOException;
+}

@@ -1,5 +1,5 @@
 -- Exercise both completion views without a device or a Java runtime.
-package.path = (ASSETS or "app/src/main/assets/") .. "?.lua;" .. package.path
+package.path = (ASSETS or "legacy/app/src/main/assets/") .. "?.lua;" .. package.path
 package.loaded["android.widget.LinearLayout"] = "LinearLayout"
 package.loaded["android.widget.TextView"] = "TextView"
 android = { R = { attr = { selectableItemBackground = 1 } } }
@@ -45,6 +45,12 @@ mLuaEditor = {
   hideCompletionRows = function() hidden = true end,
 }
 local function selectItem(item) selected = item end
+local native = {java=true, popupRows=true}
+for i=1,300 do native[i] = {label="m"..i, insert="m"..i, selectable=true, kind="method"} end
+bar.showMembers(native, selectItem)
+assert(rows == native)
+pick(300)
+assert(selected == native[300])
 bar.showMembers({method, field, java=true}, selectItem)
 assert(#views == 0 and visibility == 8 and #rows == 2 and scrolls == 1)
 assert(rows[1].kind == "method" and rows[2].kind == "field")

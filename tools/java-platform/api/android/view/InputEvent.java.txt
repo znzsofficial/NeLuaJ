@@ -1,0 +1,6 @@
+package android.view;
+
+public abstract class InputEvent implements android.os.Parcelable {
+    InputEvent() {}
+    public native int describeContents();
+}

@@ -43,7 +43,7 @@ public final class RuntimeJarPatch {
             "org/luaj/LuaClosure", RuntimeVmPatch::apply,
             "org/luaj/compiler/FuncState", RuntimeCompilerPatch::apply,
             "org/luaj/compiler/LexState", RuntimeCompilerPatch::apply);
-    // These classes are used with checked-in sources from app/src/main/java.
+    // These classes are used with checked-in sources from legacy/app/src/main/java.
     private static final Map<String, Consumer<ClassNode>> APP_PATCHES = Map.of(
             EDITOR_COMPILER + "FuncState", RuntimeCompilerPatch::apply,
             EDITOR_COMPILER + "LexState", RuntimeCompilerPatch::apply,

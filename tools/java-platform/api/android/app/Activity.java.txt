@@ -1,0 +1,28 @@
+package android.app;
+
+public class Activity extends android.view.ContextThemeWrapper {
+    public static final int RESULT_OK = -1, RESULT_CANCELED = 0, RESULT_FIRST_USER = 1;
+    public native android.content.Intent getIntent();
+    public native void setIntent(android.content.Intent intent);
+    public native void startActivityForResult(android.content.Intent intent, int requestCode);
+    public final native void setResult(int code);
+    public final native void setResult(int code, android.content.Intent data);
+    public native boolean isDestroyed();
+    protected native void onCreate(android.os.Bundle state);
+    protected native void onStart();
+    protected native void onResume();
+    protected native void onPause();
+    protected native void onStop();
+    protected native void onDestroy();
+    protected native void onActivityResult(int requestCode, int resultCode, android.content.Intent data);
+    public native void setContentView(int layoutId);
+    public native void setContentView(android.view.View root, android.view.ViewGroup.LayoutParams params);
+    public native void setContentView(android.view.View root);
+    public native <T extends android.view.View> T findViewById(int id);
+    public native void finish();
+    public native boolean isFinishing();
+    public final native void runOnUiThread(Runnable task);
+    public native void setTitle(CharSequence title);
+    public native void setTitle(int titleId);
+    public final native CharSequence getTitle();
+}

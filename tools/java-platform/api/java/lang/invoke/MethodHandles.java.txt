@@ -1,0 +1,9 @@
+package java.lang.invoke;
+
+// ECJ references these types when emitting Java 8 lambda bootstrap entries.
+public final class MethodHandles {
+    private MethodHandles() {}
+    public static final class Lookup {
+        private Lookup() {}
+    }
+}

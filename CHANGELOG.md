@@ -23,7 +23,7 @@
 
 - 提供独立的 Standard Runtime 76。它与本体共用运行时，排除了 Sora、Agent、MCP 和 IDE 专用编辑器实现。
 - 配合 [Builder 1.3.4](https://github.com/znzsofficial/NeLuaJ-Builder/blob/main/CHANGELOG.md)，可在打包设备上安装并选择 Standard。默认底包仍为 IDE，导出应用会继承其 DEX。两种底包都要求工程最低 API 至少为 26。
-- 升级前核对签名。切回 LuaEditor 不会改变底包内容。详见[发布说明和许可](./docs/RELEASE_NOTES.md)与[签名记录](./docs/HOME_VALIDATION.md#2026-12-14-本体-76-与-builder-134-签名构建)。
+- 升级前核对签名。切回 LuaEditor 不会改变底包内容。详见[发布说明和许可](./docs/legacy/RELEASE_NOTES.md)与[签名记录](./docs/legacy/HOME_VALIDATION.md#2026-12-14-本体-76-与-builder-134-签名构建)。
 
 ### English summary
 

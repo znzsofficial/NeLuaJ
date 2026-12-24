@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 package.path = ASSETS .. "?.lua;" .. package.path
 -- Execute the real bridge; Android, codec and mutation/editor IO are boundaries.
 local messages, serial = {}, 0

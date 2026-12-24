@@ -1,0 +1,10 @@
+--!nelua
+local layout = require("res.layout.main")
+local validate = require("validate")
+
+return function()
+    local views = ui.inflate(layout)
+    views.submit.setOnClickListener(function()
+        views.result.setText(validate(views.name.getText()))
+    end)
+end

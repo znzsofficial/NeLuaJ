@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 package.path = ASSETS .. "?.lua;" .. package.path
 local Ops = require "mods.files.BrowserFileOps"
 local function clipboard(mode, paths)

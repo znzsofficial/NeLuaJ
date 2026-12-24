@@ -1,0 +1,12 @@
+package android.widget;
+
+public abstract class CompoundButton extends Button implements Checkable {
+    public CompoundButton(android.content.Context context) { super(context); }
+    public native boolean isChecked();
+    public native void setChecked(boolean checked);
+    public native void toggle();
+    public native void setOnCheckedChangeListener(OnCheckedChangeListener listener);
+    public interface OnCheckedChangeListener {
+        void onCheckedChanged(CompoundButton button, boolean checked);
+    }
+}

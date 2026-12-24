@@ -1,0 +1,12 @@
+package android.widget;
+
+public class ImageView extends android.view.View {
+    public ImageView(android.content.Context context) { super(context); }
+    public native android.graphics.drawable.Drawable getDrawable();
+    public native void setImageDrawable(android.graphics.drawable.Drawable drawable);
+    public native void setImageResource(int id);
+    public native void setImageAlpha(int alpha);
+    public native int getImageAlpha();
+    public native void setAdjustViewBounds(boolean adjust);
+    public native boolean getAdjustViewBounds();
+}

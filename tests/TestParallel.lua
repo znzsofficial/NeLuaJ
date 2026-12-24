@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 
 -- 并行工具批次分类测试：ToolExecutor 独立加载 + 全局 json 桩 + 最小工程配置
 local TE = assert(loadfile(ASSETS .. "mods/agent/ToolExecutor.lua"))()

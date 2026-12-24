@@ -1,0 +1,18 @@
+{
+  "brand": "LUA   /   语言基础",
+  "title": "学习卡片",
+  "catalog": "目录",
+  "finish": "结束学习",
+  "loading": "正在读取卡片…",
+  "question": "问题",
+  "answer": "答案",
+  "reveal": "查看答案",
+  "hide": "回看问题",
+  "master": "标为掌握",
+  "mastered": "已掌握 ✓",
+  "remote": "在线",
+  "previous": "上一张",
+  "next": "下一张",
+  "online": "在线一题",
+  "cancel": "取消请求"
+}

@@ -1,0 +1,32 @@
+package java.lang;
+
+public final class StringBuilder implements CharSequence, Appendable, java.io.Serializable {
+    public StringBuilder() {}
+    public StringBuilder(String text) {}
+    public StringBuilder(CharSequence text) {}
+    public StringBuilder(int size) {}
+    public native int length();
+    public native char charAt(int index);
+    public native CharSequence subSequence(int start, int end);
+    public native String toString();
+    public native void setLength(int size);
+    public native void setCharAt(int index, char value);
+    public native String substring(int start);
+    public native String substring(int start, int end);
+    public native StringBuilder reverse();
+    public native StringBuilder delete(int start, int end);
+    public native StringBuilder deleteCharAt(int index);
+    public native StringBuilder replace(int start, int end, String text);
+    public native StringBuilder append(CharSequence text, int start, int end);
+    public native StringBuilder append(char[] text, int offset, int length);
+    public native StringBuilder append(String value);
+    public native StringBuilder append(Object value);
+    public native StringBuilder append(int value);
+    public native StringBuilder append(long value);
+    public native StringBuilder append(boolean value);
+    public native StringBuilder append(double value);
+    public native StringBuilder append(float value);
+    public native StringBuilder append(char value);
+    public native StringBuilder append(char[] value);
+    public native StringBuilder append(CharSequence value);
+}

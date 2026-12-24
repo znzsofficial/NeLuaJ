@@ -43,19 +43,19 @@ function Compare-Inventory([string]$Label, [string[]]$Expected, [string[]]$Actua
   }
 }
 
-function Check-FileReference([string]$Document, [string]$RelativePath) {
-  if ($checkedPaths.Add("$Document|$RelativePath")) {
-    if (-not (Test-Path -LiteralPath (Join-Path $Root $RelativePath) -PathType Leaf)) {
+function Check-FileReference([string]$Document, [string]$RelativePath, [string]$Kind = 'Leaf') {
+  if ($checkedPaths.Add("$Document|$RelativePath|$Kind")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $Root $RelativePath) -PathType $Kind)) {
       $issues.Add("${Document}: missing file $RelativePath")
     }
   }
 }
 
-$documents = @('README.md', 'README_CN.md', 'docs/README.md', 'docs/BUILDING.md',
-  'docs/MAINTENANCE.md', 'docs/HOME.md', 'docs/HOME_VALIDATION.md', 'docs/PROJECT_TEMPLATES.md',
-  'docs/AIAgent.md', 'docs/AGENT_REFACTORING_MASTER.md', 'docs/LuaLayout.md',
-  'docs/LuaActivity.md', 'docs/LuaJRuntime.md', 'docs/BuilderHandoff.md',
-  'tests/README.md', 'app/libs/README.md', 'runtime-core/README.md', 'compiler/README.md', 'runtime-host/README.md', 'samples/lua-cards/README.md')
+$documents = @('README.md', 'README_CN.md', 'docs/README.md', 'docs/legacy/BUILDING.md',
+  'docs/legacy/MAINTENANCE.md', 'docs/legacy/HOME.md', 'docs/legacy/HOME_VALIDATION.md', 'docs/legacy/PROJECT_TEMPLATES.md',
+  'docs/legacy/AIAgent.md', 'docs/legacy/AGENT_REFACTORING_MASTER.md', 'docs/legacy/LuaLayout.md',
+  'docs/legacy/LuaActivity.md', 'docs/legacy/LuaJRuntime.md', 'docs/legacy/BuilderHandoff.md',
+  'tests/README.md', 'legacy/app/libs/README.md', 'runtime/core/README.md', 'compiler/vm/README.md', 'runtime/host/README.md', 'samples/lua-cards/README.md')
 $docSections = @(Get-ChildItem -LiteralPath (Join-Path $Root 'docs') -Directory |
   Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'README.md') -PathType Leaf })
 foreach ($section in $docSections) {
@@ -67,12 +67,12 @@ foreach ($document in $documents) {
   $text = Read-RepositoryText $document
   $texts[$document] = $text
   # Only explicit inline file paths, not API names, globs, examples with placeholders or directories.
-  foreach ($match in [regex]::Matches($text, '`((?:app/|mods/|activities/|res/|tests/|com/)[A-Za-z0-9_+$./-]+\.(?:lua|kt|java|md|html|ps1|kts|xml|jar))`')) {
+  foreach ($match in [regex]::Matches($text, '`((?:legacy/app/|mods/|activities/|res/|tests/|com/)[A-Za-z0-9_+$./-]+\.(?:lua|kt|java|md|html|ps1|kts|xml|jar))`')) {
     $reference = $match.Groups[1].Value
     if ($reference.StartsWith('mods/') -or $reference.StartsWith('res/') -or $reference.StartsWith('activities/')) {
-      $reference = 'app/src/main/assets/' + $reference
+      $reference = 'legacy/app/src/main/assets/' + $reference
     } elseif ($reference.StartsWith('com/')) {
-      $reference = 'app/src/main/java/' + $reference
+      $reference = 'legacy/app/src/main/java/' + $reference
     }
     Check-FileReference $document $reference
   }
@@ -81,7 +81,7 @@ foreach ($document in $documents) {
     if ($link -match '^[a-zA-Z][a-zA-Z0-9+.-]*:' -or $link.StartsWith('/')) { continue }
     $directory = Split-Path -Parent $document
     $reference = if ($directory) { Join-Path $directory $link } else { $link }
-    Check-FileReference $document $reference
+    Check-FileReference $document $reference 'Any'
   }
 }
 
@@ -102,52 +102,55 @@ if ($registration.Count -eq 1) {
 Compare-Inventory 'Suite files vs README' $suiteFiles $documentedSuites
 Compare-Inventory 'Runner registration vs suite files' $suiteFiles $registeredSuites
 
-$toolSection = Get-MarkedSection $texts['docs/AIAgent.md'] 'builtin-tools'
+$toolSection = Get-MarkedSection $texts['docs/legacy/AIAgent.md'] 'builtin-tools'
 $documentedTools = @([regex]::Matches($toolSection, '`([a-z][a-z0-9_]*)`') | ForEach-Object { $_.Groups[1].Value })
-$schemas = Read-RepositoryText 'app/src/main/assets/mods/agent/ToolRegistry.lua'
+$schemas = Read-RepositoryText 'legacy/app/src/main/assets/mods/agent/ToolRegistry.lua'
 # Match only literal function schema headers, not arbitrary name properties or prose.
 $declaredTools = @([regex]::Matches($schemas, '\["function"\]\s*=\s*\{\s*name\s*=\s*"([a-z][a-z0-9_]*)"') | ForEach-Object { $_.Groups[1].Value })
 Compare-Inventory 'Tool schema vs AIAgent table' $declaredTools $documentedTools
 
-$layoutSection = [regex]::Match($texts['docs/LuaLayout.md'], '(?s)## 3\..*?(?=## 4\.)').Value
+$layoutSection = [regex]::Match($texts['docs/legacy/LuaLayout.md'], '(?s)## 3\..*?(?=## 4\.)').Value
 $documentedLayout = @([regex]::Matches($layoutSection, '(?m)^\s*(Layout[A-Za-z0-9_]+\.kt)\s+--') | ForEach-Object { $_.Groups[1].Value })
-$layoutFiles = @(Get-ChildItem -LiteralPath (Join-Path $Root 'app/src/main/java/com/androlua/layout') -Filter '*.kt' -File | ForEach-Object { $_.Name })
+$layoutFiles = @(foreach ($module in 'legacy/app','ide/editor') {
+  Get-ChildItem -LiteralPath (Join-Path $Root "$module/src/main/java/com/nekolaska/layout") -Filter '*.kt' -File | ForEach-Object { $_.Name }
+})
 Compare-Inventory 'Layout modules vs LuaLayout inventory' $layoutFiles $documentedLayout
 
 # Keep the bundled API catalog complete, including support files. Read declarations
 # as text; neither HTML scripts nor the Lua help catalog are executed here.
-$bundledRoot = Join-Path $Root 'app/src/main/assets/res/doc'
-$catalogText = Read-RepositoryText 'app/src/main/assets/res/doc/agent_docs.md'
+$bundledRoots = @('legacy/app','ide/content') | ForEach-Object { Join-Path $Root "$_/src/main/assets/res/doc" }
+$catalogText = Read-RepositoryText 'legacy/app/src/main/assets/res/doc/agent_docs.md'
 # Match the reader's catalog syntax, including the separator and a description.
 # A path merely mentioned in prose does not make the article discoverable.
 $catalogFiles = @([regex]::Matches($catalogText, '(?m)^- `res/doc/([A-Za-z0-9][A-Za-z0-9_+-]{0,95}\.(?:html|md|css|js))`:[ \t]+\S') |
   ForEach-Object { $_.Groups[1].Value })
-$bundledFiles = @(Get-ChildItem -LiteralPath $bundledRoot -File -Recurse | ForEach-Object {
-  $_.FullName.Substring($bundledRoot.Length).TrimStart([char[]]'\/').Replace('\', '/')
+$bundledFiles = @(foreach ($bundledRoot in $bundledRoots) {
+  Get-ChildItem -LiteralPath $bundledRoot -File -Recurse | ForEach-Object {
+    $_.FullName.Substring($bundledRoot.Length).TrimStart([char[]]'\/').Replace('\', '/')
+  }
 })
 Compare-Inventory 'Bundled docs vs Agent catalog' $bundledFiles $catalogFiles
 
-foreach ($html in @(Get-ChildItem -LiteralPath $bundledRoot -Filter '*.html' -File)) {
+foreach ($html in @(Get-ChildItem -LiteralPath $bundledRoots -Filter '*.html' -File)) {
   $text = [System.IO.File]::ReadAllText($html.FullName, [System.Text.Encoding]::UTF8)
   foreach ($match in [regex]::Matches($text, '(?i)<[a-z][^>]*?\b(?:href|src)\s*=\s*["'']([^"'']+)["'']')) {
     $link = $match.Groups[1].Value
     if ($link.StartsWith('#') -or $link -match '^[a-zA-Z][a-zA-Z0-9+.-]*:' -or $link.StartsWith('//')) { continue }
     $relative = ($link -split '[?#]', 2)[0]
     if ($relative -eq '') { continue }
-    $target = Join-Path $html.DirectoryName $relative
-    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+    if (-not ($bundledRoots | Where-Object { Test-Path -LiteralPath (Join-Path $_ $relative) -PathType Leaf })) {
       $issues.Add("$($html.Name): missing bundled link $relative")
     }
   }
 }
 
-$helpCatalog = Read-RepositoryText 'app/src/main/assets/mods/help/DocCatalog.lua'
+$helpCatalog = Read-RepositoryText 'legacy/app/src/main/assets/mods/help/DocCatalog.lua'
 foreach ($match in [regex]::Matches($helpCatalog, 'file\s*=\s*"([^"]+)"\s*\.\.\s*docLanguage\s*\.\.\s*"([^"]+)"|file\s*=\s*"([^"\r\n]+\.html)"')) {
   $files = if ($match.Groups[3].Success) { @($match.Groups[3].Value) } else {
     @(($match.Groups[1].Value + 'zh' + $match.Groups[2].Value), ($match.Groups[1].Value + 'en' + $match.Groups[2].Value))
   }
   foreach ($file in $files) {
-    Check-FileReference 'Help catalog' ('app/src/main/assets/res/doc/' + $file)
+    if ($file -cnotin $bundledFiles) { $issues.Add("Help catalog: missing file $file") }
   }
 }
 
@@ -166,7 +169,7 @@ foreach ($section in $docSections) {
 }
 Compare-Inventory 'Maintainer docs vs main index' $maintainerDocs $indexedDocs
 
-$buildScript = Read-RepositoryText 'app/build.gradle.kts'
+$buildScript = Read-RepositoryText 'legacy/app/build.gradle.kts'
 $sdkPatterns = @{
   compileSdk = '(?s)compileSdk\s*\{\s*version\s*=\s*release\((\d+)\)(?:\s*\{\s*minorApiLevel\s*=\s*(\d+)\s*\})?\s*\}'
   targetSdk = '\btargetSdk\s*=\s*(\d+)'
@@ -179,13 +182,13 @@ foreach ($name in $sdkPatterns.Keys) {
   if ($name -eq 'compileSdk' -and $sdk.Groups[2].Success) {
     $version += '.' + $sdk.Groups[2].Value
   }
-  if ($texts['docs/BUILDING.md'] -notmatch ([regex]::Escape($name) + '\s*=\s*' + [regex]::Escape($version) + '\b(?!\.\d)')) {
-    $issues.Add("BUILDING.md: synchronize $name with app/build.gradle.kts")
+  if ($texts['docs/legacy/BUILDING.md'] -notmatch ([regex]::Escape($name) + '\s*=\s*' + [regex]::Escape($version) + '\b(?!\.\d)')) {
+    $issues.Add("BUILDING.md: synchronize $name with legacy/app/build.gradle.kts")
   }
 }
 
 # Prohibit brittle handwritten suite/assertion/builtin-tool totals, not behavioral limits.
-foreach ($document in @('README.md', 'README_CN.md', 'tests/README.md', 'docs/AIAgent.md')) {
+foreach ($document in @('README.md', 'README_CN.md', 'tests/README.md', 'docs/legacy/AIAgent.md')) {
   if ($texts[$document] -match '\d+\s*\u4e2a(?:\u5957\u4ef6|\u65ad\u8a00|\u5185\u7f6e\u5de5\u5177)' -or
       $texts[$document] -match '(?i)\b\d+\+?\s+(?:built-in tools|suites|assertions)\b') {
     $issues.Add("${document}: remove handwritten suite/assertion/builtin-tool totals")

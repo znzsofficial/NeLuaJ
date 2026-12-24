@@ -1,0 +1,21 @@
+package java.lang;
+
+public final class Math {
+    private Math() {}
+    public static native double sqrt(double x);
+    public static native double pow(double x, double y);
+    public static native long round(double x);
+    public static native int round(float x);
+    public static native int min(int x, int y);
+    public static native int max(int x, int y);
+    public static native int abs(int x);
+    public static native long min(long x, long y);
+    public static native long max(long x, long y);
+    public static native long abs(long x);
+    public static native float min(float x, float y);
+    public static native float max(float x, float y);
+    public static native float abs(float x);
+    public static native double min(double x, double y);
+    public static native double max(double x, double y);
+    public static native double abs(double x);
+}

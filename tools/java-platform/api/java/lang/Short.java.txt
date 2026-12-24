@@ -1,0 +1,13 @@
+package java.lang;
+
+public final class Short extends Number implements Comparable<Short>, java.io.Serializable {
+    public Short(short value) {}
+    public static native Short valueOf(short value);
+    public static native String toString(short value);
+    public native int compareTo(Short value);
+    public static native short parseShort(String text);
+    public native int intValue();
+    public native long longValue();
+    public native float floatValue();
+    public native double doubleValue();
+}

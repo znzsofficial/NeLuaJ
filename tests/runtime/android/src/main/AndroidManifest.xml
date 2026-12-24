@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:allowBackup="false" android:label="NeLua Runtime Probe"
+        android:networkSecurityConfig="@xml/probe_network"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="com.nekolaska.probe.ProbeActivity" android:exported="true">
             <intent-filter>

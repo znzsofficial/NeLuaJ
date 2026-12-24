@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local retryTimer, removedTimer
 package.loaded["mods.agent.TaskRuntime"] = { scheduleTimeout = function(_, callback)
   retryTimer = callback

@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 
 -- TodoManager 行为测试：纯模块，无外部依赖
 package.preload["mods.utils.TextUtil"] = assert(loadfile(ASSETS .. "mods/utils/TextUtil.lua"))

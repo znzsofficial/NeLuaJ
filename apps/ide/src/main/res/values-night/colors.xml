@@ -1,0 +1,33 @@
+<resources>
+    <color name="primary">#97BFFF</color>
+    <color name="primary_amber">#FFBA69</color>
+    <color name="primary_violet">#DBB8FF</color>
+    <color name="primary_teal">#71D8C9</color>
+    <color name="primary_rose">#FFB0C3</color>
+    <color name="on_primary">#141922</color>
+    <color name="base">#10131C</color>
+    <color name="paper">#171B28</color>
+    <color name="ink">#E5E7EF</color>
+    <color name="subtle">#C0C5D0</color>
+    <color name="muted">#252B3B</color>
+    <color name="line">#424754</color>
+    <color name="error_ink">#FFB597</color>
+    <color name="code_string">#FDC487</color>
+    <color name="code_keyword">#CCB6FF</color>
+    <color name="code_comment">#9CAABC</color>
+    <color name="code_number">#8EC5FF</color>
+    <color name="pine_paper">#10211E</color>
+    <color name="pine_ink">#DBF1E9</color>
+    <color name="pine_comment">#98B8AC</color>
+    <color name="amber_paper">#241D18</color>
+    <color name="amber_ink">#F8E8D5</color>
+    <color name="amber_comment">#C5AE97</color>
+    <color name="contrast_paper">#000000</color>
+    <color name="contrast_ink">#FFFFFF</color>
+    <color name="contrast_accent">#89DFFF</color>
+    <color name="contrast_keyword">#F0B9FF</color>
+    <color name="contrast_string">#92FFB7</color>
+    <color name="contrast_comment">#C7C7C7</color>
+    <color name="contrast_number">#FFD689</color>
+    <bool name="light_system_bars">false</bool>
+</resources>

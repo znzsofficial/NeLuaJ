@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>NeLua IDE · B2 工作台原型</title>
+<style>
+:root {
+  color-scheme:light; --ink:#191c22; --sub:#4c5361; --accent:#285aad; --on:#fff;
+  --base:#f6f7fb; --paper:#fff; --soft:#ebedf3; --line:#d1d5de; --error:#a73c20;
+  --selected:#dce9ff; --mark:#b9d4ff; --desk:#e7ecf4;
+  --keyword:#6045a0; --string:#8a5010; --comment:#586473; --number:#285ea2;
+  --mono:Consolas,"SFMono-Regular","Liberation Mono",monospace;
+  font:16px/1.45 system-ui,"Microsoft YaHei",sans-serif;
+}
+:root.dark {
+  color-scheme:dark; --ink:#e5e7ef; --sub:#c0c5d0; --accent:#aac8ff; --on:#141922;
+  --base:#111318; --paper:#191b21; --soft:#272b34; --line:#424754; --error:#ffb597;
+  --selected:#253f66; --mark:#36578a; --desk:#0b0e14;
+  --keyword:#ccb6ff; --string:#fdc487; --comment:#9caabc; --number:#8ec5ff;
+}
+*{box-sizing:border-box; scrollbar-color:var(--line) transparent; scrollbar-width:thin}
+[hidden]{display:none!important}
+body,h1,h2,p,pre{margin:0}
+body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden;background:var(--desk);color:var(--ink)}
+button,input,textarea{font:inherit;color:inherit;border:0;background:none;padding:0;min-width:0;caret-color:var(--accent)}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:46px;min-width:46px;padding:0 12px;font-weight:550;color:var(--accent);border-radius:14px;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.48;cursor:default}
+button:enabled:hover{background:color-mix(in srgb,currentColor 7%,transparent)}
+button:enabled:active{background:var(--selected)}
+button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+::selection{background:var(--mark);color:var(--ink)}
+svg{width:21px;height:21px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+span[data-icon]{display:inline-flex}
+.row{display:flex;align-items:center;flex:none;gap:4px}
+.grow{flex:1;min-width:0}
+.clip{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.icon{padding:0;color:var(--sub)}
+.tonal,.tonal:enabled:hover,button[aria-pressed=true]{color:var(--accent);background:var(--selected)}
+.primary,.primary:enabled:hover{background:var(--accent);color:var(--on);padding:0 18px;border-radius:24px}
+.primary:focus-visible{outline-color:var(--on)}
+.error{color:var(--error)}
+.small,small{font-size:.8125rem;color:var(--sub);font-weight:400}
+.controls{width:min(1248px,100%);margin:auto;height:62px;padding:0 18px;font-size:14px;gap:4px}
+.controls strong{font-size:15px;font-weight:650;letter-spacing:.01em}
+.controls button{color:var(--sub);min-width:44px;min-height:44px}
+.controls [aria-pressed=true]{color:var(--accent)}
+.controls span{color:var(--sub);margin-left:8px}
+.device{gap:0;border-radius:14px;background:var(--base);margin-right:12px}
+.device button{padding:0 15px}
+#stage{width:min(1216px,calc(100% - 32px));flex:1;min-height:0;margin:0 auto 16px;container-type:inline-size;display:flex;flex-direction:column;border-radius:20px;overflow:hidden;background:var(--base);box-shadow:0 8px 28px #12274c12}
+body[data-size=phone] #stage{width:min(390px,100%)}
+body[data-size=narrow] #stage{width:min(320px,100%)}
+#app{position:relative;flex:1;display:flex;min-height:0;font-size:.9375rem;isolation:isolate}
+#editor,#files,#api{display:flex;flex-direction:column;min-width:0;min-height:0}
+#editor{flex:1}
+.bar{min-height:58px;padding:4px 8px;background:var(--base)}
+h1,h2{font-size:1.0625rem;font-weight:650;line-height:1.35}
+.bar small{display:block;font-size:.75rem;margin-top:1px}
+#lookup{white-space:nowrap;min-height:44px;padding:0 14px}
+#tabs{overflow-x:auto;gap:0;background:var(--base);padding:0 6px;scrollbar-width:none}
+.tab{border-radius:12px 12px 0 0;color:var(--sub);flex:none;min-height:44px;font: .875rem var(--mono);padding:0 14px}
+.tab svg{width:17px;height:17px}
+.tab[aria-current=true]{background:var(--paper);box-shadow:inset 0 -3px var(--accent);color:var(--accent);font-weight:600}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none}
+#code{display:flex;flex:1;min-height:0;position:relative;overflow:hidden;background:var(--paper);font: .9375rem/1.58 var(--mono);font-variant-ligatures:none}
+#gutter{overflow:hidden;flex:none;width:3.15em;border-right:1px solid var(--soft);text-align:right;user-select:none;color:var(--comment);padding:13px .68em 35vh 0;font:inherit}
+#gutter b{font-weight:600;color:var(--accent)}
+.source{position:relative;flex:1;min-width:0;overflow:hidden}
+#paint,#text{position:absolute;inset:0;width:100%;height:100%;font:inherit;font-variant-ligatures:none;white-space:pre;tab-size:4;resize:none;padding:13px .75em 35vh;letter-spacing:normal;outline:0;border-radius:0;overflow:auto}
+#paint{pointer-events:none;overflow:hidden;color:var(--ink)}
+#text{color:transparent;-webkit-text-fill-color:transparent;caret-color:var(--accent);scrollbar-color:var(--line) transparent}
+#text::selection{background:transparent;color:transparent}
+#paint .key{color:var(--keyword)} #paint .str{color:var(--string)} #paint .num{color:var(--number)} #paint .comment{color:var(--comment)}
+#paint mark{background:var(--mark);color:var(--ink)}
+#paint .current{background:var(--base);display:inline-block;min-width:100%;width:max-content}
+.status{font-size:.75rem;padding:0 14px;min-height:36px;gap:16px;color:var(--sub);border-top:1px solid var(--soft);font-variant-numeric:tabular-nums}
+.status .grow{color:var(--accent)}
+#files{flex:none;width:304px;background:var(--paper);border-right:1px solid var(--line);position:relative;z-index:3}
+#files .bar,#api .bar{background:transparent}
+#files .bar h2,#api h2{padding-left:8px}
+#fileList,#results{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
+.file,.target,.entry{justify-content:flex-start;width:100%;font-weight:400;text-align:left;color:var(--ink);min-height:48px;gap:10px;line-height:1.4;overflow-wrap:anywhere}
+.file{padding:0 12px 0 calc(10px + var(--indent,0px));-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.file svg,.target svg{color:var(--sub);width:19px;height:19px}
+.file.folder{font-weight:550}
+.folder .arrow{width:16px;height:16px;margin-right:-4px}
+.file[aria-pressed=true] svg,.target[aria-pressed=true] svg,.file[aria-current=true] svg{color:var(--accent)}
+.file[aria-current=true]{background:var(--soft);color:var(--accent)}
+.file[aria-pressed=true],.target[aria-pressed=true]{background:var(--selected);color:var(--accent)}
+.file[aria-pressed=true] svg:last-child{stroke-width:2.4}
+#fileFoot{padding:8px;border-top:1px solid var(--soft);overflow-wrap:anywhere;flex:none}
+#fileFoot:empty{display:none}
+.actions{justify-content:space-between;gap:2px}
+.actions button{padding:0 6px;flex:1;gap:4px}
+.actions svg{width:18px;height:18px}
+.path{font-size:.8125rem;padding:10px 9px 6px;color:var(--sub);overflow-wrap:anywhere}
+.notice{margin:4px 4px 10px;padding:10px 12px;background:var(--base);border-radius:12px;font-size:.8125rem;overflow-wrap:anywhere}
+.notice p+p{margin-top:6px}
+.receipt{padding:0 6px 0 10px;overflow-wrap:anywhere}
+.receipt button{flex:none;padding:0 8px}
+#scrim{display:none}
+#api{background:var(--paper);width:360px;border-left:1px solid var(--line);flex:none}
+#apiTitle{overflow-wrap:anywhere}
+#apiTitle small{font-weight:400;display:block;overflow-wrap:anywhere}
+#api .bar{padding-left:4px}
+#api .bar h2{padding-left:2px}
+.filter{margin:4px 14px 8px;background:var(--soft);border-radius:16px;color:var(--sub);padding:0 4px 0 14px;gap:8px;min-height:46px}
+.filter input{flex:1;min-height:44px;min-width:0;color:var(--ink)}
+.filter input::placeholder{color:var(--sub);opacity:1}
+.filter:focus-within{outline:2px solid var(--accent)}
+.filter input:focus{outline:0}
+.filter button{min-width:40px}
+#results .entry{padding:11px 10px;gap:12px}
+.entry code{font:.875rem/1.5 var(--mono);white-space:normal;overflow-wrap:anywhere}
+.entry code b{color:var(--accent);font-weight:600}
+.entry svg{width:18px;height:18px;color:var(--sub)}
+.entry small{display:block;overflow-wrap:anywhere}
+.entry+.entry{border-top:1px solid var(--soft);border-radius:0}
+.empty{padding:20px 12px;text-align:center;color:var(--sub);overflow-wrap:anywhere}
+.apiFoot{justify-content:space-between;padding:4px 8px;border-top:1px solid var(--soft);flex-wrap:wrap}
+#toast{position:absolute;bottom:72px;left:50%;transform:translateX(-50%);max-width:calc(100% - 24px);width:max-content;background:var(--ink);color:var(--paper);border-radius:14px;font-size:.875rem;padding:12px 18px;z-index:6;pointer-events:none}
+#toast:empty{display:none}
+@media (max-width:839px){
+  .device{display:none}.controls{height:46px;padding:0 6px 0 14px}.controls strong{font-size:14px}
+  .controls span{font-size:12px;margin-left:5px}.controls button{min-height:44px}
+  #stage{margin:0;width:100%;border-radius:0;box-shadow:none}
+}
+@media (max-width:370px){.controls span{display:none}}
+@container (max-width:839px){
+  #files{position:absolute;inset:0 auto 0 0;width:min(360px,calc(100% - 32px));border:0;border-radius:0 22px 22px 0}
+  #scrim{display:block;position:absolute;inset:0;z-index:2;background:#101c3259;border-radius:0}
+  #app:has(#api:not([hidden])){flex-direction:column}
+  #app:has(#api:not([hidden])) #editor .status{display:none}
+  #api{width:100%;height:60%;border:0;border-top:1px solid var(--line);border-radius:20px 20px 0 0;overflow:hidden;box-shadow:0 -4px 18px #1b305410;z-index:1}
+  #api .bar{min-height:52px}
+  .bar{padding:2px 6px;min-height:54px}
+  #gutter{width:2.5em;padding-right:.5em}
+  #text,#paint{padding-left:.5em}
+}
+@container (max-width:359px){
+  #files{width:100%;border-radius:0}
+  #lookup{padding:0 10px}#lookup svg{display:none}
+  .status{gap:8px}.status .encoding{display:none}
+  .apiFoot button{padding:0 8px}
+}
+@media (max-height:540px){
+  .controls{display:none}
+  #stage{margin:auto;width:100%;border-radius:0}
+  @container (max-width:839px){#api{position:absolute;inset:0;height:100%;border-radius:0}}
+}
+@media (prefers-reduced-motion:no-preference){
+  @container (max-width:839px){
+    #files:not([hidden]){animation:enter .2s cubic-bezier(.16,1,.3,1)}
+    #api:not([hidden]){animation:reveal .2s cubic-bezier(.16,1,.3,1)}
+  }
+  @keyframes enter{from{transform:translateX(-30px);opacity:.65}}
+  @keyframes reveal{from{transform:translateY(24px);opacity:.75}}
+}
+</style>
+</head>
+<body data-size="auto">
+<header class="controls row" aria-label="原型预览">
+  <div class="grow clip"><strong>NeLua 工作台</strong><span>交互原型 · 示例工程</span></div>
+  <div class="device row" role="group" aria-label="预览宽度">
+    <button data-size="phone" aria-pressed="false">手机</button>
+    <button data-size="narrow" aria-pressed="false">320 · 深色大字</button>
+    <button data-size="auto" aria-pressed="true">自适应</button>
+  </div>
+  <button class="icon" id="theme" aria-label="深色" title="深色" data-icon="moon"></button>
+  <button class="icon" id="large" aria-label="大字" title="大字" data-icon="font" aria-pressed="false"></button>
+  <button class="icon" id="reset" aria-label="重置示例" title="重置示例" data-icon="reset"></button>
+</header>
+<main id="stage">
+  <div id="app">
+    <div id="scrim" hidden></div>
+    <aside id="files" aria-label="工程文件" hidden>
+      <div id="fileBar" class="bar row"></div>
+      <div id="fileList"></div>
+      <div id="fileFoot"></div>
+    </aside>
+    <section id="editor" aria-label="代码编辑器">
+      <div class="bar row">
+        <button class="icon" id="browse" aria-label="工程文件" title="工程文件" data-icon="folder"></button>
+        <div class="grow clip"><h1>Notes</h1><small class="clip" id="filePath"></small></div>
+        <button class="tonal" id="lookup"><span data-icon="book"></span>查 API</button>
+      </div>
+      <nav id="tabs" class="row" aria-label="打开的文件"></nav>
+      <div id="code">
+        <pre id="gutter" aria-hidden="true"></pre>
+        <div class="source">
+          <pre id="paint" aria-hidden="true"></pre>
+          <textarea id="text" wrap="off" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="示例源码"></textarea>
+        </div>
+      </div>
+      <footer class="row status"><span class="grow clip" id="cursor"></span><span class="encoding">UTF-8</span><span id="dialect">NeLua</span></footer>
+    </section>
+    <aside id="api" aria-label="Android API" hidden>
+      <div class="bar row">
+        <button class="icon" id="closeApi" aria-label="返回源码" title="返回源码" data-icon="back"></button>
+        <div class="grow" id="apiTitle"></div>
+      </div>
+      <label class="filter row"><span data-icon="search"></span><input id="filter" aria-label="筛选成员"><button class="icon" id="clear" aria-label="清空筛选" data-icon="close"></button></label>
+      <div id="results"></div>
+      <div class="row apiFoot"><button id="classes">查找类</button><button id="copyImport"><span data-icon="copy"></span>复制导入</button></div>
+    </aside>
+    <div role="status" id="toast"></div>
+  </div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const paths = {
+  book:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  folder:'M2 7V5a1 1 0 0 1 1-1h6l2 2h10a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1Z',
+  code:'M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  file:'M5 3h9l5 5v13H5z M14 3v6h5 M8 13h8 M8 17h6',
+  back:'M20 12H4m7-7-7 7 7 7', close:'M6 6l12 12M6 18 18 6',
+  check:'M4 12l5 5L20 6', right:'M9 6l6 6-6 6', down:'M6 9l6 6 6-6',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
+  moon:'M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z',
+  font:'M2 19 8 5l6 14M4 15h8m3-5h7m-3.5 0v9',
+  reset:'M3 5v6h6M3 11a9 9 0 1 1 2 7',
+  copy:'M8 8h12v13H8zM4 16V3h12', move:'M3 4h7l2 2h9v14H3Z M8 13h8m-3-3 3 3-3 3',
+  remove:'M3 6h18m-15 0 1 15h10l1-15M9 6V3h6v3m-5 4v7m4-7v7',
+  box:'M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2Z'
+};
+const icon = (name,cls='') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+document.querySelectorAll('[data-icon]').forEach(node => node.innerHTML = icon(node.dataset.icon));
+const esc = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const short = path => path.slice(path.lastIndexOf('/')+1);
+const parent = path => path.slice(0,Math.max(0,path.lastIndexOf('/')));
+let toastTimer;
+function notify(message) {
+  $('toast').textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $('toast').textContent = '',2200);
+}
+document.addEventListener('pointerdown',() => { $('toast').textContent=''; },true);
+
+// Everything in this example lives in this tab. File operations never touch the host.
+const main = `import "android.widget.TextView"
+import "android.widget.Button"
+import "android.widget.LinearLayout"
+
+local root = LinearLayout(activity)
+root.orientation = 1
+root.setPadding(32, 40, 32, 24)
+
+local title = TextView(activity)
+title.text = "我的笔记"
+title.textSize = 24
+root.addView(title)
+
+local count = TextView(activity)
+count.textSize = 16
+root.addView(count)
+
+local add = Button(activity)
+add.text = "新建笔记"
+root.addView(add)
+
+-- 笔记数量
+local notes = {}
+local function refresh()
+    count.text = #notes .. " 条笔记"
+end
+
+add.onClick = function(v)
+    local id = #notes + 1
+    notes[id] = {
+        title = "笔记 " .. id,
+        body = ""
+    }
+    refresh()
+end
+
+refresh()
+activity.setContentView(root)`;
+const disk = new Map(Object.entries({
+  'main.lua':main, 'notes.lua':'local notes = {}\n\nfunction notes.new(title)\n    return { title = title, body = "" }\nend\n\nreturn notes',
+  'nelua.json':'{\n  "appName": "Notes",\n  "packageName": "org.example.notes",\n  "versionCode": 1,\n  "versionName": "1.0"\n}',
+  'lib/alpha.lua':'return { name = "Alpha" }', 'ui/beta.lua':'return { name = "Beta" }',
+  'backup/alpha.lua':'return { name = "Original" }', 'res/layout/view.lua':'return { "Column", id = "page" }'
+}));
+const folders = ['lib','ui','shared','backup','res','res/layout'];
+const docs = new Map();
+let active = 'main.lua';
+const text = $('text');
+function remember() {
+  docs.set(active,{value:text.value,start:text.selectionStart,end:text.selectionEnd,
+    direction:text.selectionDirection,top:text.scrollTop,left:text.scrollLeft});
+}
+function restore(focus) {
+  const doc = docs.get(active);
+  if (text.value !== doc.value) text.value = doc.value;
+  if (focus) text.focus({preventScroll:true});
+  text.setSelectionRange(doc.start,doc.end,doc.direction);
+  text.scrollTop = doc.top;
+  text.scrollLeft = doc.left;
+  paint();
+}
+function openFile(path) {
+  if (path === active) return;
+  if (!docs.has(path) && docs.size >= 8) return notify('已打开 8 个文件');
+  remember();
+  active = path;
+  if (!docs.has(path)) docs.set(path,{value:disk.get(path),start:0,end:0,top:0,left:0});
+  restore(false);
+  renderTabs();
+  renderFiles();
+}
+function renderTabs() {
+  $('filePath').textContent = parent(active) || '本机工程';
+  $('dialect').textContent = active.endsWith('.lua') ? 'NeLua' : 'JSON';
+  $('tabs').innerHTML = [...docs].map(([path,doc]) => {
+    const same = [...docs.keys()].some(p => p !== path && short(p) === short(path));
+    const dirty = doc.value !== disk.get(path);
+    return `<button class="tab" data-tab="${path}" aria-current="${path === active}">${icon('code')}${same ? path : short(path)}${dirty ? '<i class="dot" aria-label="未保存"></i>':''}</button>`;
+  }).join('');
+  $('tabs').querySelector('[aria-current=true]').scrollIntoView({block:'nearest',inline:'nearest'});
+}
+function highlight(s) {
+  return esc(s).replace(/--.*|"[^"\n]*"|'[^'\n]*'|\b(?:local|import|return|function|end|true|false|nil|if|then|else|async|await|do)\b|\b\d+\b/g, token => {
+    const cls = token.startsWith('--') ? 'comment' : /^['"]/.test(token) ? 'str' : /^\d/.test(token) ? 'num' : 'key';
+    return `<span class="${cls}">${token}</span>`;
+  });
+}
+function paint() {
+  const a = text.selectionStart, b = text.selectionEnd, value = text.value;
+  const before = value.slice(0,a), line = before.split('\n').length;
+  const lines = value.split('\n');
+  let offset = 0;
+  $('paint').innerHTML = lines.map((s,index) => {
+    const left = Math.max(0,a-offset), right = Math.min(s.length,b-offset);
+    offset += s.length+1;
+    const code = left < right ? highlight(s.slice(0,left))+'<mark>'+esc(s.slice(left,right))+'</mark>'+highlight(s.slice(right)) : highlight(s);
+    return index === line-1 ? `<span class="current">${code || ' '}</span>` : code;
+  }).join('\n')+'\n';
+  $('gutter').innerHTML = lines.map((_,i) => i+1 === line ? `<b>${line}</b>` : i+1).join('\n');
+  $('cursor').textContent = `${line}:${a-before.lastIndexOf('\n')}` + (a === b ? '' : ` · 已选 ${b-a} 字符`);
+  syncScroll();
+}
+function syncScroll() {
+  $('paint').scrollTop = $('gutter').scrollTop = text.scrollTop;
+  $('paint').scrollLeft = text.scrollLeft;
+}
+function revealSelection() {
+  // Only move the temporary viewport. Back restores the original scroll in both axes.
+  const mark = $('paint').querySelector('mark') || $('paint').querySelector('.current');
+  if (!mark || !text.clientHeight) return;
+  const r = mark.getBoundingClientRect(), box = text.getBoundingClientRect();
+  if (r.top < box.top || r.bottom > box.bottom) text.scrollTop += (r.top+r.bottom-box.top-box.bottom)/2;
+  if (mark.tagName === 'MARK' && (r.left < box.left || r.right > box.right)) {
+    text.scrollLeft += (r.left+r.right-box.left-box.right)/2;
+  }
+  syncScroll();
+}
+text.addEventListener('scroll',syncScroll);
+document.addEventListener('selectionchange',() => { if (document.activeElement === text) paint(); });
+text.addEventListener('input',() => { remember(); paint(); renderTabs(); renderFiles(); });
+$('tabs').onclick = e => { const tab = e.target.closest('[data-tab]'); if (tab) openFile(tab.dataset.tab); };
+
+// Small, offline subset for testing discovery, ambiguous classes and Runtime eligibility.
+const catalog = {
+  'android.widget.TextView':['setText(CharSequence text): void','setText(int resId): void','getText(): CharSequence','setTextSize(float size): void','setTextSize(int unit, float size): void','setTextColor(int color): void','getTextSize(): float','setHint(CharSequence hint): void','getLineCount(): int','setMaxLines(int maxLines): void','TextView(Context context)'],
+  'android.widget.Button':['Button(Context context)','setOnClickListener(View.OnClickListener listener): void','setEnabled(boolean enabled): void','setText(CharSequence text): void'],
+  'android.widget.LinearLayout':['LinearLayout(Context context)','addView(View child): void','setOrientation(int orientation): void','getChildCount(): int'],
+  'android.widget.SeekBar':['SeekBar(Context context)','setProgress(int progress): void','getProgress(): int','setOnSeekBarChangeListener(SeekBar.OnSeekBarChangeListener listener): void'],
+  'android.view.View':['setPadding(int left, int top, int right, int bottom): void','getWidth(): int','getHeight(): int'],
+  'java.util.Date':['Date()','getTime(): long'], 'java.sql.Date':['Date(long date)','valueOf(String s): Date'],
+  'com.google.android.material.button.MaterialButton':null
+};
+const names = Object.keys(catalog);
+const className = name => name.split('.').at(-1);
+let entry = '', query = '';
+function lookup() {
+  remember();
+  const {value,start,end} = docs.get(active);
+  const word = start !== end ? value.slice(start,end).trim() :
+    (value.slice(0,start).match(/[\w$]+$/)?.[0] || '')+(value.slice(start).match(/^[\w$]+/)?.[0] || '');
+  query = /^[\w$.]{1,120}$/.test(word) ? word : '';
+  const exact = names.filter(name => name === query || className(name) === query);
+  showClass(exact.length === 1 ? exact[0] : '');
+  push('api');
+  $('closeApi').focus({preventScroll:true});
+}
+function showClass(name) {
+  entry = name;
+  $('apiTitle').innerHTML = name ? `<h2>${className(name)}</h2><small>${name.slice(0,name.lastIndexOf('.'))}</small>` : '<h2>Android API</h2><small>示例索引 · lite</small>';
+  $('filter').value = name ? '' : query;
+  $('filter').placeholder = name ? '筛选成员' : '类名或包名';
+  $('filter').setAttribute('aria-label',$('filter').placeholder);
+  $('filter').parentElement.hidden = !!name && !catalog[name];
+  $('classes').hidden = !name;
+  $('copyImport').hidden = !name;
+  $('copyImport').parentElement.hidden = !name;
+  showResults();
+}
+function showResults() {
+  const filter = $('filter').value.trim().toLowerCase();
+  $('clear').hidden = !$('filter').value;
+  const source = entry ? catalog[entry] : names;
+  const rows = source?.filter(row => row.toLowerCase().includes(filter)) || [];
+  $('results').scrollTop = 0;
+  if (!source) {
+    $('results').innerHTML = '<p class="notice">当前工程使用 lite。此类需要 material Runtime。</p>';
+  } else if (!rows.length) {
+    $('results').innerHTML = `<p class="empty">示例索引中没有匹配的${entry ? '成员' : '类'}</p>`;
+  } else {
+    $('results').innerHTML = rows.map(row => {
+      const body = entry ? `<code>${esc(row).replace(/^([\w$]+)/,'<b>$1</b>')}</code>` :
+        `<strong>${className(row)}</strong><small>${row.slice(0,row.lastIndexOf('.'))}${catalog[row] ? '' : ' · 需要 material'}</small>`;
+      return `<button class="entry" data-index="${source.indexOf(row)}" title="${entry ? '复制签名' : '查看成员'}"><span class="grow">${body}</span>${icon(entry?'copy':'right')}</button>`;
+    }).join('');
+  }
+}
+async function copyValue(value) {
+  try { await navigator.clipboard.writeText(value); notify('已复制'); }
+  catch { notify('剪贴板不可用'); }
+}
+$('results').onclick = e => {
+  const button = e.target.closest('[data-index]');
+  if (!button) return;
+  const index = Number(button.dataset.index);
+  if (entry) copyValue(catalog[entry][index]);
+  else { showClass(names[index]); $('closeApi').focus({preventScroll:true}); }
+};
+$('copyImport').onclick = () => copyValue(`import "${entry}"`);
+$('filter').oninput = () => { if (!entry) query = $('filter').value; showResults(); };
+$('classes').onclick = () => { query=''; showClass(''); $('filter').focus(); };
+$('clear').onclick = () => { $('filter').value=''; $('filter').oninput(); $('filter').focus(); };
+$('lookup').onclick = lookup;
+
+// Folder expansion, file selection and destination are separate states.
+const expanded = new Set(['lib','ui']);
+const chosen = new Set();
+const actions = {move:'移动',copy:'复制',remove:'移除'};
+let target = null, receipt = null, treeTop = 0;
+const list = $('fileList');
+function fileRows(folder='',depth=0) {
+  const indent = depth * 20;
+  const choosing = route === 'select';
+  const dirs = folders.filter(p => parent(p) === folder).map(path => {
+    const open = expanded.has(path);
+    return `<button class="file folder" data-folder="${path}" aria-expanded="${open}" style="--indent:${indent}px">${icon(open?'down':'right','arrow')}${icon('folder')}<span class="clip">${short(path)}</span></button>` + (open ? fileRows(path,depth+1) : '');
+  });
+  const files = [...disk.keys()].filter(p => parent(p) === folder).sort().map(path => {
+    const checked = chosen.has(path), doc = docs.get(path);
+    const state = choosing ? `aria-pressed="${checked}"` : `aria-current="${path === active}"`;
+    const mark = doc && doc.value !== disk.get(path) ? '<i class="dot" aria-label="未保存"></i>' : '';
+    return `<button class="file" data-file="${path}" ${state} style="--indent:${indent+22}px" title="${path}">${icon(path.endsWith('.lua')?'code':'file')}<span class="clip grow">${short(path)}</span>${mark}${choosing?icon(checked?'check':'box'):''}</button>`;
+  });
+  return [...dirs,...files].join('');
+}
+function renderFiles() {
+  const top = list.scrollTop, key = document.activeElement?.dataset;
+  const previous = key?.file || key?.folder;
+  const selecting = route === 'select';
+  if (Object.hasOwn(actions,route)) return renderTarget();
+  $('fileBar').innerHTML = selecting ?
+    `<button class="icon" data-back aria-label="退出多选">${icon('close')}</button><h2 class="grow">已选 ${chosen.size} 项</h2>` :
+    `<h2 class="grow clip">工程文件</h2><button data-multi>多选</button><button class="icon" data-back aria-label="收起文件树">${icon('back')}</button>`;
+  list.innerHTML = fileRows();
+  if (selecting) {
+    $('fileFoot').innerHTML = `<div class="row actions">${['copy','move','remove'].map(a =>
+      `<button data-action="${a}" class="${a==='move'?'tonal':a==='remove'?'error':''}" ${chosen.size?'':'disabled'}>${icon(a)}${actions[a]}</button>`).join('')}</div>`;
+  } else {
+    $('fileFoot').innerHTML = receipt ? `<div class="row receipt"><div class="grow" role="status">${receipt.label}</div><button data-undo>撤销</button></div>` : '';
+  }
+  list.scrollTop = top;
+  if (previous) list.querySelector(`[data-file="${previous}"],[data-folder="${previous}"]`)?.focus({preventScroll:true});
+}
+function preview() {
+  const used = new Set([...disk.keys()].map(path => path.toLowerCase()));
+  const names = [...chosen].map(path => short(path).toLowerCase());
+  return [...chosen].map(path => {
+    const to = target ? `${target}/${short(path)}` : short(path);
+    let error = '';
+    if (!disk.has(path)) error = '源文件已变化';
+    else if (docs.has(path)) error = '文件已打开';
+    else if (['main.lua','nelua.json'].includes(path) && route !== 'copy') error = '工程入口和配置受保护';
+    else if (route !== 'remove' && names.filter(name => name === short(path).toLowerCase()).length > 1) error = '所选文件同名';
+    else if (route !== 'remove' && target !== null) {
+      if (path === to) error = '已在此目录';
+      else if (used.has(to.toLowerCase())) error = '目标已有同名文件';
+    }
+    return {path,to,error};
+  });
+}
+function renderTarget() {
+  const top = list.scrollTop;
+  const removing = route === 'remove';
+  $('fileBar').innerHTML = `<button class="icon" data-back aria-label="返回多选">${icon('back')}</button><h2 class="grow">${actions[route]} ${chosen.size} 项</h2>`;
+  list.innerHTML = removing ? '' : '<div class="path">目标目录</div>'+['',...folders].map(path =>
+    `<button class="target" data-target="${path}" aria-pressed="${target===path}">${icon('folder')}<span class="grow">${path || '工程根目录'}</span>${target===path ? icon('check'):''}</button>`).join('');
+  const rows = preview(), count = rows.filter(row => !row.error).length;
+  const hint = removing ? '移除后可撤销。代码引用不会自动更新。' : route === 'move' ? '保留文件名，代码引用不会自动更新。' : '保留文件名。';
+  const conflicts = rows.filter(row => row.error);
+  list.insertAdjacentHTML('beforeend',`<div class="path">所选文件</div><div class="notice">${rows.map(row => `<p>${row.path}${row.error ? `<br><span class="error">跳过 · ${row.error}</span>`:''}</p>`).join('')}</div>`);
+  const label = removing ? '移除' : actions[route]+'到这里';
+  $('fileFoot').innerHTML = `${conflicts.length ? `<div role="status" class="error small">${conflicts[0].path} · ${conflicts[0].error}${conflicts.length>1 ? `，共跳过 ${conflicts.length} 项` : '，跳过'}</div>`:''}
+    <p class="small" style="padding:4px 6px 8px">${hint}</p><div class="row"><button data-back>取消</button><button class="primary grow" data-apply ${!count || (!removing && target===null) ? 'disabled':''}>${label} (${count})</button></div>`;
+  list.scrollTop = top;
+}
+function apply() {
+  const rows = preview(), ok = rows.filter(row => !row.error);
+  if (!ok.length || (target === null && route !== 'remove')) return;
+  const old = new Map(disk);
+  for (const {path,to} of ok) {
+    if (route !== 'remove') disk.set(to,disk.get(path));
+    if (route !== 'copy') disk.delete(path);
+  }
+  const skipped = rows.length-ok.length;
+  receipt = {old, touched:ok.flatMap(row => route==='remove' ? [row.path] : [row.path,row.to]),
+    label:`已${actions[route]} ${ok.length} 项${skipped ? `，跳过 ${skipped} 项` : ''}`};
+  if (target) { expanded.add(target); if (parent(target)) expanded.add(parent(target)); }
+  const focus = route === 'remove' ? '' : ok[0].to;
+  chosen.clear();
+  back(2,focus);
+}
+function undoBatch() {
+  if (!receipt) return;
+  if (receipt.touched.some(path => docs.has(path))) return notify('相关文件已打开，无法撤销');
+  disk.clear();
+  receipt.old.forEach((value,key) => disk.set(key,value));
+  receipt = null;
+  renderFiles();
+  notify('已撤销');
+}
+function toggle(path) {
+  if (!chosen.delete(path)) {
+    if (chosen.size >= 20) return notify('每次最多选择 20 个文件');
+    chosen.add(path);
+  }
+  renderFiles();
+}
+let hold, startPoint, held = false;
+list.onpointerdown = e => {
+  held = false;
+  const path = e.target.closest('[data-file]')?.dataset.file;
+  if (!path || route === 'select' || e.button !== 0) return;
+  startPoint = {x:e.clientX,y:e.clientY};
+  hold = setTimeout(() => { held = true; chosen.add(path); push('select'); },480);
+};
+list.onpointermove = e => {
+  if (startPoint && Math.hypot(e.clientX-startPoint.x,e.clientY-startPoint.y)>9) clearTimeout(hold);
+};
+for (const event of ['pointerup','pointercancel','pointerleave']) list.addEventListener(event,() => clearTimeout(hold));
+list.oncontextmenu = e => { if (e.target.closest('[data-file]')) e.preventDefault(); };
+$('files').onclick = e => {
+  const b = e.target.closest('button');
+  if (!b || (held && e.detail && b.hasAttribute('data-file'))) { held=false; return; }
+  const d = b.dataset;
+  if ('back' in d) {
+    if (route === 'code') { collapsed=true; layout(); }
+    else back();
+  } else if ('multi' in d) push('select');
+  else if ('folder' in d) {
+    if (!expanded.delete(d.folder)) expanded.add(d.folder);
+    renderFiles();
+  } else if ('file' in d) {
+    if (route === 'select') toggle(d.file);
+    else { openFile(d.file); if (route === 'files') back(); }
+  } else if (d.action) {
+    treeTop = list.scrollTop;
+    target = null;
+    push(d.action);
+    list.scrollTop = 0;
+  } else if ('target' in d) {
+    target = d.target;
+    renderTarget();
+    list.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
+  } else if ('apply' in d) apply();
+  else if ('undo' in d) undoBatch();
+};
+
+// Escape, browser Back and toolbar Back follow the same stack.
+let route = 'code', collapsed = false, pendingFocus = '', editorFocused = false;
+const wide = () => $('stage').clientWidth >= 840;
+const stack = ['code'];
+const session = Date.now();
+history.replaceState({session,depth:0},'');
+function push(next) {
+  if (route === 'code') {
+    remember();
+    editorFocused = document.activeElement === text;
+  }
+  stack.push(next);
+  history.pushState({session,depth:stack.length-1},'');
+  route = next;
+  layout();
+}
+function back(count=1,focus='') {
+  if (stack.length <= 1) return;
+  pendingFocus = focus;
+  history.go(-Math.min(count,stack.length-1));
+}
+addEventListener('popstate',e => {
+  if (e.state?.session !== session || e.state.depth >= stack.length) {
+    history.replaceState({session,depth:stack.length-1},'');
+    return;
+  }
+  const from = route;
+  stack.length = e.state.depth+1;
+  route = stack.at(-1);
+  if (route === 'files' || route === 'code') chosen.clear();
+  layout();
+  if (Object.hasOwn(actions,from)) list.scrollTop = treeTop;
+  if (pendingFocus) list.querySelector(`[data-file="${pendingFocus}"]`)?.scrollIntoView({block:'nearest'});
+  pendingFocus = '';
+  if (route === 'code') restore(editorFocused);
+});
+function layout() {
+  const api = route === 'api', modalTree = route !== 'code' && !api;
+  $('files').hidden = !modalTree && (!wide() || collapsed || api);
+  $('api').hidden = !api;
+  $('scrim').hidden = wide() || !modalTree;
+  $('editor').inert = api || modalTree;
+  $('browse').setAttribute('aria-expanded',String(!$('files').hidden));
+  renderFiles();
+  syncScroll();
+  if (api) revealSelection();
+}
+for (const id of ['lookup','browse']) $(id).addEventListener('mousedown',e => e.preventDefault());
+$('browse').onclick = () => {
+  if (wide()) { collapsed=!collapsed; layout(); }
+  else push('files');
+};
+$('scrim').onclick = $('closeApi').onclick = () => back();
+document.addEventListener('keydown',e => {
+  if (e.key === 'Escape' && !e.isComposing && route !== 'code') { e.preventDefault(); back(); }
+});
+function theme(dark,large) {
+  document.documentElement.classList.toggle('dark',dark);
+  document.documentElement.style.fontSize = large ? '20.8px' : '16px';
+  $('theme').setAttribute('aria-pressed',String(dark));
+  $('large').setAttribute('aria-pressed',String(large));
+  syncScroll();
+  if (route === 'api') revealSelection();
+}
+const dark = () => $('theme').getAttribute('aria-pressed') === 'true';
+const large = () => $('large').getAttribute('aria-pressed') === 'true';
+$('theme').onclick = () => theme(!dark(),large());
+$('large').onclick = () => theme(dark(),!large());
+let preference;
+document.querySelectorAll('button[data-size]').forEach(button => button.onclick = () => {
+  const size = button.dataset.size;
+  if (size === document.body.dataset.size) return;
+  if (size === 'narrow') { preference=[dark(),large()]; theme(true,true); }
+  else if (preference) { theme(...preference); preference=null; }
+  document.body.dataset.size = size;
+  document.querySelectorAll('button[data-size]').forEach(b => b.setAttribute('aria-pressed',String(b===button)));
+  layout();
+});
+$('reset').onclick = () => {
+  if (![...docs].some(([path,doc]) => doc.value !== disk.get(path)) || confirm('重置会丢弃示例中的编辑，继续？')) location.reload();
+};
+theme(matchMedia('(prefers-color-scheme:dark)').matches,false);
+const initial = main.indexOf('TextView(activity)');
+docs.set(active,{value:main,start:initial,end:initial+8,top:0,left:0});
+docs.set('notes.lua',{value:disk.get('notes.lua'),start:0,end:0,top:0,left:0});
+restore(false);
+renderTabs();
+layout();
+new ResizeObserver(layout).observe($('stage'));
+</script>
+</body>
+</html>

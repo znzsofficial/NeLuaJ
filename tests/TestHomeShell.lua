@@ -1,5 +1,5 @@
 -- Real home host/layout modules; only Android/native shell and page IO boundaries are doubled.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 package.loaded["mods.bootstrap"] = true
 _G["import"] = function() end
@@ -483,6 +483,7 @@ onDestroy()
 res.language = "zh-rTW"
 local chineseCatalog = assert(loadfile(assets .. "mods/help/DocCatalog.lua"))()
 assert(select(2, chineseCatalog.resolve("agent")) == "agent_zh.html")
+assert(select(2, chineseCatalog.resolve("NeLua 布局属性")) == "nelua_layout.html")
 assert(select(2, chineseCatalog.resolve("LuaJ++")) == "LuaJ++.html", "monolingual articles keep their original file")
 res.language = "en"
 

@@ -1,6 +1,6 @@
 -- Real context, PathManager, Workspace and EditorSession modules; Android/KV
 -- boundaries only are doubled. Every suite runs in an isolated LuaJ++ JVM.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 Bean = nil
 local Context = require "mods.project.ProjectContext"

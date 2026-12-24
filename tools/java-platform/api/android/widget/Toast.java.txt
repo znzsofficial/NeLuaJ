@@ -1,0 +1,9 @@
+package android.widget;
+
+public class Toast {
+    public Toast(android.content.Context context) {}
+    public static final int LENGTH_SHORT = 0, LENGTH_LONG = 1;
+    public static native Toast makeText(android.content.Context context, CharSequence text, int duration);
+    public native void show();
+    public native void cancel();
+}

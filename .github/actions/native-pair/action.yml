@@ -1,0 +1,91 @@
+name: Build and audit the native preview pair
+description: Build unsigned releases from the verified ide and builder checkouts in this workspace.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      with:
+        distribution: temurin
+        java-version: |
+          17
+          21
+    - name: Record inputs and install Android SDK 37.2
+      shell: bash
+      run: |
+        {
+          git -C ide log -1 --format='IDE %H'
+          git -C builder log -1 --format='Builder %H'
+          sha256sum {ide,builder}/gradle/wrapper/gradle-wrapper.{jar,properties}
+          "$JAVA_HOME_17_X64/bin/java" -version 2>&1
+          java -version 2>&1
+        } | tee pair.txt
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+        for component in platforms/android-37.2 build-tools/37.0.0 cmdline-tools/latest; do
+          echo "$component" >> pair.txt
+          grep '^Pkg.Revision' "$ANDROID_HOME/$component/source.properties" >> pair.txt
+        done
+    - name: Build IDE, VM host and phone compiler
+      shell: bash
+      run: |
+        bash ide/gradlew -p ide --no-daemon --no-parallel --stacktrace -PneluaNativeIde=true \
+          :native-ide:testDebugUnitTest :native-ide:assembleRelease :phone-compiler:builderJar
+        sha256sum ide/runtime/android/build/libs/nelua-host.jar \
+          ide/compiler/phone/build/libs/nelua-phone-builder.jar | tee -a pair.txt
+    - name: Build standalone Builder with matching release Runtime
+      shell: bash
+      run: |
+        pair=$(mktemp -d "$RUNNER_TEMP/nelua-pair.XXXXXXXX")/inputs
+        pwsh -NoProfile -File ide/tools/legacy-builder-inputs.ps1 -Destination "$pair"
+        bash builder/gradlew -p builder --no-daemon --no-parallel --stacktrace -PneluaBuildTemplate=true \
+          "-PneluaCheckout=$pair" "-PneluaHostJar=$PWD/ide/runtime/android/build/libs/nelua-host.jar" \
+          :native-builder:testDebugUnitTest :native-builder:assembleRelease
+    - name: Verify release manifests, runtime isolation and embedded template
+      shell: bash
+      run: |
+        ide=ide/apps/ide/build/outputs/apk/release/native-ide-release-unsigned.apk
+        builder=builder/native-builder/build/outputs/apk/release/native-builder-release-unsigned.apk
+        template=builder/bundle-runtime/build/template/outputs/apk/release/bundle-runtime-release-unsigned.apk
+        python3 -B "$GITHUB_ACTION_PATH/verify_release.py" "$ide" "$builder" "$template"
+        shell=ide/apps/runtime-template/build/outputs/apk/release/runtime-template-release-unsigned.apk
+        python3 -B ide/tools/runtime-audit/check_native.py --ide "$ide" --unified --backend vm \
+          --template "$shell" --template-outputs ide/apps/runtime-template/build/outputs/apk
+        python3 -B - "$builder" "$template" <<'PY'
+        import sys
+        from zipfile import ZipFile
+        sys.path.insert(0, 'ide/tools/runtime-audit')
+        import check_native as audit
+        contract = audit.contract_id((audit.CORE / audit.MARKER).read_bytes())
+        with ZipFile(sys.argv[1]) as builder, ZipFile(sys.argv[2]) as template:
+            audit.check_apk(builder, 'native_builder', contract)
+            audit.check_apk(template, 'template', contract)
+            audit.require(builder.read(audit.EMBEDDED) == audit.Path(sys.argv[2]).read_bytes(), 'template mismatch')
+        PY
+        sha256sum "$template" >> pair.txt
+        mkdir unsigned
+        cp pair.txt "$ide" unsigned/
+        (cd unsigned && sha256sum ./*.apk > SHA256SUMS && sha256sum -c SHA256SUMS)
+        {
+          echo '### Unified IDE and historical Builder comparison'
+          echo '```'
+          cat pair.txt unsigned/SHA256SUMS
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: unsigned-ide-comparison
+        path: unsigned/
+        if-no-files-found: error
+    - name: Collect pair diagnostics
+      if: failure()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: native-pair-diagnostics
+        if-no-files-found: ignore
+        retention-days: 7
+        path: |
+          pair.txt
+          ide/apps/ide/build/reports/tests/
+          ide/apps/ide/build/test-results/**/*.xml
+          builder/native-builder/build/reports/tests/
+          builder/native-builder/build/test-results/**/*.xml
+          builder/bundle-runtime/build/template/outputs/logs/

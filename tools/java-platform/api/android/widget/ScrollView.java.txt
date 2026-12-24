@@ -1,0 +1,7 @@
+package android.widget;
+
+public class ScrollView extends FrameLayout {
+    public ScrollView(android.content.Context context) { super(context); }
+    public native void setFillViewport(boolean fill);
+    public final native void smoothScrollTo(int x, int y);
+}

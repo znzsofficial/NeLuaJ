@@ -1,0 +1,15 @@
+package java.util;
+
+public class Random implements java.io.Serializable {
+    public Random() {}
+    public Random(long seed) {}
+    public native void setSeed(long seed);
+    public native boolean nextBoolean();
+    public native int nextInt();
+    public native int nextInt(int bound);
+    public native long nextLong();
+    public native float nextFloat();
+    public native double nextDouble();
+    public native double nextGaussian();
+    public native void nextBytes(byte[] values);
+}

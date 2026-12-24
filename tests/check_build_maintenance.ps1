@@ -24,7 +24,7 @@ function Assert-Runner([string]$Name, [bool]$ShouldPass, [string[]]$RunnerArgs) 
     Write-Host "PASS $Name (exit $code)"
 }
 try {
-    $assets = Join-Path $sandbox "app/src/main/assets"
+    $assets = Join-Path $sandbox "legacy/app/src/main/assets"
     New-Item -ItemType Directory -Path (Join-Path $sandboxTests "libs"), $assets -Force | Out-Null
     foreach ($name in @("run_tests.ps1", "Run.java", "SyntaxCheck.java", "build_maintenance_bootstrap.lua")) {
         Copy-Item (Join-Path $testsDir $name) (Join-Path $sandboxTests $name)

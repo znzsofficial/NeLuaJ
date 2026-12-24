@@ -1,4 +1,4 @@
-local assets = ASSETS or 'app/src/main/assets/'
+local assets = ASSETS or 'legacy/app/src/main/assets/'
 local session = assert(loadfile(assets .. 'mods/editor/EditorSession.lua'))()
 local nav = assert(loadfile(assets .. 'mods/editor/DefinitionNavigation.lua'))()
 local a, b = '/project/main.lua', '/project/tasks.lua'

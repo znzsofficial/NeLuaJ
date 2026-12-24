@@ -1,4 +1,4 @@
-local root = ASSETS or "app/src/main/assets/"
+local root = ASSETS or "legacy/app/src/main/assets/"
 package.path = root .. "?.lua;" .. package.path
 local encoded, seq = {}, 0
 json = {

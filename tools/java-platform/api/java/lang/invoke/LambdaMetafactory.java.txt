@@ -1,0 +1,6 @@
+package java.lang.invoke;
+
+// Compile-time bootstrap owner only. D8 lowers the call sites before delivery.
+final class LambdaMetafactory {
+    private LambdaMetafactory() {}
+}

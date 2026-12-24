@@ -1,0 +1,10 @@
+package android.graphics.drawable;
+
+public abstract class Drawable {
+    Drawable() {}
+    public native int getIntrinsicWidth();
+    public native int getIntrinsicHeight();
+    public abstract void setAlpha(int alpha);
+    public native int getAlpha();
+    public native void setTint(int color);
+}

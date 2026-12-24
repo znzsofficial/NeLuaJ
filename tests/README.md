@@ -4,20 +4,36 @@
 
 [独立应用构建与交互回归](../samples/lua-cards/README.md) 使用 HostBundle，仅包含候选内核和宿主，不打包下节的测试夹具。
 
+## 新版定向验证入口
+
+- [B5 多标签恢复](../docs/language-runtime/14-ide-product.md#b5-多标签草稿恢复)：先查 `DeckHistoryTest`、`DocumentDeckTest` 与 `EditorDocumentsTest`、`DraftJournalTest`，区分导航状态、私有草稿与磁盘内容。
+- [ProbeL4](runtime/pipeline/README.md#原生列表与详情) 覆盖列表、属性、返回、菜单和外部结果。[ProbeL5](runtime/pipeline/README.md#原生异步函数组合) 覆盖组合结果、清理、超时与主动取消。[分批验证记录](../docs/language-runtime/06-validation.md#b5-前的压缩点核对)列出实际设备范围。
+- 构建和设备任务串行。日常开发按[影响范围](../docs/HANDOFF.md#按需验证)选择任务。下方实验和 Legacy 套件保留独立入口。
+
 ## 双后端与任务宿主
 
-使用下节相同的固定上游检出、JDK 21、SDK 和缓存。串行运行以下命令。选用新输出目录。最后一步仅在已启动、无同包安装的临时只读 NeLuaJ_UI 模拟器执行，先记录安装前状态。不要在个人设备运行。
+使用仓库内的 Runtime、JDK 21、SDK 37.2 和本地缓存。串行运行以下命令。选用新输出目录。最后一步仅在已启动、无同包安装的临时只读 NeLuaJ_UI 模拟器执行，先记录安装前状态。不要在个人设备运行。
 
 ```powershell
 $d='D:/NeLuaJ-Test/runtimeNext'
 New-Item -ItemType Directory -Path $d
 ./tools/with-test-temp.ps1 ./gradlew.bat --offline --no-parallel :language:test :compiler:test :compiler:generateArtFixtures :compiler:installDist :runtime-core:test :runtime-async:test :runtime-host:test
-./tools/with-test-temp.ps1 pwsh -NoProfile -File tests/runtime/art/build.ps1 -Checkout D:/NeLuaJ-Test/runtimeA/luajvm -Sdk D:/Programs/AndroidSDK -OutputJar "$d/spi.jar" -ActivityBundle
-./tools/with-test-temp.ps1 ./gradlew.bat --offline --no-parallel "-PneluaProbeJar=$d/spi.jar" :runtime-probe:assembleDebug :runtime-probe:assembleMinified
+./tools/with-test-temp.ps1 ./gradlew.bat --offline --no-parallel :runtime-android:jar
+./tools/with-test-temp.ps1 ./gradlew.bat --offline --no-parallel "-PneluaProbeJar=runtime/android/build/libs/nelua-host.jar" :runtime-probe:assembleDebug :runtime-probe:assembleMinified
 ./tools/with-test-temp.ps1 pwsh -NoProfile -File tests/runtime/android/verify.ps1 -Serial emulator-5580 -Sdk D:/Programs/AndroidSDK -Evidence "$d/device1"
 ```
 
-ActivityBundle 生成适配后的 Class JAR，由 AGP 统一转 DEX。仅指定 neluaProbeJar 时包含测试应用。检查两版的 JAVA_ANDROID_OK、VM_DEX_OK、PRESSURE_OK、VM_DEX_AND_HOST_OK、OLD_SCREEN_RELEASED 和 NEW_SCREEN_OK。详见[验证记录](../docs/language-runtime/06-validation.md#2026-12-15-工程编译与通用宿主)。
+指定上述 neluaProbeJar 路径时，探针引用本仓宿主，另行合入测试类和编译器生成的样本。检查两版的 SCHEDULED_FLOW_OK、DYNAMIC_DEX_OK、JAVA_ANDROID_OK、VM_DEX_OK、PRESSURE_OK、VM_DEX_AND_HOST_OK、OLD_SCREEN_RELEASED 和 NEW_SCREEN_OK。详见[验证记录](../docs/language-runtime/06-validation.md)。
+
+同时测试手机 D8 时，在上面的探针构建命令追加 `"-PneluaPhoneD8=D:/Programs/AndroidSDK/build-tools/34.0.0/lib/d8.jar" :runtime-probe:assemblePhone`，在 verify.ps1 命令追加 `-PhoneD8`。Debug 与 R8 均需 LIGHT_PAGE_OK、LIGHT_METRICS_OK 和 PAGE_METRICS_OK。独立 phone 包从内置源码编译两个 Class 和一个 VM 模块，要求 D8_CANCEL_OK、D8_SOURCE_OK 和 PHONE_D8_OK。只有 phone 探针与显式启用混合编译的 Builder Debug 包含 D8。
+
+要同时检查 HTTP，保持上述构建步骤，改用以下命令代替单独执行 verify.ps1。实测模拟器会自动调高 `-memory 1024`。Android 14 x86_64 限内存对照在只读启动参数末尾加 `-memory 1024 -qemu -append mem=1280M`。查看 memory.txt 的 MemTotal 和日志 RAM_PROFILE 确认实际内存及系统分类。
+
+```powershell
+./tools/with-test-temp.ps1 python -B tests/runtime/android/network.py --serial emulator-5580 --sdk D:/Programs/AndroidSDK --evidence "$d/network1" --phone
+```
+
+仅在指定模拟器上临时反向映射 18976 端口，已有映射会阻止启动。服务只监听电脑回环地址。探针仅允许对 127.0.0.1 使用明文 HTTP，涵盖 503、404、读超时、断连及关页，未开启网络参数时跳过该组请求。phone 另检查满额混编、越界与重新编译。
 
 ## 独立 ART 取样
 
@@ -27,15 +43,15 @@ ActivityBundle 生成适配后的 Class JAR，由 AGP 统一转 DEX。仅指定 
 ./tools/with-test-temp.ps1 pwsh -NoProfile -File tests/runtime/art/build.ps1 -Checkout D:/NeLuaJ-Test/runtimeA/luajvm -Sdk D:/Programs/AndroidSDK -OutputJar D:/NeLuaJ-Test/runtimeIR/repro.jar
 ```
 
-在只读测试模拟器上先记录目标目录快照，将 JAR 放入全新的临时目录并校验哈希，设为只读。使用设备 shell 执行 `timeout 25 dalvikvm -cp <测试包绝对路径> com.nekolaska.probe.ArtProbe`。每轮另起进程。见[测试条件与边界](../docs/language-runtime/06-validation.md#2026-12-15-局部-ir-与独立-art-验证)。
+在只读测试模拟器上先记录目标目录快照，将 JAR 放入全新的临时目录并校验哈希，设为只读。使用设备 shell 执行 `timeout 25 dalvikvm -cp <测试包绝对路径> com.nekolaska.probe.ArtProbe`。每轮另起进程。见[测试条件与边界](../docs/language-runtime/06-1215.md#2026-12-15-局部-ir-与独立-art-验证)。
 
-本项目是 AndroLua 系 IDE：业务逻辑几乎全部写在 `app/src/main/assets/` 下的 Lua 模块里，
-Kotlin/Java 层承接运行时、平台传输、沙盒和布局分析等能力。测试策略围绕这个特点设计；维护约束和完整命令入口见 [docs/MAINTENANCE.md](../docs/MAINTENANCE.md)：
+本项目是 AndroLua 系 IDE：业务逻辑几乎全部写在 `legacy/app/src/main/assets/` 下的 Lua 模块里，
+Kotlin/Java 层承接运行时、平台传输、沙盒和布局分析等能力。测试策略围绕这个特点设计；维护约束和完整命令入口见 [docs/legacy/MAINTENANCE.md](../docs/legacy/MAINTENANCE.md)：
 
 **能用纯 Lua 表达的逻辑，一律写成不依赖 Android 运行时的独立模块，在 JVM 上直接跑行为测试；
 依赖 Android 视图/`luajava` 的 UI 层代码，用 LuaC 编译做语法门禁、必要时宿主替身测试装配，再上真机手工回归。**
 
-构建机环境、SDK、签名与版本号见 [BUILDING.md](../docs/BUILDING.md)；本页专注测试机制，首页设备场景见 [HOME_VALIDATION.md](../docs/HOME_VALIDATION.md)。
+构建机环境、SDK、签名与版本号见 [BUILDING.md](../docs/legacy/BUILDING.md)；本页专注测试机制，首页设备场景见 [HOME_VALIDATION.md](../docs/legacy/HOME_VALIDATION.md)。
 
 ## 验证分层
 
@@ -56,29 +72,29 @@ UI 套件模拟视图/宿主接口，只验证其调用与装配，不验证 And
 （同 ID 的不同会话、取消隔离、连接期限，以及 ASCII 成功与中文失败的定长 JSON 回包）。`TestExternalFileFacade` 验证同步快照消费后重捕获、
 同 requestId 重试同步及写入去重。运行 `:app:testDebugUnitTest` 与 Lua 全套；仍需真机验证 Activity 销毁与主线程拥塞。
 
-对外工具的 [McpProjectWorkflowTest](../app/src/test/java/com/nekolaska/mcp/server/McpProjectWorkflowTest.kt) 用同一跨文件夹具走真实桌面 loopback HTTP：路径搜索／整读和行号搜索／批量局部读取使用相同的小补丁和布局检查。统计工具往返和 UTF-8 响应体字节，另检验片段之外的变化会使旧版本写入失败。补丁使用真实 `PatchEngine` 与固定目录的原生事务，夹具不启动 Android Activity 或生产 Lua 宿主。
+对外工具的 [McpProjectWorkflowTest](../legacy/app/src/test/java/com/nekolaska/mcp/server/McpProjectWorkflowTest.kt) 用同一跨文件夹具走真实桌面 loopback HTTP：路径搜索／整读和行号搜索／批量局部读取使用相同的小补丁和布局检查。统计工具往返和 UTF-8 响应体字节，另检验片段之外的变化会使旧版本写入失败。补丁使用真实 `PatchEngine` 与固定目录的原生事务，夹具不启动 Android Activity 或生产 Lua 宿主。
 
-[McpDocumentationTest](../app/src/test/java/com/nekolaska/mcp/server/McpDocumentationTest.kt) 使用随包文档验证搜索、语言回退、章节续读和真实 HTTP 工具调用。[LayoutEditorSourceTest](../app/src/test/java/com/androlua/layout/LayoutEditorSourceTest.kt) 验证布局属性局部修改、源码保真及 Lua 桥；真机上的画布手势、主题和布局效果单独验证。
+[McpDocumentationTest](../legacy/app/src/test/java/com/nekolaska/mcp/server/McpDocumentationTest.kt) 使用随包文档验证搜索、语言回退、章节续读和真实 HTTP 工具调用。[LayoutEditorSourceTest](../legacy/app/src/test/java/com/nekolaska/layout/LayoutEditorSourceTest.kt) 验证布局属性局部修改、源码保真及 Lua 桥；真机上的画布手势、主题和布局效果单独验证。
 
 ### 编辑器语义分析
 
-[LuaDiagnosticEngineTest](../app/src/test/java/com/nekolaska/editor/LuaDiagnosticEngineTest.kt) 覆盖多处语法错误、修复后编译、字面量隔离、可选关键字与诊断预算。LuaDiagnosticsTest 检查问题列表排序和清空。TestEditorAdapter 检查旧列表不能跳到新正文。
+[LuaDiagnosticEngineTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaDiagnosticEngineTest.kt) 覆盖多处语法错误、修复后编译、字面量隔离、可选关键字与诊断预算。LuaDiagnosticsTest 检查问题列表排序和清空。TestEditorAdapter 检查旧列表不能跳到新正文。
 
-[LuaOutlineTest](../app/src/test/java/com/nekolaska/editor/LuaOutlineTest.kt) 检查结构范围与名称筛选。[FoldRowsTest](../app/src/soraProbe/test/com/nekolaska/ideprobe/FoldRowsTest.java) 验证折叠行映射与嵌套状态。[LuaSemanticWarningsTest](../app/src/test/java/com/nekolaska/editor/LuaSemanticWarningsTest.kt) 覆盖静态表键和 nil 初始化。导航历史和菜单装配分别见 TestDefinitionNavigation 和 TestEditorSession。
+[LuaOutlineTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaOutlineTest.kt) 检查结构范围与名称筛选。[FoldRowsTest](../legacy/app/src/soraProbe/test/com/nekolaska/ideprobe/FoldRowsTest.java) 验证折叠行映射与嵌套状态。[LuaSemanticWarningsTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaSemanticWarningsTest.kt) 覆盖静态表键和 nil 初始化。导航历史和菜单装配分别见 TestDefinitionNavigation 和 TestEditorSession。
 
-[LuaLocalEditsTest](../app/src/test/java/com/nekolaska/editor/LuaLocalEditsTest.kt) 对照局部重命名中的捕获、同名遮蔽、隐式导入、UTF-16、引用数上限和未使用提示。卡片回调与过期预览由 TestModuleCompletion 覆盖。
+[LuaLocalEditsTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaLocalEditsTest.kt) 对照局部重命名中的捕获、同名遮蔽、隐式导入、UTF-16、引用数上限和未使用提示。卡片回调与过期预览由 TestModuleCompletion 覆盖。
 
-[LuaAnalysisSessionTest](../app/src/test/java/com/nekolaska/editor/LuaAnalysisSessionTest.kt) 验证并发查询共享只读索引、推导预算隔离、等长编辑、恢复边界及点按局部变量时的类型和来源。`TestModuleCompletion` 检查连续点按、正文修订变化和只读提示不能写回文本。
+[LuaAnalysisSessionTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAnalysisSessionTest.kt) 验证并发查询共享只读索引、推导预算隔离、等长编辑、恢复边界及点按局部变量时的类型和来源。`TestModuleCompletion` 检查连续点按、正文修订变化和只读提示不能写回文本。
 
-[LuaSemanticTypesTest](../app/src/test/java/com/nekolaska/editor/LuaSemanticTypesTest.kt) 核对运算、联合类型、多返回值、原型、Java 参数和注解补全。[LuaAssignmentFlowTest](../app/src/test/java/com/nekolaska/editor/LuaAssignmentFlowTest.kt) 检查分支合并与超限退出。[LuaDocTypesTest](../app/src/test/java/com/nekolaska/editor/LuaDocTypesTest.kt) 检查标记归属、伪标记和冲突。[LuaModuleChainTest](../app/src/test/java/com/nekolaska/editor/LuaModuleChainTest.kt) 检查局部包装、跨文件转发和逐层版本失效。统一包含在编辑器 JVM 测试中。
+[LuaSemanticTypesTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaSemanticTypesTest.kt) 核对运算、联合类型、多返回值、原型、Java 参数和注解补全。[LuaAssignmentFlowTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAssignmentFlowTest.kt) 检查分支合并与超限退出。[LuaDocTypesTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaDocTypesTest.kt) 检查标记归属、伪标记和冲突。[LuaModuleChainTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaModuleChainTest.kt) 检查局部包装、跨文件转发和逐层版本失效。统一包含在编辑器 JVM 测试中。
 
 ### 编辑器方言对照
 
-[LuaAstParserTest](../app/src/test/java/com/nekolaska/editor/LuaAstParserTest.kt) 覆盖表达式结合方向、运算符边界、节点范围、嵌套控制流、片段隔离与资源上限。方言矩阵中的原文和格式化结果均要求 AST 完整消耗词元，编译器负责语法有效性检查。
+[LuaAstParserTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAstParserTest.kt) 覆盖表达式结合方向、运算符边界、节点范围、嵌套控制流、片段隔离与资源上限。方言矩阵中的原文和格式化结果均要求 AST 完整消耗词元，编译器负责语法有效性检查。
 
-[LuaAstSnapshotTest](../app/src/test/java/com/nekolaska/editor/LuaAstSnapshotTest.kt) 比较编辑前后的语句复用、全量解析与局部解析、名称重新绑定和运算符相邻关系。[LuaAstBindingsTest](../app/src/test/java/com/nekolaska/editor/LuaAstBindingsTest.kt) 对照闭包、遮蔽和隐式绑定。[LuaAstDialectTest](../app/src/test/java/com/nekolaska/editor/LuaAstDialectTest.kt) 验证片段、错误尾段和方言分隔符。[LuaAstCorpusTest](../app/src/test/java/com/nekolaska/editor/LuaAstCorpusTest.kt) 检查随包脚本和清单模板，仅读取与编译，记录范围外或暂不支持的样本。
+[LuaAstSnapshotTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAstSnapshotTest.kt) 比较编辑前后的语句复用、全量解析与局部解析、名称重新绑定和运算符相邻关系。[LuaAstBindingsTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAstBindingsTest.kt) 对照闭包、遮蔽和隐式绑定。[LuaAstDialectTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAstDialectTest.kt) 验证片段、错误尾段和方言分隔符。[LuaAstCorpusTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaAstCorpusTest.kt) 检查随包脚本和清单模板，仅读取与编译，记录范围外或暂不支持的样本。
 
-[LuaDialectMatrixTest](../app/src/test/java/com/nekolaska/editor/LuaDialectMatrixTest.kt) 使用当前编译器，只编译样本。新增语法时同时检查词元、名字绑定、格式化及不完整输入。补全的恢复样本见 [LuaCompletionSyntaxTest](../app/src/test/java/com/nekolaska/editor/LuaCompletionSyntaxTest.kt)。[LuaFunctionFlowTest](../app/src/test/java/com/nekolaska/editor/LuaFunctionFlowTest.kt) 对照多处调用和分支返回，覆盖同名遮蔽、类型冲突、漏掉返回以及 16 与 17 条路径的边界。这些用例由 Gradle JVM 测试执行，不计入下方 Lua 脚本套件数。
+[LuaDialectMatrixTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaDialectMatrixTest.kt) 使用当前编译器，只编译样本。新增语法时同时检查词元、名字绑定、格式化及不完整输入。补全的恢复样本见 [LuaCompletionSyntaxTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaCompletionSyntaxTest.kt)。[LuaFunctionFlowTest](../legacy/app/src/test/java/com/nekolaska/editor/LuaFunctionFlowTest.kt) 对照多处调用和分支返回，覆盖同名遮蔽、类型冲突、漏掉返回以及 16 与 17 条路径的边界。这些用例由 Gradle JVM 测试执行，不计入下方 Lua 脚本套件数。
 
 ## 快速开始
 
@@ -100,7 +116,7 @@ CI/脚本判定标准：每个套件必须退出码为零且输出行首 `ALL-PA
 
 ### Sora 语言功能
 
-本体 Debug 已包含 Sora 和控件映射单测，可直接运行以下命令。工作台套件还覆盖作用域配色、回车缩进、常见文件的词法扫描、取消与上限、混合换行、JSON 首错位置及菜单与浮窗共用结果。SoraSelectionTest 检查选区变化和取消，LuaDiagnosticsTest 检查内置诊断详情、UTF-16 行范围、空行锚点和不可用结果。普通 APK 的运行时依赖见[隔离记录](../docs/RUNTIME_INVENTORY.md#2026-12-14-sora-工作台隔离)。
+本体 Debug 已包含 Sora 和控件映射单测，可直接运行以下命令。工作台套件还覆盖作用域配色、回车缩进、常见文件的词法扫描、取消与上限、混合换行、JSON 首错位置及菜单与浮窗共用结果。SoraSelectionTest 检查选区变化和取消，LuaDiagnosticsTest 检查内置诊断详情、UTF-16 行范围、空行锚点和不可用结果。普通 APK 的运行时依赖见[隔离记录](../docs/legacy/RUNTIME_INVENTORY.md#2026-12-14-sora-工作台隔离)。
 
 ```powershell
 & ./tools/with-test-temp.ps1 ./gradlew.bat :app:testDebugUnitTest --tests 'com.nekolaska.editor.*' --tests 'org.json.catalogtest.JavaCatalogTest' --tests 'com.nekolaska.ideprobe.*'
@@ -119,13 +135,13 @@ CI/脚本判定标准：每个套件必须退出码为零且输出行首 `ALL-PA
 ```java
 Globals globals = JsePlatform.standardGlobals();   // JSE 基础库，不是 Android 宿主
 // 按脚本位置推导项目根（<root>/tests/*.lua），注入全局 ASSETS
-globals.set("ASSETS", root.resolve("app/src/main/assets") + "/");
+globals.set("ASSETS", root.resolve("legacy/app/src/main/assets") + "/");
 globals.load(reader, scriptPath).call();         // 直接执行测试脚本
 ```
 
 - 测试脚本通过 `ASSETS .. "mods/agent/Xxx.lua"` 定位被测模块的真实源码，
   `loadfile` 后 `assert(...)()` 执行拿到模块表——**跑的就是仓库里的生产代码**，没有副本
-- `ASSETS` 缺省回退 `"app/src/main/assets/"`（相对路径），所以从项目根手动执行也可以
+- `ASSETS` 缺省回退 `"legacy/app/src/main/assets/"`（相对路径），所以从项目根手动执行也可以
 
 ### 依赖注入：package.preload 打桩
 
@@ -196,8 +212,8 @@ file = { readall = function(p) local h = io.open(p, "rb"); ... end }
 | TestImportLexer | `activities/fix/FixActivity.lua` | 读入多行字符串及 emoji、空文件和读取错误，确保 LuaLexer 构造器仅接收正文 |
 | TestJavaCompletionBar | `activities/main/SymbolBar.lua` | Sora 浮窗的候选类型、参数位置、只读提示与点击回调，LuaEditor 原候选栏 |
 | TestModuleCompletion | `mods/editor/EditorCompletion.lua` | 候选去重、词表与模块优先级、组合输入、过期缓冲和模块版本丢弃、切换标签与控件销毁 |
-| TestProbeFile | `app/src/soraProbe/assets/ProbeFile.lua` | 隔离样本的版本保存、草稿恢复与重载冲突 |
-| TestSoraWorkbench | `app/src/soraWorkbench/assets/SoraWorkbench.lua` | 工作台控件切换、保存冲突、正文和选区保留、失败回退与旧请求作废 |
+| TestProbeFile | `legacy/app/src/soraProbe/assets/ProbeFile.lua` | 隔离样本的版本保存、草稿恢复与重载冲突 |
+| TestSoraWorkbench | `legacy/app/src/soraWorkbench/assets/SoraWorkbench.lua` | 工作台控件切换、保存冲突、正文和选区保留、失败回退与旧请求作废 |
 | TestEditorAdapter | `mods/editor/EditorAdapter.lua` | UTF-16 光标与跨行选区、未保存正文快照、输入通知合并、无消费者时不复制全文、监听释放、修订、撤销重做与重复打开文件 |
 | TestEditorSelection | `mods/editor/EditorSelection.lua`、`mods/utils/EditorUtil.lua` | Sora 明暗与自定义变量配色、拖选合并、同文异位、过期类名提示、注释开关、组合输入、反向选区与 CRLF |
 | TestEditorSession | `mods/editor/EditorSession.lua`、`mods/utils/EditorUtil.lua` | 同文件强制刷新、旧缓冲区覆盖拦截、目录重命名/撤销路径映射与删除清空；布局应用检查原标签和版本，验证刷新失败后旧文本不能回写 |
@@ -246,7 +262,7 @@ JVM 模型回归还覆盖 Chat／Responses 的结束帧和工具增量、Claude�
 
 ## 新增套件约定
 
-1. 文件放 `tests/Test<Name>.lua`，首行声明 `local ASSETS = ASSETS or "app/src/main/assets/"`
+1. 文件放 `tests/Test<Name>.lua`，首行声明 `local ASSETS = ASSETS or "legacy/app/src/main/assets/"`
 2. 使用断言或 `check(name, cond)` 计数器；全部成功才打印 `ALL-PASS`，失败抛异常或 `os.exit(1)`，避免仅打印失败日志却返回零
 3. 行为套件用 `assert(loadfile(ASSETS .. "<相对路径>"))()` 加载受信的被测模块，依赖用 `package.preload` 注入；纯清单检查不得执行应用源码
 4. 临时文件写到 `os.getenv("TEMP")`，用例结束清理

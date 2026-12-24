@@ -1,0 +1,10 @@
+package java.lang;
+
+public class Throwable implements java.io.Serializable {
+    public Throwable() {}
+    public Throwable(String message) {}
+    public native String getMessage();
+    public native Throwable getCause();
+    public final native void addSuppressed(Throwable exception);
+    public final native Throwable[] getSuppressed();
+}

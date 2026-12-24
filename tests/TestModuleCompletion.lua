@@ -1,6 +1,13 @@
-local base = ASSETS or 'app/src/main/assets/'
+local base = ASSETS or 'legacy/app/src/main/assets/'
 local session = assert(loadfile(base .. 'mods/editor/EditorSession.lua'))()
 local completion = assert(loadfile(base .. 'mods/editor/EditorCompletion.lua'))()
+assert(completion.fieldHint("local user: User={"))
+assert(completion.fieldHint("name='Neko',\n  ag"))
+assert(not completion.fieldHint("local age=18"))
+assert(completion.resourceHint("text='@"))
+assert(completion.resourceHint('textColor="@color/pr'))
+assert(completion.resourceHint('textColor="?color/pr'))
+assert(not completion.resourceHint("text='@@string/"))
 local path, source, caret, active = '/p/main.lua', 'Tasks.lo', 8, true
 local pending, selectName, shown, valid, calls, edits = nil, nil, nil, true, 0, 0
 session.setCurrent(path)
@@ -200,6 +207,30 @@ java.tick()
 selectName(shown[1])
 assert(shown and edits == before + 3)
 java.dispose()
+
+-- Multiple edits while a lookup runs should deliver the newest result without
+-- waiting for the next timer tick or starting concurrent workers.
+local latest = completion.members {
+  session = session,
+  peek = function() return caret, source, nil, true, true end,
+  text = function() return source end,
+  run = function(work, done)
+    assert(not pending)
+    pending = function() pending = nil; done(work()) end
+  end,
+  javaQuery = function(text) return {java=true, {label=text}} end,
+  show = function(list) shown = list end,
+}
+for _, prefix in ipairs({'u.', 'u.n', 'u.na'}) do
+  source, caret = prefix, #prefix
+  session.invalidateBuffer()
+  latest.tick()
+end
+pending()
+assert(not shown and pending)
+pending()
+assert(shown[1].label == 'u.na' and not pending)
+latest.dispose()
 
 -- The keyword or callee can be outside the UI's short suffix. The worker
 -- returns UTF-16 bounds excluding punctuation after the path.

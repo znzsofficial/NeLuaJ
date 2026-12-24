@@ -36,7 +36,7 @@ local env = setmetatable({luajava={
     return type(value) == "table" and value.javaClass ~= nil and (class == "java.lang.Object" or value.javaClass == class)
   end,
 }}, {__index=_G})
-local A = assert(loadfile((ASSETS or "app/src/main/assets/") .. "templates/shared/modules/ObjectAnimator.lua", "t", env))()
+local A = assert(loadfile((ASSETS or "legacy/app/src/main/assets/") .. "templates/shared/modules/ObjectAnimator.lua", "t", env))()
 local function reset() calls = {} end
 local function constructor(name, count)
   assert(calls[1].name == name and calls[1].n == count, "wrong Java overload: " .. calls[1].name)

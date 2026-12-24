@@ -1,0 +1,17 @@
+package java.util;
+
+public abstract class AbstractMap<K,V> implements Map<K,V> {
+    protected AbstractMap() {}
+    public native int size();
+    public native boolean isEmpty();
+    public native boolean containsKey(Object key);
+    public native boolean containsValue(Object value);
+    public native V get(Object key);
+    public native V put(K key, V value);
+    public native V remove(Object key);
+    public native void putAll(Map<? extends K, ? extends V> values);
+    public native void clear();
+    public native Set<K> keySet();
+    public native Collection<V> values();
+    public abstract Set<Entry<K,V>> entrySet();
+}

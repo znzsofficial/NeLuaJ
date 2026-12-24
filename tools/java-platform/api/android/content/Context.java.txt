@@ -1,0 +1,14 @@
+package android.content;
+
+public abstract class Context {
+    public abstract String getPackageName();
+    public abstract Context getApplicationContext();
+    public abstract android.content.res.Resources getResources();
+    public final native String getString(int id);
+    public final native String getString(int id, Object... args);
+    public final native CharSequence getText(int id);
+    public abstract Object getSystemService(String name);
+    public final native <T> T getSystemService(Class<T> serviceClass);
+    public abstract void startActivity(Intent intent);
+    public abstract void startActivity(Intent intent, android.os.Bundle options);
+}

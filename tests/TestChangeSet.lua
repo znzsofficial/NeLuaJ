@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 local ChangeSet = assert(loadfile(ASSETS .. "mods/agent/ChangeSet.lua"))()
 
 local function missing(path)

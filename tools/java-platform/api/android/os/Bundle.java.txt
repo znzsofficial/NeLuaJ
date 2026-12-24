@@ -1,0 +1,8 @@
+package android.os;
+
+public final class Bundle extends BaseBundle implements Cloneable, Parcelable {
+    public Bundle() {}
+    public Bundle(Bundle source) {}
+    public native int describeContents();
+    public native void writeToParcel(Parcel dest, int flags);
+}

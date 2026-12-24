@@ -1,5 +1,5 @@
 -- Run the actual layout and wiring with Android host doubles, then operate rows.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local bindings, layouts, saved, views = {}, {}, {}, {}
 local picker
 local function widget()
@@ -149,6 +149,8 @@ end
 checkSoraChoice("SoraLineSpacingItem", "sora_line_spacing", "100%", 4, "150", "150%")
 checkSoraChoice("SoraCursorWidthItem", "sora_cursor_width", "2 dp", 2, "3", "3 dp")
 checkSoraChoice("SoraBlinkPeriodItem", "sora_blink_period", "500 ms", 0, "0", "sora_always_on")
+checkSoraChoice("SoraCompletionDelayItem", "sora_completion_delay", "65 ms", 0, "35", "35 ms")
+checkSoraChoice("SoraAdviceItem", "sora_advice", "sora_all_warnings", 0, "0", "sora_errors_only")
 EditorTabSpacesItem.onClick()
 picker.choose(picker.dialog, 2)
 assert(saved.editor_tab_spaces == "8")

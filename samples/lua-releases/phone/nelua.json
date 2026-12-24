@@ -1,0 +1,10 @@
+{
+  "appName": "Lua 版本查询",
+  "packageName": "org.example.luareleases",
+  "versionName": "1.0",
+  "versionCode": 1,
+  "trustedJava": true,
+  "experimentalSyncUi": true,
+  "pages": { "detail": "detail" },
+  "endpoints": { "index": "https://www.lua.org/ftp/" }
+}

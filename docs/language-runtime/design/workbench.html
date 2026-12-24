@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeLua IDE · 工作台设计稿</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#dbe5e3;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:#18332e}
+button,input{font:inherit;color:inherit;background:none;border:0;margin:0;padding:0}
+button{cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;white-space:nowrap}
+button:focus-visible,input:focus-visible{outline:2px solid #e8a250}
+svg{width:21px;height:21px;flex:none;vertical-align:middle}
+b,strong{font-weight:600}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr));gap:20px;max-width:1776px;margin:auto;padding:24px}
+article{max-width:440px;width:100%;justify-self:center;min-width:0}
+h2{font-size:14px;font-weight:500;margin:0 0 12px;color:#445952}
+h2 b{font:600 12px Consolas;color:#197965;margin-right:10px}
+.screen{--ink:#192f2e;--sub:#647576;--accent:#006e60;--mint:#c5f1e4;--panel:#fff;--line:#dee7e4;--bg:#f4f7f6;--key:#8354bd;--str:#a5502b;--fn:#126d9d;--field:#007964;position:relative;display:flex;flex-direction:column;height:868px;border-radius:30px;background:var(--bg);color:var(--ink);overflow:hidden;box-shadow:0 10px 30px #20383614;isolation:isolate}
+.dark{--ink:#e5f0ed;--sub:#91a8ab;--accent:#77e4c6;--mint:#244b48;--panel:#17282e;--line:#2a3b41;--bg:#101c22;--key:#ceabf8;--str:#ffd497;--fn:#87cfff;--field:#75dcc6;color-scheme:dark}
+.status,.row,.bar,nav,.section,.tools,.tabbar,.info,.keys,footer{display:flex;align-items:center}
+.status{height:36px;padding:0 22px 0 26px;gap:7px;flex-shrink:0;font-size:14px;font-weight:600}
+.status svg{width:16px;height:16px}
+.status .glyph-bat{width:21px}
+.push{margin-left:auto}
+.bar{padding:0 10px 0 18px;height:62px;flex:none;gap:5px}
+.bar h1{font-size:23px;letter-spacing:-.55px;margin:0;font-weight:650}
+.bar .icon,.row .icon,.section .icon{width:42px;height:42px;border-radius:50%;flex:none}
+.icon:hover,.tools button:hover,button.line:hover{background:#899f9e21}
+.logo{width:33px;height:33px;margin-right:5px}
+.plus{background:var(--accent);color:#fff;min-height:39px;border-radius:14px;padding:0 14px;font-weight:600;margin:0 8px 0 5px;gap:4px}
+.plus svg{width:18px}
+.scroll{overflow:auto;min-height:0;scrollbar-width:none;flex:1}
+.home,.prefs{padding:0 18px 14px}
+.search{display:flex;align-items:center;gap:10px;background:#e7eeec;border-radius:15px;height:46px;padding:0 15px;margin-top:9px;color:#607572}
+.search input{width:100%;outline:0}
+.section{font-size:15px;font-weight:600;height:54px;padding:0 2px;gap:7px}
+.section button{font-size:13px;font-weight:500;color:var(--accent)}
+.section button svg{height:16px;width:16px}
+.hero{position:relative;overflow:hidden;border-radius:21px;background:#13473f;color:white;width:100%;text-align:left;align-items:flex-start;flex-direction:column;gap:4px;padding:19px 20px;height:155px;isolation:isolate}
+.hero>svg{position:absolute;right:0;bottom:0;height:100%;width:auto;z-index:-1}
+.hero strong{font-size:21px;letter-spacing:.2px}
+.hero small{color:#bfdbd3;font-size:12px}
+.hero .resume{display:flex;align-items:center;gap:5px;background:#c4f5df;color:#15463d;font-weight:600;padding:7px 13px;border-radius:11px;margin-top:13px;font-size:13px}
+.resume svg{width:16px;height:16px}
+.group{border-radius:18px;background:var(--panel);overflow:hidden}
+.line{width:100%;display:flex;text-align:left;align-items:center;gap:13px;min-height:65px;padding:10px 14px;position:relative;justify-content:flex-start}
+.line+.line:before{content:"";position:absolute;top:0;left:50px;right:16px;background:var(--line);height:1px}
+.projects .line{height:77px;padding:0 6px 0 13px;gap:12px}
+.projects .line:before{left:69px}
+.tile{width:43px;height:43px;border-radius:13px;display:grid;place-items:center;flex:none}
+.tile svg{width:25px;height:25px}
+.name{display:flex;flex-direction:column;gap:3px;align-items:flex-start;min-width:0;text-align:left;overflow:hidden;flex:1}
+.name b,.name small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden;max-width:100%}
+.name b{font-size:15px}
+.name small,.sub{font-size:12px;color:var(--sub)}
+.line .icon{color:var(--sub);width:30px}
+.line .time{font-size:12px;color:var(--sub)}
+.pill{background:#ffedda;color:#985515;font-size:12px;border-radius:10px;padding:4px 8px}
+nav{height:76px;padding:3px 12px;justify-content:space-around;background:var(--panel);border-top:1px solid var(--line)}
+nav button{flex:1;flex-direction:column;gap:4px;color:var(--sub);font-size:12px}
+nav i{border-radius:22px;width:60px;height:33px;display:grid;place-items:center}
+nav .active{font-weight:600;color:var(--accent)}
+nav .active i{background:var(--mint)}
+.foot{height:23px;display:grid;place-items:center;flex:none;background:var(--panel)}
+.foot:before{content:"";width:112px;border-radius:12px;height:4px;background:currentColor;opacity:.88}
+.work .bar{padding:0 8px;height:54px;gap:0}
+.bar .name{gap:0;padding-left:6px}
+.bar .name b{font-size:16px}
+.run{background:var(--mint);border-radius:14px;width:43px;height:38px;color:var(--accent);margin-left:4px}
+.run svg{fill:currentColor;width:18px}
+.tabbar{height:46px;border-bottom:1px solid var(--line);gap:2px;overflow-x:auto;scrollbar-width:none;flex:none}
+.tabbar button{height:100%;padding:0 10px;font:14px Consolas;color:var(--sub);border-bottom:2px solid transparent}
+.tabbar button.selected{border-bottom-color:var(--accent);color:var(--accent);background:var(--panel)}
+.tabbar svg{width:15px;height:15px}
+.dot{width:7px;height:7px;background:#efb34f;border-radius:100%;margin-left:1px}
+.tabbar .add{margin-left:auto;padding:0 9px}
+.crumb{font:12px Consolas;color:var(--sub);display:flex;align-items:center;padding:0 15px;gap:8px;height:35px;flex:none}
+.crumb svg{width:13px;height:13px}
+.source{font:14px/26px "Cascadia Mono",Consolas,monospace;overflow:auto;position:relative;scrollbar-width:none;flex:1;min-height:0}
+.code{display:block;white-space:pre;min-width:max-content}
+.code:before{display:inline-block;content:attr(data-line);color:var(--sub);opacity:.76;width:28px;flex:none;text-align:right;padding-right:16px;font-size:12px}
+.code.cur{background:var(--mint)}
+.cur:before{color:var(--accent);opacity:1}
+.k{color:var(--key)}.s{color:var(--str)}.f{color:var(--fn)}.v{color:var(--field)}
+.c{color:var(--sub);font-size:13px}
+.err{text-decoration:underline wavy #d85247;text-underline-offset:4px}
+.caret{border-right:2px solid var(--accent)}
+.suggest{position:absolute;top:157px;left:21%;width:73%;max-width:278px;padding:5px;background:#23363e;border:1px solid #455860;box-shadow:0 9px 23px #0004;border-radius:13px}
+.suggest button{padding:6px 8px;gap:9px;justify-content:flex-start;width:100%;border-radius:8px;font-size:13px}
+.suggest button:first-child{background:#365652}
+.suggest i{font:600 12px Consolas;color:#84e2c3;background:#22453f;border-radius:5px;padding:3px 6px}
+.suggest small{margin-left:auto;color:#b4c9cf;font-size:12px}
+.info{height:37px;flex:none;border-top:1px solid var(--line);color:var(--sub);font:12px Consolas;padding:0 14px;gap:12px}
+.info button{color:var(--ink);gap:4px;height:100%}.info svg{width:15px;height:15px}
+.tools{background:var(--panel);height:47px;flex:none;padding:0 5px;border-top:1px solid var(--line)}
+.tools button{height:100%;flex:1;font:17px Consolas}.tools svg{width:19px;height:19px}
+.keyboard{background:#203036;padding:9px 4px 0;flex:none}
+.keys{justify-content:center;gap:5px;margin-bottom:7px}
+.keys span{display:grid;place-items:center;height:43px;background:#33454b;border-radius:7px;flex:1;font-size:19px}
+.keys:nth-child(2){padding:0 5%}
+.keys span.wide{flex:1.55;background:#283b42;font-size:15px}
+.keys span.space{flex:5;font-size:13px;color:#b7caca}
+.keys span.enter{background:#8bdec5;color:#123e36;flex:1.6}
+.work.dark .foot{background:#203036}
+.drawer{border-radius:23px 23px 0 0;box-shadow:0 -6px 20px #2146410b;background:var(--panel);padding:10px 16px 15px;flex:none}
+.handle{height:4px;width:36px;border-radius:8px;background:#c8d3d1;margin:0 auto 4px}
+.switch{gap:22px;height:48px;border-bottom:1px solid var(--line)}
+.switch button{height:100%;font-weight:600;color:var(--sub)}
+.switch button.on{border-bottom:3px solid var(--accent);color:var(--accent)}
+.count{background:#edf1f1;border-radius:10px;padding:0 7px;font-size:12px;color:#546563}
+.error{color:#bc423b}.warning{color:#ab6519}
+.filter{height:48px;gap:12px;font-size:13px;color:var(--sub)}
+.filter button:first-child{color:var(--accent);background:#e6f4ef;border-radius:10px;padding:5px 10px}
+.filter svg{width:15px;height:15px}
+.issue{width:100%;text-align:left;justify-content:flex-start;padding:12px 9px;align-items:flex-start;gap:10px;border-radius:13px;white-space:normal}
+.issue>svg{width:18px;height:18px;margin-top:2px}
+.issue.chosen{background:#fcf0ed}
+.issue .name b{font-size:14px}
+.issue+.issue{margin-top:3px}
+.quick{margin:0 0 3px 37px;display:flex;gap:17px;color:var(--accent);font-size:13px;font-weight:600}
+.fix{margin:12px 15px 8px 42px;border-left:3px solid #d8584c;background:#fff1ee;padding:11px 13px;border-radius:0 12px 12px 0;font-size:13px}
+.fix b{color:#963930;display:block;margin-bottom:4px}
+.prefs .section{color:var(--accent);font-size:13px;height:43px}
+.preview{background:#12242a;border-radius:16px;color:#e9f2ef;padding:12px 15px;position:relative;font:14px/23px Consolas,monospace}
+.preview .row{font:12px "Microsoft YaHei";margin-bottom:8px;color:#afc9c7}
+.palette{display:flex;gap:6px}.palette i{width:13px;height:13px;border-radius:50%}
+.prefs .line{min-height:55px;gap:12px}.prefs .line>svg{color:var(--sub);width:19px}
+.prefs .line .sub{font-size:13px}
+.prefs .line>b{font-size:14px;font-weight:500}
+.toggle{width:42px;height:25px;border-radius:17px;background:#e1e8e6;padding:4px;display:flex}
+.toggle i{background:#748784;height:17px;width:17px;border-radius:50%}
+.toggle.yes{background:var(--accent);justify-content:flex-end}
+.toggle.yes i{background:white}
+.toast{position:absolute;bottom:38px;background:#213732;color:#fff;border-radius:14px;left:7%;width:86%;padding:15px 18px;display:none;z-index:4;box-shadow:0 5px 20px #0002}
+.toast.show{display:block}
+body.single{background:transparent}body.single main{padding:0;display:block}body.single h2{display:none}body.single .screen{box-shadow:none;border-radius:0}
+@media(max-width:390px){.source{font-size:12px}.tabbar button{padding:0 8px}.home,.prefs{padding:0 12px}.bar h1{font-size:20px}.bar{padding-left:12px}.line{gap:8px}}
+@media(max-width:540px){main{padding:10px}}
+</style>
+<main></main>
+<script>
+const paths={
+plus:'M12 5v14M5 12h14',more:'M5 12h.1m6.9 0h.1m6.9 0h.1',dots:'M12 5v.1m0 6.9v.1m0 6.9v.1',
+folder:'M2 6q0-2 2-2h5l2 3h9q2 0 2 2v9q0 2-2 2H4q-2 0-2-2zM2 10h20',
+book:'M12 6C9 4 5 4 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+gear:'M10 3h4l.8 2.5 2 .9 2.5-.8 2 3.5-1.9 1.8v2.2l1.9 1.8-2 3.5-2.5-.8-2 .9L14 21h-4l-.8-2.5-2-.9-2.5.8-2-3.5 1.9-1.8v-2.2L2.7 9l2-3.5 2.5.8 2-.9ZM16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+find:'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0m-2 5.5 5 5',
+run:'M7 4l13 8-13 8z',save:'M4 3h13l4 4v14H3V3h1M8 3v6h8V3M7 21v-8h10v8',
+undo:'M8 5 3 10l5 5M3 10h11a6 6 0 0 1 6 6v2',redo:'M16 5l5 5-5 5m5-5H10a6 6 0 0 0-6 6v2',
+right:'m9 6 6 6-6 6',down:'m6 9 6 6 6-6',arrow:'M4 12h16m-6-6 6 6-6 6',
+code:'m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',tab:'M4 12h12m-5-5 5 5-5 5m9-12v14',
+clock:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l3 2',
+signal:'M4 19v-2m5 2v-6m5 6V9m5 10V5',wifi:'M3 9q9-8 18 0m-15 4q6-6 12 0m-9 4q3-3 6 0M12 20h.1',bat:'M1 6h19v12H1zM23 10v4M4 9h13v6H4z',
+error:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M9 9l6 6m0-6-6 6',warn:'M12 3 2 20h20zM12 9v4m0 3v.2',
+check:'m4 12 5 5L20 6',close:'M6 6l12 12M6 18 18 6',filter:'M3 6h18M6 12h12M9 18h6',
+layers:'m2 8 10-5 10 5-10 5zM2 12l10 5 10-5M2 16l10 5 10-5',
+cloud:'M7 18a5 5 0 0 1-.2-10 6 6 0 0 1 11.7 2A4 4 0 0 1 18 18Z',
+music:'M9 17V6l12-3v12M9 9l12-3M9 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0m12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+pen:'m4 16 12-12q2-2 4 0t0 4L8 20l-5 1ZM14 6l4 4M5 15l4 4',
+sun:'M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1',
+text:'M4 7V4h16v3M12 4v16m-4 0h8',wrap:'M3 5h18M3 11h14a4 4 0 0 1 0 8h-6m3-3-3 3 3 3M3 17h3',
+theme:'M12 3a9 9 0 1 0 0 18q3 0 2-3t3-3q5 0 4-5a9 9 0 0 0-9-7M7 11h.1M11 7h.1M16 9h.1',
+keyboard:'M2 6h20v13H2zM6 10h.1M10 10h.1M14 10h.1M18 10h.1M8 15h8',grid:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+log:'M3 4h18v16H3ZM7 9l3 3-3 3m6 0h4',back:'M20 12H4m7-7-7 7 7 7',shift:'M2 13 12 3l10 10h-5v7H7v-7z',del:'M3 12l6-8h13v16H9ZM12 9l6 6m0-6-6 6',enter:'M20 5v10H5m5-5-5 5 5 5',
+import:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',branch:'M6 7v10m12-9q0 6-6 6t-6 3M9 5a3 3 0 1 1-6 0 3 3 0 0 1 6 0m12 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0M9 19a3 3 0 1 1-6 0 3 3 0 0 1 6 0'
+}
+const i=n=>'<svg aria-hidden="true" class="glyph-'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(['dots','more'].includes(n)?3.4:1.8)+'"><path d="'+paths[n]+'"/></svg>'
+const icon=(n,label,act='')=>'<button class="icon" aria-label="'+label+'" title="'+label+'" data-act="'+act+'">'+i(n)+'</button>'
+const logo='<svg class="logo" viewBox="0 0 108 108"><rect width="108" height="108" rx="28" fill="#0d292c"/><path fill="#59dcc1" d="M23 80V35L36 26V72ZM72 35 85 26V71L72 80Z"/><path fill="#e3fff5" d="M23 35 36 26 85 71 72 80Z"/><path fill="#fbb678" d="M59 15Q60 29 74 30Q60 31 59 45Q58 31 44 30Q58 29 59 15"/></svg>'
+const landscape='<svg viewBox="0 0 245 155"><circle cx="187" cy="49" r="32" fill="#ffe2ad"/><g fill="#e3f9da"><circle cx="132" cy="28" r="1.5"/><circle cx="92" cy="51" r="1"/><circle cx="227" cy="17" r="1.2"/></g><path fill="#2e8073" d="M14 155 140 55 173 77 218 43 245 62V155"/><path fill="#69b3a0" d="M62 155 180 61 202 84 245 48V155"/><path fill="#b1debd" d="M127 155 245 77V155"/><path fill="#27786b" d="M0 155 89 84 153 128 245 90V155"/><path fill="#105249" d="M77 155 201 105 245 127V155"/><path fill="#72baa1" d="M125 155Q158 127 213 131T245 123V155"/><path fill="#0c403d" d="M0 155 76 117 173 155M171 155 245 134V155"/><path fill="none" stroke="#efffee" stroke-width="1.6" d="M110 44q5 0 7 4 1-4 7-6m-22-9q4 0 6 3 1-4 5-4"/></svg>'
+const status='<div class="status">09:41<span class="push"></span>'+i('signal')+i('wifi')+i('bat')+'</div>'
+const nav=active=>'<nav>'+['工程','参考','设置'].map((n,j)=>'<button data-act="'+['home','docs','prefs'][j]+'" class="'+(j===active?'active':'')+'"><i>'+i(['folder','book','gear'][j])+'</i>'+n+'</button>').join('')+'</nav>'
+const rows=[['layers','#d1ebfb','#266998','Lua 学习卡片','com.nekolaska.cards','刚刚'],['cloud','#deebe9','#24786d','天气便签','org.example.weather','昨天'],['music','#ece5fa','#7953b2','音频播放器','org.example.player','周一'],['pen','#ffebce','#ad6728','随手记','org.example.journal','待修复']]
+function home(){
+return '<div class="bar">'+logo+'<h1>NeLua IDE</h1><span class="push"></span>'+icon('import','导入工程')+'<button class="plus">'+i('plus')+'新建</button></div><div class="scroll home"><label class="search">'+i('find')+'<input placeholder="搜索工程、包名或目录" aria-label="搜索工程"></label><div class="section">继续编辑</div><button class="hero" data-act="edit">'+landscape+'<strong>Lua 学习卡片</strong><small>main.lua　·　第 18 行</small><span class="resume">打开工程 '+i('arrow')+'</span></button><div class="section">全部工程 <span class="count">4</span><button class="push">本机工程 '+i('down')+'</button></div><div class="group projects">'+rows.map(([ico,bg,fg,title,id,time],j)=>'<div class="line"><span class="tile" style="background:'+bg+';color:'+fg+'">'+i(ico)+'</span><button class="name" data-act="'+(j?'':'edit')+'"><b>'+title+'</b><small>'+id+'</small></button><span class="'+(j===3?'pill':'time')+'">'+time+'</span>'+icon('dots','工程选项')+'</div>').join('')+'</div></div>'+nav(0)
+}
+const tag=(kind,text)=>'<span class="'+kind+'">'+text+'</span>'
+const k=t=>tag('k',t),f=t=>tag('f',t),s=t=>tag('s',t),v=t=>tag('v',t)
+const code=(lines,start,cur)=>lines.map((line,j)=>'<div class="code '+(j+start===cur?'cur':'')+'" data-line="'+(j+start)+'">'+(line||' ')+'</div>').join('')
+const files=['main.lua','deck.lua','catalog.lua']
+function bar(isDark){
+return '<div class="bar">'+icon('folder','工程文件','home')+'<div class="name"><b>Lua 学习卡片</b><small>本机工程</small></div>'+icon('undo','撤销')+icon('save','保存','save')+'<button class="run" aria-label="运行" data-act="run">'+i('run')+'</button>'+icon('more','更多操作','prefs')+'</div><div class="tabbar">'+files.map((name,j)=>'<button data-act="tab'+j+'" class="'+(!j?'selected':'')+'">'+i('code')+name+(isDark&&!j?'<span class="dot"></span>':'')+'</button>').join('')+'<button aria-label="打开文件" class="add">'+i('plus')+'</button></div><div class="crumb">'+i('folder')+' Cards '+i('right')+' main.lua '+i('right')+' showCard</div>'
+}
+const keyboard='<div class="keyboard">'+['qwertyuiop','asdfghjkl','⇧zxcvbnm⌫'].map(r=>'<div class="keys">'+[...r].map(x=>'⇧⌫'.includes(x)?'<span class="wide">'+i(x==='⇧'?'shift':'del')+'</span>':'<span>'+x+'</span>').join('')+'</div>').join('')+'<div class="keys"><span class="wide">?123</span><span>,</span><span class="space">English</span><span>.</span><span class="enter">'+i('enter')+'</span></div></div>'
+function source(issue=false){
+const lines=[tag('c','-- 切换到下一张学习卡片'),k('local function')+' '+f('showCard')+'(index)','    '+k('local')+' card = deck.'+f('get')+'(index)','    '+k('if not')+' card '+k('then return end'),'','    ui.'+f('text')+'('+s('"title"')+', card.'+(issue?tag('err','titel'):tag('caret','ti'))+')','    ui.'+f('text')+'('+s('"body"')+', card.question)',k('end'),'','ui.'+f('click')+'('+s('"next"')+', '+k('function')+'()','    index += '+v('1'),'    '+f('showCard')+'(index)',k('end')+')']
+return code(lines,13,18)+(issue?'<div class="fix"><b>卡片中没有字段 titel</b>是否要改成 <strong>title</strong>？</div>':'<div class="suggest">'+[['title','String'],['time','Int'],['tip','String?']].map(([a,t])=>'<button data-act="complete"><i>F</i><code>'+v('ti')+a.slice(2)+'</code><small>'+t+'</small></button>').join('')+'</div>')
+}
+function editor(){
+return bar(true)+'<div class="source">'+source()+'</div><div class="info"><button data-act="issues">'+i('error')+' 1　'+i('warn')+' 2</button><span class="push">18:30　 UTF-8　 NeLua</span></div><div class="tools">'+['tab','(',')','{','}','=',':','"','find'].map(x=>'<button>'+(paths[x]?i(x):x)+'</button>').join('')+'</div>'+keyboard
+}
+const reports=[
+ ['error','titel 不是 Card 的字段','main.lua','18:30'],
+ ['warning','局部变量 cached 未使用','deck.lua','24:11'],
+ ['warning','对象 item 可能为 nil','catalog.lua','42:16']
+]
+function problems(){
+return bar(false)+'<div class="source">'+source(true)+'</div><div class="drawer"><div class="handle"></div><div class="row switch"><button class="on" data-act="report">问题 <span class="count">3</span></button><button data-act="find">查找</button><button data-act="output">输出</button><span class="push"></span>'+icon('down','收起面板','edit')+'</div><div class="results">'+problemList()+'</div></div>'
+}
+function problemList(){return '<div class="row filter"><button data-act="filter">全部文件 '+i('down')+'</button><span class="push"></span><span class="error">1 个错误</span><span class="warning">2 个提示</span></div>'+reports.map(([type,title,file,pos],idx)=>'<button class="issue '+(idx?'':'chosen')+'" data-act="problem'+idx+'"><span class="'+type+'">'+i(idx?'warn':'error')+'</span><span class="name"><b>'+title+'</b><small>'+file+'　'+pos+'</small></span>'+i('right')+'</button>'+(idx?'':'<div class="quick"><button data-act="correct">改为 title</button><button data-act="edit">查看源码</button></div>')).join('')}
+function prefs(){
+function pref(symbol,title,value,act=''){return '<button class="line" data-act="'+(typeof value==='boolean'?'toggle':act)+'">'+i(symbol)+'<b>'+title+'</b><span class="push"></span>'+(typeof value==='boolean'?'<span class="toggle '+(value?'yes':'')+'"><i></i></span>':'<span class="sub">'+value+'</span>'+i('right'))+'</button>'}
+return '<div class="bar"><h1>设置</h1><span class="push"></span>'+icon('find','搜索设置')+'</div><div class="scroll prefs"><div class="preview dark"><div class="row">编辑器预览 <span class="push palette">'+['#7de2c8','#85c9fc','#cbabf4','#ffd497'].map(c=>'<i style="background:'+c+'"></i>').join('')+'</span></div>'+k('local')+' title = '+s('"你好，NeLua"')+'<br>ui.'+f('text')+'('+s('"header"')+', title)</div><div class="section">外观</div><div class="group">'+pref('sun','应用主题','跟随系统','theme')+pref('theme','代码配色','深海','colors')+'</div><div class="section">编辑与输入</div><div class="group">'+pref('text','字体与字号','等宽 · 15 sp','font')+pref('tab','Tab 宽度','4 空格','width')+pref('wrap','自动换行',false)+pref('keyboard','符号栏与快捷操作','自定义')+'</div><div class="section">代码辅助</div><div class="group">'+pref('code','输入时显示补全',true)+pref('check','语义诊断','标准','level')+'</div></div>'+nav(2)
+}
+const pages=[['home','工程首页','',home],['edit','工作台 · 键盘与补全','work dark',editor],['issues','问题定位 · 快速修复','work',problems],['prefs','编辑器设置','',prefs]]
+const single=new URLSearchParams(location.search).get('view')
+document.body.classList.toggle('single',!!single)
+for(const [id,title,cls,render] of pages){
+ if(single&&single!==id)continue
+ document.querySelector('main').insertAdjacentHTML('beforeend','<article id="'+id+'"><h2><b>0'+(pages.findIndex(p=>p[0]===id)+1)+'</b>'+title+'</h2><div class="screen '+cls+'">'+status+render()+'<div class="foot"></div><div class="toast" role="status"></div></div></article>')
+}
+function show(panel,text){
+ const el=panel.querySelector('.toast')
+ el.textContent=text
+ el.classList.add('show')
+ clearTimeout(el.timer)
+ el.timer=setTimeout(()=>el.classList.remove('show'),1900)
+}
+document.querySelector('.search input')?.addEventListener('input',event=>{
+ const q=event.target.value.toLowerCase()
+ let count=0
+ document.querySelectorAll('.projects .line').forEach(el=>{
+ const found=el.textContent.toLowerCase().includes(q)
+ el.style.display=found?'':'none'
+ if(found)count++
+ })
+ document.querySelector('.section .count').textContent=count
+})
+function switchFile(panel,idx){
+ panel.querySelectorAll('.tabbar button').forEach((el,j)=>el.classList.toggle('selected',j===idx))
+ const entry=['showCard','get','selectRow'][idx]
+ panel.querySelector('.crumb').innerHTML=i('folder')+' Cards '+i('right')+' '+files[idx]+' '+i('right')+' '+entry
+ const issue=panel.closest('#issues')
+ const sample=idx===1?[k('function')+' deck.'+f('get')+'(index)','    '+k('local')+' '+tag('err','cached')+' = cards[index]','    '+k('return')+' cards[index]',k('end')]:[k('local function')+' '+f('selectRow')+'(id)','    '+k('local')+' item = deck.'+f('get')+'(id)','    '+f('showCard')+'('+tag('err','item')+'.id)',k('end')]
+ panel.querySelector('.source').innerHTML=idx?code(sample,idx===1?23:40,idx===1?24:42):source(!!issue)
+ if(idx===0&&panel.dataset.completed){
+   panel.querySelector('.caret').textContent=panel.dataset.completed
+   panel.querySelector('.suggest')?.remove()
+ }
+ if(idx===0&&panel.dataset.fixed){
+   panel.querySelector('.err').replaceWith('title')
+   panel.querySelector('.fix').remove()
+ }
+ const info=panel.querySelector('.info .push')
+ if(info)info.textContent=['18:30','24:11','42:16'][idx]+'　 UTF-8　 NeLua'
+}
+document.addEventListener('click',event=>{
+ const btn=event.target.closest('button')
+ if(!btn)return
+ const panel=btn.closest('.screen'),a=btn.dataset.act||''
+ if(pages.some(p=>p[0]===a)){
+   if(single)location.search='view='+a
+   else{const page=document.getElementById(a);page.scrollIntoView({block:'nearest',behavior:'smooth'});page.animate([{opacity:.5},{opacity:1}],300)}
+   return
+ }
+ if(/^tab[0-2]$/.test(a)){
+  switchFile(panel,Number(a.slice(-1)))
+  panel.querySelectorAll('.issue').forEach(el=>el.classList.toggle('chosen',el.dataset.act.endsWith(a.slice(-1))))
+  const quick=panel.querySelector('.quick')
+  if(quick)quick.style.display=a==='tab0'?'flex':'none'
+  return
+ }
+ if(a.startsWith('problem')){
+  switchFile(panel,Number(a.slice(-1)))
+  panel.querySelectorAll('.issue').forEach(el=>el.classList.toggle('chosen',el===btn))
+  const quick=panel.querySelector('.quick')
+  if(quick)quick.style.display=a==='problem0'?'flex':'none'
+  return
+ }
+ if(a==='complete'){
+  panel.dataset.completed=btn.querySelector('code').textContent
+  switchFile(panel,0)
+  return
+ }
+ if(a==='correct'){
+  panel.dataset.fixed='yes'
+  switchFile(panel,0)
+  panel.querySelector('.results').innerHTML='<div class="filter">'+i('check')+'已修复，剩余 2 个提示</div>'+[...panel.querySelectorAll('.issue')].slice(1).map(el=>el.outerHTML).join('')
+  panel.querySelector('.count').textContent=2
+  return
+ }
+ if(a==='filter'){
+   const rows=panel.querySelectorAll('.issue')
+   const hide=rows[1].style.display!=='none'
+   rows.forEach((el,j)=>{if(j)el.style.display=hide?'none':''})
+   btn.innerHTML=(hide?'当前文件':'全部文件')+i('down')
+   panel.querySelector('.filter .warning').textContent=hide?'0 个提示':'2 个提示'
+   return
+ }
+ if(['report','find','output'].includes(a)){
+  panel.querySelectorAll('.switch button').forEach(x=>x.classList.toggle('on',x===btn))
+  panel.querySelector('.results').innerHTML=a==='report'?problemList():a==='find'?'<div class="search">showCard　·　2 处匹配</div><p>main.lua　14:16</p><p>main.lua　24:5</p>':'<p>09:41:02　检查 Lua 学习卡片</p><p>main.lua　18:30　请检查字段名称</p>'
+  if(a==='report'){
+   panel.querySelector('.count').textContent=3
+   if(panel.dataset.fixed)panel.querySelector('[data-act="correct"]').click()
+   else switchFile(panel,0)
+  }
+  return
+ }
+ if(a==='toggle'){btn.querySelector('.toggle').classList.toggle('yes');return}
+ const opts={theme:['跟随系统','浅色','深色'],width:['4 空格','2 空格','8 空格'],level:['标准','详细','仅错误'],font:['等宽 · 15 sp','等宽 · 16 sp','等宽 · 14 sp'],colors:['深海','浅滩']}
+ if(opts[a]){
+   const el=btn.querySelector('.sub'),choices=opts[a]
+   el.textContent=choices[(choices.indexOf(el.textContent)+1)%choices.length]
+   if(a==='font')panel.querySelector('.preview').style.fontSize=el.textContent.match(/\d+/)[0]+'px'
+   if(a==='colors'){const p=panel.querySelector('.preview');p.classList.toggle('dark');p.style.background=p.classList.contains('dark')?'':'#edf4ec';p.style.color=p.classList.contains('dark')?'':'#15332d';p.querySelector('.row').style.color='inherit'}
+   if(a==='theme')panel.classList.toggle('dark',el.textContent==='深色')
+   return
+ }
+ if(a==='save'){panel.querySelector('.selected .dot')?.remove();show(panel,'演示 · 当前文件已保存');return}
+ show(panel,a==='docs'?'离线参考 · 手机工程、语言、布局、AI':a==='run'?'演示 · 运行前检查工程快照':'设计稿 · 此操作暂未模拟')
+})
+</script>
+</html>

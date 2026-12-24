@@ -1,0 +1,6 @@
+<resources>
+    <color name="resume_sky">#13473F</color>
+    <color name="resume_title">#FFFFFF</color>
+    <color name="resume_detail">#DBF2EC</color>
+    <color name="resume_action">#C4F5DF</color>
+</resources>

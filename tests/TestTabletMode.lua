@@ -1,5 +1,5 @@
 -- Exercise the real reparenting/state module against activity-window doubles.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local width, configWidth, metricsWidth, saved = 1000, 1000, 1000, true
 local metricsAvailable = true
 local fontScale = 1

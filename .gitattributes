@@ -15,4 +15,7 @@
 *.zip binary
 
 # Match the original LGPL text embedded in the signed Android resources.
-app/src/soraProbe/assets/Sora-LICENSE.txt -text -diff
+ide/sora/src/main/assets/Sora-LICENSE.txt -text -diff
+
+# Upstream SPDX bytes, pinned by gradle/phone-r8.properties.
+gradle/phone-r8.spdx.json -text

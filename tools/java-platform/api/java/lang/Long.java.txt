@@ -1,0 +1,13 @@
+package java.lang;
+
+public final class Long extends Number implements Comparable<Long>, java.io.Serializable {
+    public Long(long value) {}
+    public static native Long valueOf(long value);
+    public static native String toString(long value);
+    public native int compareTo(Long value);
+    public static native long parseLong(String text);
+    public native int intValue();
+    public native long longValue();
+    public native float floatValue();
+    public native double doubleValue();
+}

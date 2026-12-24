@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 package.preload["mods.agent.markdown.MarkdownInline"] = assert(loadfile(ASSETS .. "mods/agent/markdown/MarkdownInline.lua"))
 
 -- Markdown.splitCodeBlocks 行为测试：纯字符串切分，独立 LuaJ 运行时。

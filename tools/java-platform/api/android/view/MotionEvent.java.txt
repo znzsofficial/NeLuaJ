@@ -1,0 +1,13 @@
+package android.view;
+
+public final class MotionEvent extends InputEvent implements android.os.Parcelable {
+    private MotionEvent() {}
+    public static final int ACTION_DOWN = 0, ACTION_UP = 1, ACTION_MOVE = 2, ACTION_CANCEL = 3;
+    public native int getAction();
+    public native int getActionMasked();
+    public native float getX();
+    public native float getY();
+    public native float getRawX();
+    public native float getRawY();
+    public native void writeToParcel(android.os.Parcel dest, int flags);
+}

@@ -1,4 +1,4 @@
-local assets=ASSETS or 'app/src/main/assets/'
+local assets=ASSETS or 'legacy/app/src/main/assets/'
 local protocol=assert(loadfile(assets..'mods/agent/OpenAIProtocol.lua'))()
 local mode=false
 local cfg={getModel=function() return 'test-model' end,getApiUrl=function() return 'https://example.test/v1' end,

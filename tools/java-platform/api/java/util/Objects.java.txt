@@ -1,0 +1,15 @@
+package java.util;
+
+public final class Objects {
+    private Objects() {}
+    public static native boolean equals(Object first, Object second);
+    public static native boolean deepEquals(Object first, Object second);
+    public static native int hashCode(Object value);
+    public static native int hash(Object... values);
+    public static native String toString(Object value);
+    public static native String toString(Object value, String defaultText);
+    public static native <T> T requireNonNull(T value);
+    public static native <T> T requireNonNull(T value, String message);
+    public static native boolean isNull(Object value);
+    public static native boolean nonNull(Object value);
+}

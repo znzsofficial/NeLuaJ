@@ -1,0 +1,10 @@
+package java.lang;
+
+public final class Boolean implements Comparable<Boolean>, java.io.Serializable {
+    public Boolean(boolean value) {}
+    public static native Boolean valueOf(boolean value);
+    public static native String toString(boolean value);
+    public native int compareTo(Boolean value);
+    public static native boolean parseBoolean(String text);
+    public native boolean booleanValue();
+}

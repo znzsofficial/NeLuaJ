@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local Json = require("mods.agent.McpJson")
 local bindClass = luajava.bindClass
 local unpackArgs = table.unpack or unpack

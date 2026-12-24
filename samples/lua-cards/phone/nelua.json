@@ -1,0 +1,8 @@
+{
+  "appName": "Lua 学习卡片",
+  "packageName": "com.nekolaska.cards.phone",
+  "versionCode": 1,
+  "versionName": "1.0",
+  "pages": { "catalog": "catalog" },
+  "endpoints": { "index": "https://www.lua.org/ftp/" }
+}

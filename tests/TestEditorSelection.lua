@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local session = require "mods.editor.EditorSession"
 session.setCurrent("/p/main.lua")
@@ -46,6 +46,7 @@ local palette, syntax, sora, motion, indent
 local pane = {
   applyWorkbenchColors = noop, applyLuaColors = function(...) syntax = {...} end,
   applySoraMotion = function(...) motion = {...} end,
+  applySoraAssistance = function(...) assistance = {...} end,
   applySoraIndent = function(...) indent = {...} end,
   applySoraPreferences = function(...) sora = {...} end,
   applyNameColors = function(...) palette = table.concat({...}, ",") end, setWordwrap = noop,
@@ -90,14 +91,16 @@ util.initControl()
 local adapter = util.adapter()
 assert(selected and comment)
 local day = palette
+assert(assistance[1] == 65 and assistance[2] == 2)
 assert(sora[1] and sora[2] and not sora[3] and sora[4] == 0)
 assert(motion[1] and not motion[2] and motion[3] and motion[4] == 100 and motion[5] == 2 and motion[6] == 500)
 assert(indent[1] == 4 and not indent[2] and indent[3] and indent[4])
 prefs = {sora_scroll_fling=false, sora_over_scroll=true, sora_scalable=false,
   sora_line_spacing="120", sora_cursor_width=3, sora_blink_period="0",
   editor_tab_spaces="8", sora_use_tabs=true, sora_indent_guides=false, sora_brackets=false,
-  sora_cursor_animation=true}
+  sora_cursor_animation=true, sora_completion_delay="35", sora_advice="0"}
 util.applyEditorPrefs()
+assert(assistance[1] == 35 and assistance[2] == 0)
 assert(sora[3] and not motion[1] and motion[2] and not motion[3])
 assert(motion[4] == 120 and motion[5] == 3 and motion[6] == 0)
 assert(indent[1] == 8 and indent[2] and not indent[3] and not indent[4])

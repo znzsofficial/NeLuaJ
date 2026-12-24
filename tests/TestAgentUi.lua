@@ -1,5 +1,5 @@
 -- Execute the real UI modules with a small host double, not an Android renderer.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local captured, modules, layouts, dialogs = {}, {}, {}, {}
 local activeChecks = 0
 local bindJavaClass = luajava.bindClass

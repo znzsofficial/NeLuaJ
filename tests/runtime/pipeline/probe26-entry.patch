@@ -1,0 +1,18 @@
+diff --git a/compiler/jvm/src/main/java/com/nekolaska/compiler/DynamicClassEmitter.java b/compiler/jvm/src/main/java/com/nekolaska/compiler/DynamicClassEmitter.java
+--- a/compiler/jvm/src/main/java/com/nekolaska/compiler/DynamicClassEmitter.java
++++ b/compiler/jvm/src/main/java/com/nekolaska/compiler/DynamicClassEmitter.java
+@@ -225,6 +225,14 @@
+         child.firstExtra = parameters.size() + 1;
+         child.variadic = variadic;
+         child.begin(line);
++        // Probe26 test compiler only. Emit into the business body, never run/call.
++        if (id == 0 && "validate.lua".equals(functions.source)) {
++            method.visitFieldInsn(GETSTATIC, "java/lang/System", "out", "Ljava/io/PrintStream;");
++            method.visitLdcInsn("Probe26.enter " + functions.owner.replace('/', '.') + ".fn0");
++            method.visitMethodInsn(INVOKEVIRTUAL, "java/io/PrintStream", "println",
++                    "(Ljava/lang/String;)V", false);
++        }
++
+         for (int i = 0; i < captures.size(); i++) {
+             method.visitVarInsn(ALOAD, 2);
+             method.visitLdcInsn(i);

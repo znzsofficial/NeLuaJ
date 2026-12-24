@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local modules = assets .. "templates/shared/modules/"
 
 -- Use the runtime's real UTF-8 functions, but replace Java's clock so elapsed

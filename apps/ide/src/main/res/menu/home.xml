@@ -1,0 +1,5 @@
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/home_projects" android:icon="@drawable/ic_folder" android:title="工程" />
+    <item android:id="@+id/home_reference" android:icon="@drawable/ic_book" android:title="参考" />
+    <item android:id="@+id/home_settings" android:icon="@drawable/ic_preferences" android:title="设置" />
+</menu>

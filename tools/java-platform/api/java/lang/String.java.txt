@@ -1,0 +1,58 @@
+package java.lang;
+
+public final class String implements CharSequence, Comparable<String>, java.io.Serializable {
+    public String() {}
+    public String(String source) {}
+    public String(char[] source) {}
+    public String(char[] source, int offset, int count) {}
+    public String(byte[] source) {}
+    public String(StringBuilder source) {}
+    public native int length();
+    public native boolean isEmpty();
+    public native char charAt(int index);
+    public native CharSequence subSequence(int start, int end);
+    public native String substring(int start);
+    public native String substring(int start, int end);
+    public native int compareTo(String other);
+    public native int indexOf(String text);
+    public native int indexOf(String text, int start);
+    public native int indexOf(int codePoint);
+    public native int indexOf(int codePoint, int start);
+    public native int lastIndexOf(String text);
+    public native int lastIndexOf(int codePoint);
+    public native int lastIndexOf(String text, int start);
+    public native int lastIndexOf(int codePoint, int start);
+    public native boolean equalsIgnoreCase(String other);
+    public native int compareToIgnoreCase(String other);
+    public native boolean startsWith(String text);
+    public native boolean startsWith(String text, int start);
+    public native boolean endsWith(String text);
+    public native boolean contains(CharSequence text);
+    public native String trim();
+    public native String toUpperCase();
+    public native String toLowerCase();
+    public native String toUpperCase(java.util.Locale locale);
+    public native String toLowerCase(java.util.Locale locale);
+    public native String replace(char from, char to);
+    public native String replaceAll(String regex, String replacement);
+    public native String replaceFirst(String regex, String replacement);
+    public native String[] split(String regex);
+    public native String[] split(String regex, int limit);
+    public native boolean matches(String regex);
+    public native char[] toCharArray();
+    public native byte[] getBytes();
+    public native String replace(CharSequence from, CharSequence to);
+    public native String concat(String other);
+    public static native String format(String template, Object... args);
+    public static native String format(java.util.Locale locale, String template, Object... args);
+    public static native String join(CharSequence delimiter, CharSequence... elements);
+    public static native String join(CharSequence delimiter, Iterable<? extends CharSequence> elements);
+    public static native String valueOf(Object value);
+    public static native String valueOf(int value);
+    public static native String valueOf(long value);
+    public static native String valueOf(boolean value);
+    public static native String valueOf(double value);
+    public static native String valueOf(float value);
+    public static native String valueOf(char value);
+    public static native String valueOf(char[] value);
+}

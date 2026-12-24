@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local path, project, ticket = "/workspace/layout.lua", "/workspace", "layout-ticket"
 local function noop() end
 
@@ -67,7 +67,7 @@ local function launch(memory, version, options)
         preview.resource = { project = root, language = "zh-rTW" }
         return preview.resource
       end }
-    elseif name == "com.androlua.layout.LayoutStringSource" then
+    elseif name == "com.nekolaska.layout.LayoutStringSource" then
       return { locate = function(root, language, key, displayed)
         assert(root == project and language == "zh-rTW" and key == "submit" and displayed == "送出")
         return not options.stringMissing and {} or nil

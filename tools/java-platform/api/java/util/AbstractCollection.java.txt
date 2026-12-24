@@ -1,0 +1,18 @@
+package java.util;
+
+public abstract class AbstractCollection<E> implements Collection<E> {
+    protected AbstractCollection() {}
+    public abstract Iterator<E> iterator();
+    public abstract int size();
+    public native boolean isEmpty();
+    public native boolean contains(Object value);
+    public native Object[] toArray();
+    public native <T> T[] toArray(T[] target);
+    public native boolean add(E value);
+    public native boolean remove(Object value);
+    public native boolean containsAll(Collection<?> values);
+    public native boolean addAll(Collection<? extends E> values);
+    public native boolean removeAll(Collection<?> values);
+    public native boolean retainAll(Collection<?> values);
+    public native void clear();
+}

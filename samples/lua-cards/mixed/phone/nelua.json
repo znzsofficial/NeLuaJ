@@ -1,0 +1,8 @@
+{
+  "appName": "Lua 翻卡",
+  "packageName": "org.example.luaflip",
+  "versionCode": 1,
+  "versionName": "1.0",
+  "trustedJava": true,
+  "experimentalSyncUi": true
+}

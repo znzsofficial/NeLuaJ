@@ -1,5 +1,5 @@
 -- Locale contracts are tested without loading an Android page or executing user projects.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local function read(path)
   local handle = assert(io.open(assets .. path, "rb"))
   local text = handle:read("*a")

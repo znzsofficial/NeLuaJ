@@ -1,0 +1,8 @@
+package java.util;
+
+public class LinkedHashSet<E> extends HashSet<E> implements Set<E>, Cloneable, java.io.Serializable {
+    public LinkedHashSet() {}
+    public LinkedHashSet(int capacity) {}
+    public LinkedHashSet(int capacity, float loadFactor) {}
+    public LinkedHashSet(Collection<? extends E> values) {}
+}

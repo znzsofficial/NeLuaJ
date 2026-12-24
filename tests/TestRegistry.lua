@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 
 -- ModelRegistry 行为测试：表驱动存储桩 + 序列化 shim，独立 LuaJ 运行时
 local PATH = ASSETS .. "mods/agent/ModelRegistry.lua"

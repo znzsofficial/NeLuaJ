@@ -1,0 +1,22 @@
+package java.util;
+
+public final class Collections {
+    private Collections() {}
+    public static native <T> List<T> emptyList();
+    public static native <T> Set<T> emptySet();
+    public static native <K,V> Map<K,V> emptyMap();
+    public static native <T> Set<T> singleton(T value);
+    public static native <T> List<T> singletonList(T value);
+    public static native <K,V> Map<K,V> singletonMap(K key, V value);
+    public static native <T> List<T> unmodifiableList(List<? extends T> list);
+    public static native <T> Set<T> unmodifiableSet(Set<? extends T> set);
+    public static native <K,V> Map<K,V> unmodifiableMap(Map<? extends K, ? extends V> map);
+    public static native <T extends Comparable<? super T>> void sort(List<T> values);
+    public static native <T> void sort(List<T> values, Comparator<? super T> comparator);
+    public static native void reverse(List<?> values);
+    public static native void rotate(List<?> values, int distance);
+    public static native void shuffle(List<?> values);
+    public static native void swap(List<?> values, int i, int j);
+    public static native int frequency(Collection<?> values, Object key);
+    public static native <T> boolean addAll(Collection<? super T> target, T... values);
+}

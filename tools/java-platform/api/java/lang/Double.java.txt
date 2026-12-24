@@ -1,0 +1,13 @@
+package java.lang;
+
+public final class Double extends Number implements Comparable<Double>, java.io.Serializable {
+    public Double(double value) {}
+    public static native Double valueOf(double value);
+    public static native String toString(double value);
+    public native int compareTo(Double value);
+    public static native double parseDouble(String text);
+    public native int intValue();
+    public native long longValue();
+    public native float floatValue();
+    public native double doubleValue();
+}

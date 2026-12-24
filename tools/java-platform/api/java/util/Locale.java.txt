@@ -1,0 +1,13 @@
+package java.util;
+
+public final class Locale implements Cloneable, java.io.Serializable {
+    public static final Locale ROOT = null, US = null, CHINA = null, CHINESE = null, ENGLISH = null;
+    public Locale(String language) {}
+    public Locale(String language, String country) {}
+    public Locale(String language, String country, String variant) {}
+    public native String getLanguage();
+    public native String getCountry();
+    public native String toLanguageTag();
+    public static native Locale getDefault();
+    public static native Locale forLanguageTag(String tag);
+}

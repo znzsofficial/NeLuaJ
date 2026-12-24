@@ -245,7 +245,7 @@ def main():
                 table = apk.read('resources.arsc')
                 for name in ('license', 'notice'):
                     key = f'sora_{name}'
-                    source = RULES.parents[2] / 'app/src/soraProbe/assets' / f'Sora-{name.upper()}.txt'
+                    source = RULES.parents[2] / 'ide/sora/src/main/assets' / f'Sora-{name.upper()}.txt'
                     content = source.read_bytes()
                     present = any(item.filename.startswith('res/') and item.file_size == len(content)
                                   and apk.read(item) == content for item in apk.infolist())

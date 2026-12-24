@@ -1,0 +1,12 @@
+package java.util;
+
+public class ArrayList<E> extends AbstractList<E> implements List<E>, RandomAccess, Cloneable, java.io.Serializable {
+    public ArrayList() {}
+    public ArrayList(int capacity) {}
+    public ArrayList(Collection<? extends E> values) {}
+    public native int size();
+    public native E get(int index);
+    public native void ensureCapacity(int capacity);
+    public native void trimToSize();
+    public native Object clone();
+}

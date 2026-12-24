@@ -1,0 +1,31 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Existing shared LuaJ projects only. The private workspace needs no grant. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+
+    <application android:label="NeLua IDE" android:allowBackup="false"
+        android:requestLegacyExternalStorage="true" android:theme="@style/Theme.NeLua.Native"
+        android:icon="@drawable/ide_mark">
+        <provider android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/snapshot_paths" />
+        </provider>
+        <service android:name="com.nekolaska.ide.ScriptDebugService" android:exported="false"
+            android:process=":debugger" android:isolatedProcess="true" />
+        <activity android:name="com.nekolaska.ide.GuideActivity" android:exported="false" />
+        <activity android:name="com.nekolaska.ide.ProjectSettingsActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.nekolaska.ide.EditorActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+        <activity android:name="com.nekolaska.ide.ProjectsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -11,11 +11,18 @@ local.properties
 
 # Build output directories
 /build/
-/language/build/
-/compiler/build/
-/runtime-core/build/
-/runtime-async/build/
-/runtime-host/build/
+/language/frontend/build/
+/compiler/resources/build/
+/compiler/vm/build/
+/compiler/java/build/
+/runtime/core/build/
+/runtime/async/build/
+/runtime/host/build/
+/runtime/android/build/
+/apps/ide/build/
+/ide/packager/build/
+/core/project/build/
+/apps/runtime-template/build/
 /tests/runtime/android/build/
 /samples/lua-cards/build/
 /captures/
@@ -26,10 +33,18 @@ local.properties
 # Log files
 *.log
 *.bak
-app/libs/mao.dex
+legacy/app/libs/mao.dex
+
+# Local audit results and Android signing material
+/ide/packager/libs/apksig.jar
+__pycache__/
+*.jks
+*.keystore
+*.p12
+*.idsig
 
 # Release build
-/app/release/
+/legacy/app/release/
 
 # macOS system files
 .DS_Store
@@ -38,6 +53,6 @@ app/libs/mao.dex
 /tests/out/
 
 /ref/
-/application-frontend/build/
-/nelua-runner/build/
-/embedded-runner/build/
+/compiler/application/build/
+/apps/runner-experiment/build/
+/runtime/runner/build/

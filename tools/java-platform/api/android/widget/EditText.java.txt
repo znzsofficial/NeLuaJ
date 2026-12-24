@@ -1,0 +1,8 @@
+package android.widget;
+
+public class EditText extends TextView {
+    public EditText(android.content.Context context) { super(context); }
+    public native android.text.Editable getText();
+    public native void setSelection(int index);
+    public native void setSelection(int start, int stop);
+}

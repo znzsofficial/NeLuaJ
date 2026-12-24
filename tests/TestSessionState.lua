@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local session = assert(loadfile(assets .. "mods/agent/SessionState.lua"))()
 
 local conv = {

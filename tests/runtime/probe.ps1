@@ -19,11 +19,11 @@ function Build-Classes($source, $output, $classpath) {
 }
 Push-Location "$checkout/luajvm-core"
 try {
-    $main = if ($LocalOfficialOnly) { "$root/runtime-core/src/main/java", "$root/runtime-core/src/jvm/java" } else { 'src/main/java' }
+    $main = if ($LocalOfficialOnly) { "$root/runtime/core/src/main/java", "$root/runtime/core/src/jvm/java", "$root/core/host-contract/src/main/java" } else { 'src/main/java' }
     Write-Output "Core sources: $main"
     Build-Classes $main "$work/core" "$work/core"
     if ($LocalOfficialOnly) {
-        Copy-Item -LiteralPath "$root/runtime-core/src/jvm/resources/META-INF" -Destination "$work/core" -Recurse
+        Copy-Item -LiteralPath "$root/runtime/core/src/jvm/resources/META-INF" -Destination "$work/core" -Recurse
     }
     if ($Official -or $OfficialOnly -or $LocalOfficialOnly) {
         Build-Classes src/test/java "$work/test" "$work/core"
@@ -36,7 +36,7 @@ try {
 if ($OfficialOnly -or $LocalOfficialOnly) { return }
 Push-Location $root
 try {
-    ./gradlew.bat --offline --no-configuration-cache -I tests/runtime/probe.gradle "-PprobeDir=$work" :app:testDebugUnitTest --tests 'com.nekolaska.editor.*' --tests 'com.nekolaska.ideprobe.*' --tests 'com.androlua.layout.*' --tests 'org.luaj.lib.jse.JseBridgeTest'
+    ./gradlew.bat --offline --no-configuration-cache -I tests/runtime/probe.gradle "-PprobeDir=$work" :app:testDebugUnitTest --tests 'com.nekolaska.editor.*' --tests 'com.nekolaska.ideprobe.*' --tests 'com.nekolaska.layout.*' --tests 'org.luaj.lib.jse.JseBridgeTest'
     javac -proc:none -encoding UTF-8 "@$work/classpath.txt" -d $work tests/runtime/RuntimeProbe.java
     # Same flag as the app unit tests for the legacy Android JAR (missing JVM stack maps).
     java -noverify -ea "@$work/classpath.txt" RuntimeProbe

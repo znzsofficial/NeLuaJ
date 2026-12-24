@@ -16,8 +16,8 @@ android {
     }
     buildFeatures { buildConfig = true }
     sourceSets["main"].apply {
-        java.srcDir("../../runtime-host/src/android/java")
-        assets.setSrcDirs(listOf("src/main/data", rootProject.file("compiler/build/cards")))
+        java.srcDir("../../runtime/host/src/android/java")
+        assets.setSrcDirs(listOf("src/main/data", rootProject.file("compiler/vm/build/cards")))
     }
     buildTypes {
         create("minified") {

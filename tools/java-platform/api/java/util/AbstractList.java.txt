@@ -1,0 +1,14 @@
+package java.util;
+
+public abstract class AbstractList<E> extends AbstractCollection<E> implements List<E> {
+    protected AbstractList() {}
+    public abstract E get(int index);
+    public native E set(int index, E value);
+    public native void add(int index, E value);
+    public native boolean addAll(int index, Collection<? extends E> values);
+    public native E remove(int index);
+    public native int indexOf(Object value);
+    public native int lastIndexOf(Object value);
+    public native Iterator<E> iterator();
+    public native List<E> subList(int from, int to);
+}

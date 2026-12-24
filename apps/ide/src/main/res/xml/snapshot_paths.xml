@@ -1,0 +1,4 @@
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="runs" path="nelua-runs/" />
+    <cache-path name="nelua_outputs" path="nelua-outputs/" />
+</paths>

@@ -1,0 +1,9 @@
+package java.lang;
+
+public final class Character implements Comparable<Character>, java.io.Serializable {
+    public Character(char value) {}
+    public static native Character valueOf(char value);
+    public static native String toString(char value);
+    public native int compareTo(Character value);
+    public native char charValue();
+}

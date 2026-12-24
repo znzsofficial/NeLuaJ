@@ -1,7 +1,7 @@
 -- Editor adapter contract tests with an explicit production-loader boundary double.
 -- LayoutPreviewTest on the JVM separately executes real LuaLayout.loadDecorated;
 -- neither test proves Android rendering, touch dispatch or Material theme visuals.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local last, loads, loadFailure = nil, 0, nil
 local function view(class, call)
     local state, v = { constructor = call, children = {}, padding = { 0, 0, 0, 0 } }, { class = class }
@@ -589,7 +589,7 @@ local colorAttribute = { name = "textColor", type = "color", aliases = { "TextCo
 local enableAttribute = { name = "enabled", type = "boolean" }
 local orientationAttribute = { name = "orientation", type = "enum", enums = { "horizontal", "vertical" } }
 local described = {}
-classes["com.androlua.layout.LayoutTools"] = {
+classes["com.nekolaska.layout.LayoutTools"] = {
     describe = function(widget, parent)
         described[widget] = parent
         if widget == "android.widget.TextView" then
@@ -655,7 +655,7 @@ luajava.kotlinObject = function(name)
             return "serialized observation"
         end }
     end
-    assert(name == "com.androlua.layout.LayoutEditorSource")
+    assert(name == "com.nekolaska.layout.LayoutEditorSource")
     return {
         inspect = function(text)
             if not text:find("return { LinearLayout", 1, true) then return { ok = false, error = "dynamic root" } end
@@ -959,7 +959,7 @@ local absoluteSource = [[return {AbsoluteLayout,
     {TextView, layout_x = 0, layout_y = 0, layout_width = 80, layout_height = 40, fixtureRect = {10,10,80,40} }
 }]]
 local realEditor = luajava.kotlinObject
-classes["com.androlua.layout.LayoutTools"].describe = function(widget, parent)
+classes["com.nekolaska.layout.LayoutTools"].describe = function(widget, parent)
     local attrs = { textAttribute, sizeAttribute }
     if parent == "android.widget.AbsoluteLayout" then
         attrs[#attrs + 1] = { name = "layout_height", type = "size" }
@@ -969,7 +969,7 @@ classes["com.androlua.layout.LayoutTools"].describe = function(widget, parent)
     return { knownWidget = true, knownParent = true, attributes = attrs }
 end
 luajava.kotlinObject = function(name)
-    if name ~= "com.androlua.layout.LayoutEditorSource" then return realEditor(name) end
+    if name ~= "com.nekolaska.layout.LayoutEditorSource" then return realEditor(name) end
     return {
         inspect = function(text)
             if text:find("Screen.wrap", 1, true) then return wrappedNodes(text) end
@@ -1049,12 +1049,12 @@ print("PASS a two-axis AbsoluteLayout drag is a single source edit with transact
 
 do
     local rootInfo = { className = "LinearLayout", fields = {}, line = 1, canEditChildren = false, canInsert = false }
-    classes["com.androlua.layout.LayoutTools"].describe = function(widget)
+    classes["com.nekolaska.layout.LayoutTools"].describe = function(widget)
         local attributes = widget == "android.widget.TextView" and { textAttribute } or {}
         return { knownWidget = true, knownParent = true, attributes = attributes }
     end
     luajava.kotlinObject = function(name)
-        if name ~= "com.androlua.layout.LayoutEditorSource" then return realEditor(name) end
+        if name ~= "com.nekolaska.layout.LayoutEditorSource" then return realEditor(name) end
         return {
             inspect = function(text)
                 local nodes = { root = rootInfo }
@@ -1122,14 +1122,14 @@ do
 return { LinearLayout, layout_width = "wrap", TextView(activity) }]]
     _G.TableLayout, _G.TableRow = class("TableLayout", Group), class("TableRow", Group)
     local tableHasPlan = false
-    classes["com.androlua.layout.LayoutTools"].describe = function(widget)
+    classes["com.nekolaska.layout.LayoutTools"].describe = function(widget)
         if widget == "android.widget.LinearLayout" then
             return { knownWidget = true, knownParent = true, attributes = { sizeAttribute } }
         end
         return { knownWidget = tableHasPlan and widget == "android.widget.TableLayout", attributes = {} }
     end
     luajava.kotlinObject = function(name)
-        if name ~= "com.androlua.layout.LayoutEditorSource" then return realEditor(name) end
+        if name ~= "com.nekolaska.layout.LayoutEditorSource" then return realEditor(name) end
         return {
             inspect = function(text)
                 if text == tableWithRow or text == tableWithoutRow then

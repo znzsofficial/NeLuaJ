@@ -40,7 +40,7 @@ if (-not $Luajpp) {
     } finally {
       Pop-Location
     }
-    $Luajpp = Join-Path $root "app/build/runtime-patch/luajpp-compiler-patched.jar"
+    $Luajpp = Join-Path $root "legacy/app/build/runtime-patch/luajpp-compiler-patched.jar"
   }
 }
 if (-not (Test-Path -LiteralPath $Luajpp -PathType Leaf)) {

@@ -1,0 +1,13 @@
+package java.lang;
+
+public final class Float extends Number implements Comparable<Float>, java.io.Serializable {
+    public Float(float value) {}
+    public static native Float valueOf(float value);
+    public static native String toString(float value);
+    public native int compareTo(Float value);
+    public static native float parseFloat(String text);
+    public native int intValue();
+    public native long longValue();
+    public native float floatValue();
+    public native double doubleValue();
+}

@@ -1,6 +1,6 @@
 -- Run via tests/Run from the repository root, with a new, empty output directory.
 local root = assert(os.getenv('NELUAJ_TEMPLATE_FIXTURES'))
-package.path = (os.getenv('NELUAJ_ASSETS') or 'app/src/main/assets') .. '/?.lua;' .. package.path
+package.path = (os.getenv('NELUAJ_ASSETS') or 'legacy/app/src/main/assets') .. '/?.lua;' .. package.path
 local generator = require('mods.project.templates.Generator').new {}
 local theme = require('mods.utils.ProjectTheme').DEFAULT
 local all = os.getenv('NELUAJ_RUNTIME_MATRIX') == '1'

@@ -1,0 +1,11 @@
+{
+  "Heading.textColor": "?color/text",
+  "Heading.textSize": "26",
+  "Heading.bold": "true",
+  "Caption.textColor": "?color/muted",
+  "Caption.textSize": "14",
+  "Action.textColor": "?color/primary",
+  "Action.textSize": "15",
+  "Action.bold": "true",
+  "Action.padding": "6"
+}

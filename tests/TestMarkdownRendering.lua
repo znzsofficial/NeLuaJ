@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local Inline = assert(loadfile(assets .. "mods/agent/markdown/MarkdownInline.lua"))()
 local function check(name, condition)
   assert(condition, name)

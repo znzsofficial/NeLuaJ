@@ -1,0 +1,324 @@
+/* Shared by the native offline reader and the legacy HTML export. */
+:root {
+  color-scheme: light;
+  --paper: #ffffff;
+  --ink: #222b35;
+  --heading: #101923;
+  --muted: #536372;
+  --line: #dbe2e9;
+  --surface: #f3f6fa;
+  --stripe: #f8fafc;
+  --link: #245b9b;
+  --accent: var(--link);
+  --inline: #234b76;
+  --source: #f5f7fa;
+  --source-ink: #233343;
+  --comment: #596c76;
+  --string: #136342;
+  --number: #994100;
+  --keyword: #6340ad;
+  --function: #175aa4;
+  --type: #00686d;
+  --operator: #992951;
+  --mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+}
+
+html.dark {
+  color-scheme: dark;
+  --paper: #13171d;
+  --ink: #dbe2eb;
+  --heading: #f2f6fa;
+  --muted: #a5b4c5;
+  --line: #333e4c;
+  --surface: #212933;
+  --stripe: #1a2029;
+  --link: #9cc7ff;
+  --inline: #bedaff;
+  --source: #0d1219;
+  --source-ink: #e0e9f1;
+  --comment: #95aab9;
+  --string: #99dfb2;
+  --number: #ffc28c;
+  --keyword: #c4acff;
+  --function: #90c6ff;
+  --type: #79d9da;
+  --operator: #ff9eb4;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not(.light) {
+    color-scheme: dark;
+    --paper: #13171d;
+    --ink: #dbe2eb;
+    --heading: #f2f6fa;
+    --muted: #a5b4c5;
+    --line: #333e4c;
+    --surface: #212933;
+    --stripe: #1a2029;
+    --link: #9cc7ff;
+    --inline: #bedaff;
+    --source: #0d1219;
+    --source-ink: #e0e9f1;
+    --comment: #95aab9;
+    --string: #99dfb2;
+    --number: #ffc28c;
+    --keyword: #c4acff;
+    --function: #90c6ff;
+    --type: #79d9da;
+    --operator: #ff9eb4;
+  }
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+body {
+  font: 1rem/1.8 system-ui, "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  -webkit-text-size-adjust: 100%;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+main.markdown-export {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.125rem 3.5rem;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  color: var(--heading);
+  margin: 1.65em 0 .62em;
+  line-height: 1.4;
+  font-weight: 700;
+  scroll-margin-top: 1rem;
+}
+
+h1 { margin-top: 0; font-size: 1.72em; }
+h1 + p { color: var(--muted); }
+h2 {
+  margin-top: 2em;
+  padding-top: 1.15em;
+  border-top: 1px solid var(--line);
+  font-size: 1.36em;
+}
+h3 { font-size: 1.14em; }
+h4, h5, h6 { font-size: 1em; }
+h2:target, h3:target { color: var(--accent); }
+
+p, ul, ol, hr, figure, blockquote, pre, .table-wrapper, .code-block, .doc-toc {
+  margin: 0 0 1.1rem;
+}
+
+strong { color: var(--heading); }
+a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .2em;
+}
+a:active { background: var(--surface); }
+a:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+a code { color: inherit; }
+ul, ol { padding-left: 1.55em; }
+li { margin: .42em 0; }
+li::marker { color: var(--accent); font-weight: 600; }
+li > ul, li > ol { margin-bottom: 0; }
+hr { border: 0; border-top: 1px solid var(--line); }
+img, svg { max-width: 100%; height: auto; }
+
+blockquote {
+  background: var(--surface);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 .7rem .7rem 0;
+  padding: .8em 1em;
+}
+blockquote > :last-child, td > :last-child { margin-bottom: 0; }
+
+code {
+  font: .9em/1.6 var(--mono);
+  background: var(--surface);
+  color: var(--inline);
+  border-radius: .3em;
+  padding: .1em .3em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Only the code surface scrolls. Keep its heading and copy action in view. */
+.code-block, pre, .table-wrapper {
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: .85rem;
+  background: var(--source);
+}
+.code-block { overflow: hidden; }
+pre, .table-wrapper {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+pre {
+  position: relative;
+  color: var(--source-ink);
+  padding: .9rem;
+  font: .875rem/1.64 var(--mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+main pre, main pre code {
+  white-space: pre;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+pre code {
+  display: block;
+  min-width: max-content;
+  font: inherit;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+.code-block > pre { border: 0; border-radius: 0; margin: 0; }
+.code-toolbar, .code-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  padding-left: .9rem;
+  user-select: none;
+}
+.code-toolbar span, .code-language {
+  font: 600 .75rem/1.4 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.copy-code {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: .4rem 1rem;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: none;
+  font: 600 .875rem/1.4 system-ui, sans-serif;
+  cursor: pointer;
+}
+.copy-code::before {
+  content: "";
+  width: .65em;
+  height: .8em;
+  margin: -.18em .58em 0 0;
+  border: 1.5px solid currentColor;
+  border-radius: .15em;
+  box-shadow: -.2em .2em 0 -1px var(--surface), -.2em .2em 0 0 currentColor;
+}
+.copy-code:active, .copy-code:hover { background: var(--line); }
+.copy-code:focus-visible { outline-offset: -3px; }
+pre .kw, .tok-keyword { color: var(--keyword); font-weight: 600; }
+pre .str, .tok-string { color: var(--string); }
+pre .num, .tok-number { color: var(--number); }
+pre .comment, .tok-comment { color: var(--comment); }
+pre .fn, .tok-builtin { color: var(--function); }
+pre .type { color: var(--type); }
+pre .op, .tok-operator { color: var(--operator); }
+
+/* A compact table can fit a phone. Wide columns remain independently scrollable. */
+.table-wrapper { background: var(--paper); }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .91em;
+  line-height: 1.6;
+}
+th, td {
+  min-width: 7em;
+  max-width: 28em;
+  padding: .75em .88em;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+th { background: var(--surface); color: var(--heading); font-weight: 650; }
+th:first-child, td:first-child { min-width: 6em; }
+td:first-child { color: var(--heading); font-weight: 550; }
+td:last-child:not(:first-child) { min-width: 12em; }
+tr:last-child td { border-bottom: 0; }
+tbody tr:nth-child(even) { background: var(--stripe); }
+
+/* Chapter controls are distinct from links embedded in the prose. */
+main > nav, .doc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin: 2rem 0 .75rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--line);
+}
+main > nav a, .doc-nav a {
+  display: flex;
+  align-items: center;
+  flex: 1 1 15rem;
+  padding: .8rem 1rem;
+  min-height: 48px;
+  background: var(--surface);
+  color: var(--accent);
+  border-radius: .75rem;
+  font-size: .94em;
+  font-weight: 600;
+  text-decoration: none;
+}
+main > nav a + a { justify-content: flex-end; text-align: right; }
+main > nav a:active, .doc-nav a:active { background: var(--line); }
+.doc-nav-label { flex-basis: 100%; color: var(--muted); }
+
+/* Legacy doc.js inserts these controls only in exported HTML. */
+pre.code-block { overflow-x: auto; padding-top: 3.6rem; }
+.code-tools { position: absolute; left: 0; right: 0; top: 0; }
+.heading-anchor { margin-left: .5em; color: var(--muted); text-decoration: none; }
+.doc-toc {
+  padding: .7rem 1rem;
+  background: var(--surface);
+  border-radius: .75rem;
+}
+.doc-toc summary { cursor: pointer; font-weight: 600; }
+.doc-toc a { display: block; padding: .4em 0; }
+.doc-toc .toc-h3 { padding-left: 1em; }
+.back-to-top {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--accent);
+  visibility: hidden;
+}
+.back-to-top.visible { visibility: visible; }
+
+@media (max-width: 370px) {
+  main.markdown-export { padding: 1rem .875rem 3rem; }
+  h1 { font-size: 1.55em; }
+  h2 { font-size: 1.25em; }
+  pre { padding: .75rem; font-size: .8125rem; }
+  th, td { padding: .65em; }
+}
+
+@media (min-width: 720px) {
+  main.markdown-export { padding: 2.5rem 2.25rem 5rem; }
+  h1 { font-size: 2em; }
+}

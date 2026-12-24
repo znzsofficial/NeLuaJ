@@ -10,7 +10,7 @@
 2. **迁移 IDE 自身。** 先把宿主服务从具体 Application 类拆出，迁移启动、工程管理、Sora 的 Lua 回调与表、布局、任务、Java 桥和设置。IDE 自身与用户工程分别创建状态和模块缓存。把当前 RunActivity 的快照、错误回传和页面管理复用在非导出的内部试运行入口，保留外部 Runner 做开发对照。
 3. **迁移 Builder。** 将旧工程配置读取、编译器和旧底包交接从新发行变体移出。新主线复用手机编译、独立 Runtime 模板、资源合并与签名验证。对新 APK 检查旧 VM 类、旧编译器和旧底包均未混入。
 4. **旧工程入口。** 新版可浏览、备份并只读检查旧源码，列出旧语法、Java 绑定、插件、动态加载和宿主 API 差异。迁移写入副本，保留原件。只有旧字节码时指向旧版工具链。禁止运行失败后自动换引擎重跑。
-5. **验证后切换。** 用两仓干净检出验证旧版可重建、新版可脱离旧核心启动和打包。先评估升级与并存策略，同包名覆盖前备份工程、设置和用户签名材料。旧 APK 归档不能代替数据迁移，也不能保证原地降级。旧版是否单独更换包名或再次打包待决定。
+5. **验证后切换。** 用两仓干净检出验证旧版可重建、新版可脱离旧核心启动和打包。先评估升级与并存策略，同包名覆盖前备份工程、设置和用户签名材料。旧 APK 归档不能代替数据迁移，也不能保证原地降级。旧版保持封存，新版应用身份另行确定。逐项替换条件见[旧实现退出清单](12-ide-tools.md#旧实现退出清单)。
 
 **信任边界。** 内置运行建议使用独立进程处理崩溃和退出。Android 的[进程配置](https://developer.android.com/guide/topics/manifest/activity-element#proc)与[应用沙箱](https://source.android.com/docs/security/app-sandbox)是两层机制。同包私有进程仍可访问本应用数据。只显式运行可信工程，不自动执行导入的代码，不把签名材料交给脚本。需要独立应用身份时可走导出安装或保留外部隔离工具。
 
@@ -28,7 +28,7 @@
 
 ## Java 互操作的首要差异
 
-以下对照描述固定上游原版。[本地内核](../../runtime-core/README.md) 已修复整数重载截断、补齐加载器快照和按 Class 身份解析。IDE 和候选 VM 共用固定与可变参数数量检查及已知整数的匹配成本。IDE 只调整签名提示顺序。实际转换与重载选择由运行时决定。已验证页面代理的外部 void 事件和状态内同步返回，旧插件和显式签名仍待验证。
+以下对照描述固定上游原版。[本地内核](../../runtime/core/README.md) 已修复整数重载截断、补齐加载器快照和按 Class 身份解析。IDE 和候选 VM 共用固定与可变参数数量检查及已知整数的匹配成本。IDE 只调整签名提示顺序。实际转换与重载选择由运行时决定。已验证页面代理的外部 void 事件和状态内同步返回，旧插件和显式签名仍待验证。
 
 建议把候选定位为可替换的编译执行后端。先复用其反射、重载和参数转换，宿主掌握类解析、对象寿命、回调调度与兼容策略。仅在下列对照失败且不能通过公开入口修正时，再估算维护上游补丁的成本。
 
@@ -36,8 +36,8 @@
 
 | 对照顺序 | 源码差异与要验证的行为 |
 | --- | --- |
-| 1. 接收者 | 本体 [JseBridgeTest](../../app/src/test/java/org/luaj/lib/jse/JseBridgeTest.java) 的 `javaMembersRequireDotCalls` 要求点调用成功、冒号调用失败。上游 [JavaApiContractTest](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/test/java/org/luajvm/test/JavaApiContractTest.java#L337) 用冒号，[JavaMethod](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/main/java/org/luajvm/bind/JavaMethod.java) 评分跳过首参。用同一个 StringBuilder 分别测点、冒号、取出方法再调用。优先在 Java 包装层处理绑定，不能全局替换源码中的点号。 |
-| 2. 加载器 | 本体 [LuajavaLib](../../app/src/main/java/org/luaj/lib/jse/LuajavaLib.java) 发布加载器快照和代次。候选 `import` 经过 `bindClassForName`，可遍历加载器，失败回退到 `require`，只按短名写全局。`bindClass` 和 `newInstance` 默认走 `Class.forName`，包查找另有缓存。[JavaClass.forName](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/main/java/org/luajvm/bind/JavaClass.java#L107) 在同一 Globals 内按类名缓存，键不含加载器。用两个加载器的同名类切换顺序并复测所有入口、别名及旧对象身份。首次原型固定每个状态的加载器集合，未验证热切换前不开放旧工程。 |
+| 1. 接收者 | 本体 [JseBridgeTest](../../legacy/app/src/test/java/org/luaj/lib/jse/JseBridgeTest.java) 的 `javaMembersRequireDotCalls` 要求点调用成功、冒号调用失败。上游 [JavaApiContractTest](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/test/java/org/luajvm/test/JavaApiContractTest.java#L337) 用冒号，[JavaMethod](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/main/java/org/luajvm/bind/JavaMethod.java) 评分跳过首参。用同一个 StringBuilder 分别测点、冒号、取出方法再调用。优先在 Java 包装层处理绑定，不能全局替换源码中的点号。 |
+| 2. 加载器 | 本体 [LuajavaLib](../../legacy/app/src/main/java/org/luaj/lib/jse/LuajavaLib.java) 发布加载器快照和代次。候选 `import` 经过 `bindClassForName`，可遍历加载器，失败回退到 `require`，只按短名写全局。`bindClass` 和 `newInstance` 默认走 `Class.forName`，包查找另有缓存。[JavaClass.forName](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/main/java/org/luajvm/bind/JavaClass.java#L107) 在同一 Globals 内按类名缓存，键不含加载器。用两个加载器的同名类切换顺序并复测所有入口、别名及旧对象身份。首次原型固定每个状态的加载器集合，未验证热切换前不开放旧工程。 |
 | 3. 参数与返回 | 对照 [MemberSupport](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/main/java/org/luajvm/bind/MemberSupport.java) 和 [Coercion](https://github.com/zhihulite/luajvm/blob/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d/luajvm-core/src/main/java/org/luajvm/bind/Coercion.java)，记录实际命中的 Java 签名与结果。覆盖超出 int 的 long、nil 与接口、数组与可变参数、Kotlin object 和 companion。候选 JavaLib 的注册表没有本体的 `luajava.method`、`constructor` 和 `iterate`，显式签名不能降级成自动评分。 |
 | 4. 回调与插件 | 先用接口代理验证同步布尔返回、异常、迟到回调和注销，再评估类重写。仅跨边界传宿主拥有的数据和可失效的对象句柄。直接引用 `org.luaj.*` 的插件无法仅靠 `org.luajvm.*` 满足二进制链接，保留旧引擎入口，另测不依赖引擎类型的普通 Java 插件。 |
 
@@ -53,7 +53,7 @@
 ## B 阶段 · 决定是否投入迁移
 
 - **语义**　对比整数溢出与位运算、浮点、字符串、nil、多返回、闭包、元方法、协程和错误栈。标准模式以目标 Lua 版本为准，兼容模式以现有工程行为为准。差异分类为缺陷、规范差异、未支持或待确认。
-- **宿主**　以 [JseBridgeTest](../../app/src/test/java/org/luaj/lib/jse/JseBridgeTest.java) 为起点，选一个 Java 重载、一组同名动态类、一次 UI 回调与一次销毁后迟到的回调。核对线程、异常、对象身份和释放。盘点直接引用 org.luaj 的 Java 插件，源码兼容与二进制链接分别评估。
+- **宿主**　以 [JseBridgeTest](../../legacy/app/src/test/java/org/luaj/lib/jse/JseBridgeTest.java) 为起点，选一个 Java 重载、一组同名动态类、一次 UI 回调与一次销毁后迟到的回调。核对线程、异常、对象身份和释放。盘点直接引用 org.luaj 的 Java 插件，源码兼容与二进制链接分别评估。
 - **性能**　同一设备、构建类型、脚本、预热和输入下，对比初始化、编译加载、运行、Java 往返、峰值内存、线程数和包体。记录样本数、中位数、波动和异常值。提前约定可接受的资源预算，不能用桌面成绩替代设备数据。
 - **维护**　统计必须修改的上游文件、补丁用途和升级时需重复的操作。核实编译器、字节码、线程 SPI 和桥接层能否独立测试。用已有可用设备完成取样，无需恢复 API 26 任务。
 
@@ -70,4 +70,4 @@
 
 `utils/CompileUtil.kt` 使用 JsePlatform、Prototype、DumpState 和 TRY_LOOP_TRANSFER_ABI。新旧字节码不能假定互通。构建前核对引擎标识、格式版本、模块依赖和底包能力。未知格式或缺能力时明确失败，保留工程原件。
 
-按[底包清单](../RUNTIME_INVENTORY.md)分别验证 IDE 和可选 Standard 的导出、回执、证书、DEX、独立启动与旧工程重建。试验工程在启动前选定同一引擎，禁止跨引擎传递函数或表。出现异常后禁止自动切换重跑，以免重复网络请求或文件写入。回退依赖保留的源码、旧配置和旧底包，仅有新字节码时无法承诺逆转换。
+按[底包清单](../legacy/RUNTIME_INVENTORY.md)分别验证 IDE 和可选 Standard 的导出、回执、证书、DEX、独立启动与旧工程重建。试验工程在启动前选定同一引擎，禁止跨引擎传递函数或表。出现异常后禁止自动切换重跑，以免重复网络请求或文件写入。回退依赖保留的源码、旧配置和旧底包，仅有新字节码时无法承诺逆转换。

@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission android:name="com.nekolaska.nelua.runner.RUN" android:protectionLevel="signature"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:name="com.nekolaska.ui.LuaApplication" android:label="NeLua Runner"
+        android:allowBackup="false" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="com.nekolaska.runner.RunActivity" android:exported="true"
+            android:permission="com.nekolaska.nelua.runner.RUN"
+            android:configChanges="screenSize|orientation|keyboardHidden">
+            <meta-data android:name="com.nekolaska.nelua.CONTRACT" android:value="nelua-2"/>
+            <meta-data android:name="com.nekolaska.nelua.NATIVE_INPUT" android:value="true"/>
+        </activity>
+        <activity android:name="com.nekolaska.ui.ProjectPageActivity" android:exported="false"/>
+    </application>
+</manifest>

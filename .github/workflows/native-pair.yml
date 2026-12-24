@@ -1,0 +1,48 @@
+name: Historical Builder comparison (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      builder_sha:
+        description: Full commit SHA in znzsofficial/NeLuaJ-Builder
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      IDE_SHA: ${{ github.sha }}
+      BUILDER_SHA: ${{ inputs.builder_sha }}
+    steps:
+      - name: Require full commit IDs
+        shell: bash
+        run: |
+          if ! [[ "$IDE_SHA" =~ ^[0-9a-fA-F]{40}$ && "$BUILDER_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+            echo "::error::Use a full 40-character hexadecimal commit SHA for the companion repository."
+            exit 1
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ env.IDE_SHA }}
+          path: ide
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: znzsofficial/NeLuaJ-Builder
+          ref: ${{ env.BUILDER_SHA }}
+          path: builder
+          persist-credentials: false
+      - name: Verify both revisions and pairing support
+        shell: bash
+        run: |
+          [[ $(git -C ide rev-parse HEAD) == "${IDE_SHA,,}" ]] || { echo "::error::IDE SHA mismatch"; exit 1; }
+          [[ $(git -C builder rev-parse HEAD) == "${BUILDER_SHA,,}" ]] || { echo "::error::Builder SHA mismatch"; exit 1; }
+          [[ -f ide/.github/actions/native-pair/action.yml && -f builder/native-builder/build.gradle.kts ]] || {
+            echo "::error::Choose revisions containing the native pair action and standalone Builder."
+            exit 1
+          }
+      - uses: ./ide/.github/actions/native-pair

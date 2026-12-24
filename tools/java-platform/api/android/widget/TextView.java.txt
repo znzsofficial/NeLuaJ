@@ -1,0 +1,27 @@
+package android.widget;
+
+public class TextView extends android.view.View {
+    public TextView(android.content.Context context) { super(context); }
+    public native CharSequence getText();
+    public final native void setText(CharSequence text);
+    public final native void setText(int id);
+    public native void setTextColor(int color);
+    public native void setTextSize(float size);
+    public native void setTextSize(int unit, float size);
+    public native float getTextSize();
+    public final native int getCurrentTextColor();
+    public native void setGravity(int gravity);
+    public native int getGravity();
+    public final native void setHint(CharSequence hint);
+    public final native void setHint(int id);
+    public native CharSequence getHint();
+    public final native void setHintTextColor(int color);
+    public native void setInputType(int type);
+    public native void setSingleLine();
+    public native void setSingleLine(boolean single);
+    public native void setMaxLines(int lines);
+    public native int length();
+    public final native void append(CharSequence text);
+    public native void addTextChangedListener(android.text.TextWatcher watcher);
+    public native void removeTextChangedListener(android.text.TextWatcher watcher);
+}

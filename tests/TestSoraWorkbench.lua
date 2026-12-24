@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local Session = require "mods.editor.EditorSession"
 local Adapter = require "mods.editor.EditorAdapter"

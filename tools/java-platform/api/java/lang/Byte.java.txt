@@ -1,0 +1,13 @@
+package java.lang;
+
+public final class Byte extends Number implements Comparable<Byte>, java.io.Serializable {
+    public Byte(byte value) {}
+    public static native Byte valueOf(byte value);
+    public static native String toString(byte value);
+    public native int compareTo(Byte value);
+    public static native byte parseByte(String text);
+    public native int intValue();
+    public native long longValue();
+    public native float floatValue();
+    public native double doubleValue();
+}

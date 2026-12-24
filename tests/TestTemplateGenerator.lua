@@ -1,5 +1,7 @@
-local assets = ASSETS or "app/src/main/assets/"
-package.path = assets .. "?.lua;" .. package.path
+local assets = ASSETS or "legacy/app/src/main/assets/"
+-- Mirror the two asset roots merged by the Android IDE build.
+local shared = assets .. "../../../../ide/content/src/main/assets/"
+package.path = assets .. "?.lua;" .. shared .. "?.lua;" .. package.path
 local Generator = require "mods.project.templates.Generator"
 local Registry = require "mods.project.templates.Registry"
 local Renderer = require "mods.project.templates.Renderer"
@@ -278,19 +280,22 @@ do
   local disk = memory()
   local bundled = Generator.new({ fs = disk, readAsset = FileWriter.readAsset })
   local config = options({ templateId = modern.id })
+  disk.validateConfig = function() error("invalid manifest") end
+  local invalid = bundled.generate(config)
+  errorAt(invalid, "render")
+  assert(invalid.file == "nelua.json" and not next(disk.targets))
+  disk.validateConfig = function(text) assert(text:find("com.example.demo", 1, true)) end
   local actual = bundled.generate(config)
-  assert(actual.ok and #actual.files == 5 and actual.permissions[1] == "INTERNET")
+  assert(actual.ok and #actual.files == 4 and actual.permissions[1] == "INTERNET")
   local project = disk.targets[actual.projectPath]
-  local info = assert(load(project["init.lua"]))()
-  assert(info.app_name == config.appName and info.package_name == config.packageName)
-  assert(info.ver_code == "1" and info.ver_name == "1.0")
+  assert(project["init.lua"] == nil, "NeLua has a single source of project metadata")
   local json = project["nelua.json"]
   assert(json:find([=[\"quote\" {{literal}}]=], 1, true))
   assert(json:find('"packageName": "com.example.demo"', 1, true))
   assert(json:find('"versionCode": 1', 1, true) and json:find('"versionName": "1.0"', 1, true))
   local main = project["main.lua"]
   local layout = assert(project["res/layout/main.lua"])
-  assert(main:find("--!nelua", 1, true) == 1 and layout:find("--!nelua", 1, true) == 1)
+  assert(not main:find("--!nelua", 1, true) and not layout:find("--!nelua", 1, true))
   local spec = assert(load(layout, "res/layout/main.lua", "t", {}))()
   assert(spec[1] == "Column" and spec.id == "page" and spec[2].text == config.appName)
   assert(spec[3][1] == "Text" and spec[3].text == "0" and spec[4][1] == "Button")

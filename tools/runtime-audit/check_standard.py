@@ -18,7 +18,7 @@ SUFFIX_LIST = 'assets/PublicSuffixDatabase.list'
 
 
 def output(variant):
-    folder = Path(__file__).resolve().parents[2] / 'app/build/outputs/apk' / variant
+    folder = Path(__file__).resolve().parents[2] / 'legacy/app/build/outputs/apk' / variant
     metadata = json.loads((folder / 'output-metadata.json').read_text(encoding='utf-8'))
     apk, = metadata['elements']
     return folder / apk['outputFile']

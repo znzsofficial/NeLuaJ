@@ -1,0 +1,63 @@
+<resources>
+    <string name="nelua_settings_tab_app">App</string>
+    <string name="nelua_settings_tab_runtime">Runtime</string>
+    <string name="nelua_settings_tab_permissions">Permissions</string>
+    <string name="nelua_settings_sdk">Android compatibility</string>
+    <string name="nelua_settings_min_sdk">Minimum SDK</string>
+    <string name="nelua_settings_target_sdk">Target SDK</string>
+    <string name="nelua_settings_sdk_note">Minimum SDK must be at least 26 and no higher than the target. Target SDK supports 34–36.</string>
+    <string name="nelua_settings_orientation">Screen orientation</string>
+    <string name="nelua_settings_system">System</string>
+    <string name="nelua_settings_portrait">Portrait</string>
+    <string name="nelua_settings_landscape">Landscape</string>
+    <string name="nelua_settings_edge">Request edge-to-edge display</string>
+    <string name="nelua_settings_edge_note">The effective behavior also depends on the system and target SDK.</string>
+    <string name="nelua_settings_filter">Filter permissions</string>
+    <string name="nelua_settings_selected">Show selected only (%1$d)</string>
+    <string name="nelua_settings_normal">Normal permissions</string>
+    <string name="nelua_settings_dangerous">Runtime permissions</string>
+    <string name="nelua_settings_no_permissions">No matching permissions</string>
+    <string name="nelua_settings_identity">App details</string>
+    <string name="nelua_settings_page">Page and Java access</string>
+    <string name="nelua_settings_lite" translatable="false">Lite</string>
+    <string name="nelua_settings_androidx" translatable="false">AndroidX</string>
+    <string name="nelua_settings_material" translatable="false">Material</string>
+    <string name="nelua_settings_sync">Native page (Allow Java)</string>
+    <string name="nelua_settings_plain">Coroutine page (No Java)</string>
+    <string name="nelua_settings_entry_native">Main-thread pages use top-level code or return a synchronous function. The entry cannot suspend. Async click handlers can use await.</string>
+    <string name="nelua_settings_entry_task">Default coroutine pages require main.lua and child pages to return an entry function.</string>
+    <string name="nelua_settings_modules_vm">An empty jvmModules array selects the Lua VM only.</string>
+    <string name="nelua_settings_tab_links">Routes</string>
+    <string name="nelua_settings_compile">Lua compilation</string>
+    <string name="nelua_settings_auto">Automatic</string>
+    <string name="nelua_settings_vm">Lua VM only</string>
+    <string name="nelua_settings_explicit">Select JVM modules</string>
+    <string name="nelua_settings_modules_auto">Compile eligible modules automatically and run the rest in the Lua VM.</string>
+    <string name="nelua_settings_modules_explicit">Enter up to 16 project paths, one per line. Choose automatic or VM only before switching to native pages.</string>
+    <string name="nelua_settings_paths">Module paths (e.g. lib/math.lua)</string>
+    <string name="nelua_settings_need_module">Enter at least one module path</string>
+    <string name="nelua_settings_pages">Child pages</string>
+    <string name="nelua_settings_module">Module name (e.g. pages.detail)</string>
+    <string name="nelua_settings_endpoints">Endpoints</string>
+    <string name="nelua_settings_https">HTTPS URL</string>
+    <string name="nelua_settings_add">Add</string>
+    <string name="nelua_settings_remove">Remove</string>
+    <string name="nelua_settings_key">Name</string>
+    <string name="nelua_settings_unique">Enter a unique name</string>
+    <string name="nelua_settings_runtime">App runtime</string>
+    <string name="nelua_settings_runtime_note">Lite uses platform widgets. AndroidX adds AppCompat and RecyclerView. Material also includes components such as MaterialButton. This selection does not enable Java calls.</string>
+    <string name="nelua_settings_trust">Coroutine page (Allow Java)</string>
+    <string name="nelua_settings_trust_note">Enable only for trusted code. Scripts can import Java classes and call Android APIs with the permissions of the running app.</string>
+    <string name="nelua_settings_icon">Icon path (optional)</string>
+    <string name="nelua_settings_permissions">Internet is included. Test runtime permissions in the exported app. Precise location also selects approximate location.</string>
+    <string name="nelua_settings_apply_short">Apply</string>
+    <string name="nelua_settings_back">Back to source</string>
+    <string name="nelua_settings_title">Project settings</string>
+    <string name="nelua_settings_name">App name</string>
+    <string name="nelua_settings_package">Package name</string>
+    <string name="nelua_settings_version">Version name</string>
+    <string name="nelua_settings_code">Version code</string>
+    <string name="nelua_settings_apply">Apply to editor</string>
+    <string name="nelua_settings_note">Apply edits the draft. Save in the editor.</string>
+    <string name="nelua_settings_source">Cancel and view JSON</string>
+</resources>

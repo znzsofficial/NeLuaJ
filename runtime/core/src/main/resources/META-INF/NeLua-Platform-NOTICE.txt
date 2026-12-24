@@ -1,0 +1,46 @@
+NeLua platform notices
+
+These notices cover the bundled NeLua components, not application-specific
+dependencies. Only the entries applicable to the selected distribution apply.
+See META-INF/NeLua-Apache-2.0.txt for the Apache License, Version 2.0.
+
+All NeLua Android Runtime profiles and the NeLua IDE
+
+NeLuaJ+ (Apache License 2.0)
+Copyright 2023-2025 NekoLaska
+https://github.com/znzsofficial/NeLuaJ
+
+luajvm (MIT), modified for NeLua, including Android adaptation and host integration
+Copyright (c) 2026 zhihulite
+https://github.com/zhihulite/luajvm/tree/5ab07663c5cec6866caf2f7fb2b5e101cd008a7d
+See META-INF/LICENSE-luajvm.txt.
+
+Lua 5.5.1
+Copyright (C) 1994-2026 Lua.org, PUC-Rio.
+https://github.com/lua/lua/blob/7579fc9d/lua.h
+See META-INF/LICENSE-lua.txt.
+
+AndroidX and Material Runtime profiles and the NeLua IDE only
+
+AndroidX (Apache License 2.0), including Activity 1.13.0, AppCompat 1.8.0,
+Core 1.19.1, Lifecycle Runtime 2.11.1 and RecyclerView 1.4.0.
+The Android Open Source Project
+https://android.googlesource.com/platform/frameworks/support/
+https://github.com/androidx/androidx/blob/androidx-main/LICENSE.txt
+
+Kotlin Standard Library 2.5.0 (Apache License 2.0)
+JetBrains s.r.o. and Kotlin contributors
+https://github.com/JetBrains/kotlin/tree/v2.5.0/libraries/stdlib
+
+kotlinx.coroutines 1.9.0, core and Android (Apache License 2.0)
+Copyright 2000-2020 JetBrains s.r.o. and Kotlin Programming Language contributors.
+https://github.com/Kotlin/kotlinx.coroutines/tree/1.9.0
+
+Material Runtime profile and the NeLua IDE only
+
+Material Components for Android 1.14.0 (Apache License 2.0)
+https://github.com/material-components/material-components-android/tree/1.14.0
+
+The Lite Runtime template does not bundle the optional support libraries above.
+Sora is an IDE component. Its notices are in assets/Sora-NOTICE.txt and
+assets/Sora-LICENSE.txt in the NeLua IDE. No Runtime template includes Sora.

@@ -1,0 +1,8 @@
+{
+  "appName": "ProbeL5",
+  "packageName": "com.example.probel5",
+  "runtime": "lite",
+  "trustedJava": true,
+  "experimentalSyncUi": true,
+  "jvmModules": []
+}

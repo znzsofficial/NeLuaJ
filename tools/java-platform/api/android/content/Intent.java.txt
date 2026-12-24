@@ -1,0 +1,46 @@
+package android.content;
+
+public class Intent implements Cloneable, android.os.Parcelable {
+    public static final String ACTION_VIEW = "android.intent.action.VIEW";
+    public static final String ACTION_SEND = "android.intent.action.SEND";
+    public static final String EXTRA_TEXT = "android.intent.extra.TEXT";
+    public static final int FLAG_ACTIVITY_NEW_TASK = 0x10000000;
+    public Intent() {}
+    public Intent(String action) {}
+    public Intent(String action, android.net.Uri uri) {}
+    public Intent(Context context, Class<?> type) {}
+    public Intent(Intent source) {}
+    public native Intent setClass(Context context, Class<?> type);
+    public native Intent setAction(String action);
+    public native String getAction();
+    public native Intent setData(android.net.Uri data);
+    public native android.net.Uri getData();
+    public native Intent setType(String type);
+    public native Intent setPackage(String packageName);
+    public native Intent addFlags(int flags);
+    public native Intent setFlags(int flags);
+    public native int getFlags();
+    public native boolean hasExtra(String key);
+    public native android.os.Bundle getExtras();
+    public native Intent putExtra(String key, String value);
+    public native Intent putExtra(String key, CharSequence value);
+    public native Intent putExtra(String key, int value);
+    public native Intent putExtra(String key, long value);
+    public native Intent putExtra(String key, boolean value);
+    public native Intent putExtra(String key, float value);
+    public native Intent putExtra(String key, double value);
+    public native Intent putExtra(String key, android.os.Bundle value);
+    public native Intent putExtra(String key, android.os.Parcelable value);
+    public native Intent putExtra(String key, byte value);
+    public native Intent putExtra(String key, short value);
+    public native Intent putExtra(String key, char value);
+    public native Intent putExtra(String key, java.io.Serializable value);
+    public native String getStringExtra(String key);
+    public native int getIntExtra(String key, int fallback);
+    public native long getLongExtra(String key, long fallback);
+    public native boolean getBooleanExtra(String key, boolean fallback);
+    public native float getFloatExtra(String key, float fallback);
+    public native double getDoubleExtra(String key, double fallback);
+    public native int describeContents();
+    public native void writeToParcel(android.os.Parcel dest, int flags);
+}

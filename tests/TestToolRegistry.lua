@@ -1,5 +1,5 @@
 -- Real registry/schema/executor modules; no Android or network access required.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local registry = require("mods.agent.ToolRegistry")
 local schemas = assert(loadfile(assets .. "mods/agent/ToolSchemas.lua"))()

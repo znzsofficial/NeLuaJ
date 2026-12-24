@@ -1,4 +1,4 @@
-local modules = (ASSETS or "app/src/main/assets/") .. "templates/shared/modules/"
+local modules = (ASSETS or "legacy/app/src/main/assets/") .. "templates/shared/modules/"
 local oldOf, oldNulls = _G.arrayOf, _G.arrayOfNulls
 local bindings = {}
 local env = setmetatable({ luajava = { bindClass = function(name)

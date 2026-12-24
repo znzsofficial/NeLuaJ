@@ -1,0 +1,9 @@
+package android.net;
+
+public abstract class Uri implements Comparable<Uri>, android.os.Parcelable {
+    private Uri() {}
+    public static native Uri parse(String text);
+    public abstract String getScheme();
+    public abstract String getHost();
+    public abstract String getPath();
+}

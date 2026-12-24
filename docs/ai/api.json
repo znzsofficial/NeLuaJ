@@ -1,0 +1,1466 @@
+{
+  "schemaVersion": 1,
+  "language": "NeLua",
+  "contexts": {
+    "page": "协程页。await 用于可挂起入口或 async 函数。",
+    "native": "trustedJava 和 experimentalSyncUi 均开启的主线程页面。仅在异步上下文 await，普通监听器和顶层用双参数 Task.launch 启动宿主请求或 Task.gather 组。",
+    "worker": "独立 Worker 的 Lua 状态，不持有页面或 View。"
+  },
+  "kinds": {
+    "request": "一次性冷任务。returns 指完成后的多返回值。用 await 启动；宿主请求和原生页 Task.gather 组也可用双参数 Task.launch。",
+    "sync": "在调用时执行。",
+    "launch": "立即提交并返回句柄或控制表。",
+    "constant": "只读语义的值。",
+    "widget": "ui.inflate 返回的本页控件对象方法，示例中的 views 是返回表，widget 是局部变量。使用点号调用。",
+    "resource": "页面只读资源索引。key 为资源名，可用点号或方括号访问。",
+    "hook": "原生页面的生命周期、返回和选项菜单回调，由宿主同步调用。"
+  },
+  "sources": {
+    "task": "runtime/host/src/main/java/com/nekolaska/host/LuaAsync.java",
+    "page": "runtime/host/src/main/java/com/nekolaska/host/PageTasks.java",
+    "background": "runtime/host/src/main/java/com/nekolaska/host/BackgroundTasks.java",
+    "json": "runtime/host/src/main/java/com/nekolaska/host/LuaJson.java",
+    "ui": "runtime/host/src/android/java/com/nekolaska/ui/LuaUi.java",
+    "screen": "runtime/host/src/android/java/com/nekolaska/ui/PageController.java",
+    "environment": "runtime/host/src/android/java/com/nekolaska/ui/PageEnvironment.java",
+    "window": "runtime/host/src/android/java/com/nekolaska/ui/PageWindow.java",
+    "storage": "runtime/host/src/android/java/com/nekolaska/ui/LuaHost.java",
+    "widget": "runtime/host/src/main/java/com/nekolaska/ui/WidgetHandles.java",
+    "res": "runtime/host/src/main/java/com/nekolaska/ui/LuaResources.java",
+    "owner": "runtime/host/src/main/java/com/nekolaska/host/OwnerLuaPage.java"
+  },
+  "apis": [
+    {
+      "id": "screen.show",
+      "signature": "screen.show(layout, title, showToolbar)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "views 和原生工具栏，隐藏工具栏时第二项为 nil。标题与开关可省略。",
+      "errors": "每页只安装一次。不可同时用 loadlayout 再安装页面。",
+      "source": "environment",
+      "symbol": "\"show\"",
+      "example": "local views, bar = screen.show(require(\"res.layout.main\"), \"计数器\", true)"
+    },
+    {
+      "id": "screen.show#options",
+      "signature": "screen.show(options)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "按 ID 索引的 views 和原生工具栏或 nil。layout 必填，title 默认当前标题，toolbar 默认 true，back 默认子页开启。",
+      "errors": "使用选项表时请提供布局，不要再传位置参数。",
+      "source": "environment",
+      "symbol": "\"show\"",
+      "example": "local views, bar = screen.show {layout=require(\"res.layout.main\"), title=\"首页\", toolbar=true, back=false}"
+    },
+    {
+      "id": "screen.title",
+      "signature": "screen.title(text)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "无。同步更新工具栏与 Activity 标题。",
+      "errors": "请传入标题字符串。",
+      "source": "environment",
+      "symbol": "\"title\"",
+      "example": "screen.title(\"已完成\")"
+    },
+    {
+      "id": "screen.toolbar",
+      "signature": "screen.toolbar()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "当前原生工具栏对象，隐藏时为 nil。",
+      "errors": "仅限当前活动的可信同步页面，参数数量不匹配会报错。",
+      "source": "environment",
+      "symbol": "\"toolbar\"",
+      "example": "local toolbar = screen.toolbar()"
+    },
+    {
+      "id": "theme.color",
+      "signature": "theme.color(role)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "当前主题的 ARGB 整数颜色。",
+      "errors": "未知颜色角色会报错。",
+      "source": "environment",
+      "symbol": "\"color\"",
+      "example": "local accent = theme.color(\"primary\")"
+    },
+    {
+      "id": "theme.isDark",
+      "signature": "theme.isDark()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "当前页是否使用深色主题，返回布尔值。",
+      "errors": "仅限当前活动的可信同步页面，参数数量不匹配会报错。",
+      "source": "environment",
+      "symbol": "\"isDark\"",
+      "example": "local dark = theme.isDark()"
+    },
+    {
+      "id": "window.width",
+      "signature": "window.width()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "当前窗口宽度，单位 px。",
+      "errors": "仅限当前活动的可信同步页面，参数数量不匹配会报错。",
+      "source": "window",
+      "symbol": "\"width\"",
+      "example": "local width = window.width()"
+    },
+    {
+      "id": "window.height",
+      "signature": "window.height()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "当前窗口高度，单位 px。",
+      "errors": "仅限当前活动的可信同步页面，参数数量不匹配会报错。",
+      "source": "window",
+      "symbol": "\"height\"",
+      "example": "local height = window.height()"
+    },
+    {
+      "id": "window.insets",
+      "signature": "window.insets()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "表中 left、top、right、bottom 是系统栏与挖孔逐边取大的遮挡像素。ime 为键盘底部遮挡像素，imeVisible 为是否可见。",
+      "errors": "仅限当前活动的可信同步页面，参数数量不匹配会报错。",
+      "source": "window",
+      "symbol": "\"insets\"",
+      "example": "local insets = window.insets()"
+    },
+    {
+      "id": "window.edgeToEdge",
+      "signature": "window.edgeToEdge(enabled)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "无。控制内容是否延伸到系统栏下方。",
+      "errors": "enabled 必须是布尔值。",
+      "source": "window",
+      "symbol": "\"edgeToEdge\"",
+      "example": "window.edgeToEdge(true)"
+    },
+    {
+      "id": "window.applyInsets",
+      "signature": "window.applyInsets(view, options)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "无。为原生 View 处理安全内边距。options 可省略，left、top、right、bottom、ime 均默认 true，再次设置会替换规则。",
+      "errors": "请传当前页原生 View。选项仅支持指定的布尔字段。",
+      "source": "window",
+      "symbol": "\"applyInsets\"",
+      "example": "window.applyInsets(views.page, {top=false, ime=true})"
+    },
+    {
+      "id": "window.keepScreenOn",
+      "signature": "window.keepScreenOn(enabled)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "无。控制当前窗口是否保持屏幕常亮。",
+      "errors": "enabled 必须是布尔值。",
+      "source": "window",
+      "symbol": "\"keepScreenOn\"",
+      "example": "window.keepScreenOn(true)"
+    },
+    {
+      "id": "window.lightStatusBar",
+      "signature": "window.lightStatusBar(enabled)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "无。传 true 为浅色背景显示深色状态栏图标。",
+      "errors": "enabled 必须是布尔值。",
+      "source": "window",
+      "symbol": "\"lightStatusBar\"",
+      "example": "window.lightStatusBar(not theme.isDark())"
+    },
+    {
+      "id": "Task.request",
+      "signature": "Task.request(key, ...)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "请求结果，worker 返回标量",
+      "errors": "宿主键必须可用，worker 传模块名和最多 15 个标量",
+      "source": "task",
+      "symbol": "\"request\"",
+      "example": "local n = await Task.request(\"worker\", \"jobs.add\", 41)"
+    },
+    {
+      "id": "Task.all",
+      "signature": "Task.all(request, ...)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "按输入顺序分别返回每项首值",
+      "errors": "仅 1 到 16 个独立请求，丢弃各项的第二返回值，不接收 async 任务",
+      "source": "task",
+      "symbol": "\"all\"",
+      "example": "local a, b = await Task.all(store.get(\"a\"), store.get(\"b\"))"
+    },
+    {
+      "id": "Task.gather",
+      "signature": "Task.gather(task, ...)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "request",
+      "thread": "可信原生页显式 async 事件及其调用链可 await，也可用 Task.launch(group, callback)。按输入顺序启动，Lua 在主线程串行执行，等待可重叠。父任务等待组不占请求执行槽。",
+      "returns": "按输入顺序每项返回一张表，索引 1 到 n，字段 n 记录实际返回数，含尾部 nil，零返回时 n 为 0。nil, reason 是正常回复。",
+      "errors": "仅接收 1 到 16 个不同且未消费的 Lua async 函数任务，全部校验通过后接管。拒绝直接请求和组，子函数可 await 另一组。Task.timeout 可限制整组或单个宿主请求。每页活跃事件、请求回调和子任务合计上限 32，容量不足报错。首错取消未完成的兄弟任务，再向等待者或回调报告失败。取消向子任务传播，不进 catch，清理先子后父。",
+      "source": "task",
+      "symbol": "\"gather\"",
+      "example": "button.onClick = async function(v) try local a, b = await Task.timeout(500, Task.gather(loadTitle(), loadCount())) print(a.n, b.n) catch(e) if type(e) == \"table\" and e.kind == \"Timeout\" then print(\"超时\") else print(e) end end end"
+    },
+    {
+      "id": "Task.delay",
+      "signature": "Task.delay(ms)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "无返回值",
+      "errors": "非负毫秒，0 让出执行权",
+      "source": "task",
+      "symbol": "\"delay\"",
+      "example": "await Task.delay(20)"
+    },
+    {
+      "id": "Task.timeout",
+      "signature": "Task.timeout(ms, request)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。原生页 Task.gather 组从 await 或调用 Task.launch 起计时，含暂停时间，不抢占 Lua，暂停时等恢复后再向 Lua 交付。",
+      "returns": "保留原宿主请求、Task.all 请求组或原生页 Task.gather 组的结果形状",
+      "errors": "正毫秒，不能重复设置，await 超时抛错。Task.gather 组须未消费且未计时，包装后原组失效。组超时先清理子任务，再在 await 处抛错，catch(e) 中 e.kind == \"Timeout\"；双参数启动则回调 nil, \"Task group timed out\"。",
+      "source": "task",
+      "symbol": "\"timeout\"",
+      "example": "local v = await Task.timeout(500, store.get(\"n\"))"
+    },
+    {
+      "id": "Task.ensureActive",
+      "signature": "Task.ensureActive()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面执行线程，原生页为 Android 主线程。",
+      "returns": "无返回值",
+      "errors": "已取消时中止执行，不进入 catch",
+      "source": "task",
+      "symbol": "\"ensureActive\"",
+      "example": "Task.ensureActive()"
+    },
+    {
+      "id": "Task.launch#task",
+      "signature": "Task.launch(task)",
+      "contexts": [
+        "page"
+      ],
+      "kind": "launch",
+      "thread": "协程页执行线程。",
+      "returns": "任务句柄",
+      "errors": "仅协程页可单参数启动",
+      "source": "page",
+      "symbol": "\"launch\"",
+      "example": "local h = Task.launch(Task.delay(50))"
+    },
+    {
+      "id": "Task.launch#callback",
+      "signature": "Task.launch(request, callback)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "launch",
+      "thread": "页面执行线程。原生页 Task.gather 组在下一轮主线程调度启动，暂停时等恢复后交付。callback 必须同步。",
+      "returns": "立即返回任务句柄。宿主请求回调保留原返回值。仅原生页可传 Task.gather 组，成功时按输入顺序每项传一张含 n 的结果表，回调前句柄失活。",
+      "errors": "组失败回调 nil, message，message 是字符串，整组超时为 Task group timed out。取消不回调。",
+      "source": "page",
+      "symbol": "\"launch\"",
+      "example": "local h = Task.launch(Task.gather(loadTitle(), loadCount()), function(a, b) if a == nil then print(b) else print(a.n, b.n) end end)"
+    },
+    {
+      "id": "Task.background",
+      "signature": "Task.background(work, callback)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "launch",
+      "thread": "独立 Lua 状态在后台计算，回调返回原页面线程。",
+      "returns": "任务句柄",
+      "errors": "提交时快照，禁止捕获 View 或 Java 对象，计算失败回调 nil, reason",
+      "source": "background",
+      "symbol": "\"background\"",
+      "example": "local h = Task.background(function() return 6*7 end, function(n, err) print(n, err) end)"
+    },
+    {
+      "id": "Task.compat",
+      "signature": "Task.compat(\"page\")",
+      "contexts": [
+        "page"
+      ],
+      "kind": "sync",
+      "thread": "页面执行线程，原生页为 Android 主线程。",
+      "returns": "task, xTask（页面协程适配）",
+      "errors": "仅协程页，阻塞计算请用 Task.background",
+      "source": "page",
+      "symbol": "api.set(\"compat\"",
+      "example": "local task, xTask = Task.compat(\"page\")"
+    },
+    {
+      "id": "Task.cancel",
+      "signature": "Task.cancel(handle)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面执行线程，原生页为 Android 主线程。",
+      "returns": "boolean",
+      "errors": "只接受本页句柄，已结束时返回 false。原生页组合结果就绪但未交付时仍可取消，离页自动取消，先清理子任务再清理父任务，不回调。",
+      "source": "page",
+      "symbol": "\"cancel\"",
+      "example": "local stopped = Task.cancel(h)"
+    },
+    {
+      "id": "Task.isActive",
+      "signature": "Task.isActive(handle)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面执行线程，原生页为 Android 主线程。",
+      "returns": "boolean",
+      "errors": "只接受本页句柄。原生页组合在进入回调前已失活，回调内查询返回 false。",
+      "source": "page",
+      "symbol": "\"isActive\"",
+      "example": "local active = Task.isActive(h)"
+    },
+    {
+      "id": "permission.request",
+      "signature": "permission.request(name)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true 或 false, \"denied\"",
+      "errors": "完整权限名须在工程声明，取消返回 nil, \"cancelled\"。与其他系统选择和子页共用等待位置",
+      "source": "screen",
+      "symbol": "\"permission.request\"",
+      "example": "local ok, err = await permission.request(\"android.permission.CAMERA\")"
+    },
+    {
+      "id": "file.pick",
+      "signature": "file.pick(mime)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "本页临时 content URI",
+      "errors": "取消返回 nil, \"cancelled\"。与其他系统选择和子页共用等待位置。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"file.pick\"",
+      "example": "local uri, err = await file.pick(\"text/plain\")"
+    },
+    {
+      "id": "file.read",
+      "signature": "file.read(uri)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "UTF-8 文本",
+      "errors": "仅本页选择的 URI，最大 256 KiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"file.read\"",
+      "example": "local text, err = await file.read(uri)"
+    },
+    {
+      "id": "file.save",
+      "signature": "file.save(name, text)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true",
+      "errors": "UTF-8 最大 256 KiB，取消返回 nil, \"cancelled\"。与其他系统选择和子页共用等待位置。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"file.save\"",
+      "example": "local ok, err = await file.save(\"note.txt\", \"hi\")"
+    },
+    {
+      "id": "appfile.read",
+      "signature": "appfile.read(path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "UTF-8 文本",
+      "errors": "内容须为有效 UTF-8。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.read\"",
+      "example": "local text, err = await appfile.read(\"note.txt\")"
+    },
+    {
+      "id": "appfile.write",
+      "signature": "appfile.write(path, text)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true",
+      "errors": "写入 UTF-8 文本。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.write\"",
+      "example": "local ok, err = await appfile.write(\"note.txt\", \"hi\")"
+    },
+    {
+      "id": "appfile.readBytes",
+      "signature": "appfile.readBytes(path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "二进制 Lua 字符串",
+      "errors": "不作 UTF-8 解码。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.readBytes\"",
+      "example": "local bytes, err = await appfile.readBytes(\"x.bin\")"
+    },
+    {
+      "id": "appfile.writeBytes",
+      "signature": "appfile.writeBytes(path, bytes)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true",
+      "errors": "传入二进制 Lua 字符串。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.writeBytes\"",
+      "example": "local ok, err = await appfile.writeBytes(\"x.bin\", string.char(0))"
+    },
+    {
+      "id": "appfile.exists",
+      "signature": "appfile.exists(path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "boolean",
+      "errors": "不存在返回 false。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.exists\"",
+      "example": "local found, err = await appfile.exists(\"x.bin\")"
+    },
+    {
+      "id": "appfile.list",
+      "signature": "appfile.list(path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "目录条目名称序列",
+      "errors": "空字符串表示根目录。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.list\"",
+      "example": "local names, err = await appfile.list(\"\")"
+    },
+    {
+      "id": "appfile.delete",
+      "signature": "appfile.delete(path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true",
+      "errors": "仅删除应用私有文件。限私有相对路径，单文件 1 MiB，总量 16 MiB。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"appfile.delete\"",
+      "example": "local ok, err = await appfile.delete(\"x.bin\")"
+    },
+    {
+      "id": "asset.read",
+      "signature": "asset.read(path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "UTF-8 文本",
+      "errors": "相对 assets/，最大 256 KiB。失败检查 nil, reason",
+      "source": "storage",
+      "symbol": "\"asset.read\"",
+      "example": "local text, err = await asset.read(\"data/title.txt\")"
+    },
+    {
+      "id": "page.input",
+      "signature": "page.input()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "父页传入的标量或 nil",
+      "errors": "无参数，不传 Table。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"page.input\"",
+      "example": "local value = await page.input()"
+    },
+    {
+      "id": "page.restored",
+      "signature": "page.restored()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "重建后待取回的结果，不含 page.external 的外部结果",
+      "errors": "按一次性结果消费。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"page.restored\"",
+      "example": "local value, err = await page.restored()"
+    },
+    {
+      "id": "page.open",
+      "signature": "page.open(route, value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "子页返回的标量",
+      "errors": "路由须在 pages 声明，只传标量。与其他系统选择和子页共用等待位置。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"page.open\"",
+      "example": "local value, err = await page.open(\"detail\", 3)"
+    },
+    {
+      "id": "page.external",
+      "signature": "page.external(intent)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "request",
+      "thread": "创建时复制 Android Intent，嵌套对象不保证深拷贝。await 或 Task.launch(request, callback) 启动一次，原生页主线程交付。暂停时暂存，取消等待不关闭外部界面，重建不恢复。",
+      "returns": "非零 Android resultCode, nil, 真实 Intent 或 nil。RESULT_OK 为 -1，自定义码保留。结果不可信，不自动转发、读取 extras、持久化 URI 授权或登记给 file.read。文档选择用 file.pick。",
+      "errors": "创建时参数错误抛 LuaError。启动后失败返回 nil, reason：RESULT_CANCELED 为 cancelled，共享等待位置被占用为 busy，NEW_TASK、FORWARD_RESULT 等不兼容标志为 arguments，无可用目标或缺少权限为 unavailable。不要混用手工请求码。",
+      "source": "screen",
+      "symbol": "\"page.external\"",
+      "example": "local code, reason, data = await page.external(intent)"
+    },
+    {
+      "id": "page.finish",
+      "signature": "page.finish(value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true 并关闭页面",
+      "errors": "只传标量，不依赖关闭后的执行。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"page.finish\"",
+      "example": "await page.finish(3)"
+    },
+    {
+      "id": "store.get",
+      "signature": "store.get(key)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "标量或 nil",
+      "errors": "未找到时检查第二返回值。失败检查 nil, reason",
+      "source": "task",
+      "symbol": "\"store.get\"",
+      "example": "local n, err = await store.get(\"n\")"
+    },
+    {
+      "id": "store.put",
+      "signature": "store.put(key, value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true",
+      "errors": "仅支持字符串、整数或布尔。失败检查 nil, reason",
+      "source": "task",
+      "symbol": "\"store.put\"",
+      "example": "local ok, err = await store.put(\"n\", 1)"
+    },
+    {
+      "id": "store.remove",
+      "signature": "store.remove(key)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "true",
+      "errors": "使用持久化键。失败检查 nil, reason",
+      "source": "task",
+      "symbol": "\"store.remove\"",
+      "example": "local ok, err = await store.remove(\"n\")"
+    },
+    {
+      "id": "http.get",
+      "signature": "http.get(endpoint)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "body, reason, status, attempts",
+      "errors": "使用 endpoints 声明的 HTTPS 名称，检查 reason。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"http.get\"",
+      "example": "local body, err, code, tries = await http.get(\"index\")"
+    },
+    {
+      "id": "http.request",
+      "signature": "http.request(options)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "body, reason, status, attempts",
+      "errors": "endpoint 是已声明 HTTPS 名称，query 和 headers 为字符串映射，默认 GET 不带 body，POST 不自动重试。失败检查 nil, reason",
+      "source": "screen",
+      "symbol": "\"http.request\"",
+      "example": "local body, err, code, tries = await http.request({endpoint=\"index\", query={q=\"abc\"}})"
+    },
+    {
+      "id": "http.cancel",
+      "signature": "http.cancel(endpoint)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "request",
+      "thread": "宿主调度，恢复到发起页面的执行线程。",
+      "returns": "boolean",
+      "errors": "按端点名取消，未取消时返回 false",
+      "source": "screen",
+      "symbol": "\"http.cancel\"",
+      "example": "local stopped = await http.cancel(\"index\")"
+    },
+    {
+      "id": "xTask",
+      "signature": "xTask(work, callback)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "launch",
+      "thread": "独立 Lua 状态在后台计算，回调返回原页面线程。",
+      "returns": "含 cancel、gc、isActive、isGc 的控制表",
+      "errors": "兼容入口，计算失败回调 nil, reason，禁止捕获 View",
+      "source": "background",
+      "symbol": "\"xTask\"",
+      "example": "local job = xTask(function() return 42 end, function(n, err) print(n, err) end)"
+    },
+    {
+      "id": "json.encode",
+      "signature": "json.encode(value)",
+      "contexts": [
+        "page",
+        "native",
+        "worker"
+      ],
+      "kind": "sync",
+      "thread": "当前 Lua 执行线程。",
+      "returns": "JSON 文本",
+      "errors": "失败返回 nil, reason",
+      "source": "json",
+      "symbol": "\"encode\"",
+      "example": "local text, err = json.encode({n=1})"
+    },
+    {
+      "id": "json.decode",
+      "signature": "json.decode(text)",
+      "contexts": [
+        "page",
+        "native",
+        "worker"
+      ],
+      "kind": "sync",
+      "thread": "当前 Lua 执行线程。",
+      "returns": "Lua 值，JSON null 用 json.null 表示",
+      "errors": "失败返回 nil, reason",
+      "source": "json",
+      "symbol": "\"decode\"",
+      "example": "local value, err = json.decode(\"[]\")"
+    },
+    {
+      "id": "json.array",
+      "signature": "json.array()",
+      "contexts": [
+        "page",
+        "native",
+        "worker"
+      ],
+      "kind": "sync",
+      "thread": "当前 Lua 执行线程。",
+      "returns": "空数组 Table",
+      "errors": "无参数",
+      "source": "json",
+      "symbol": "\"array\"",
+      "example": "local a = json.array()"
+    },
+    {
+      "id": "json.null",
+      "signature": "json.null",
+      "contexts": [
+        "page",
+        "native",
+        "worker"
+      ],
+      "kind": "constant",
+      "thread": "当前 Lua 执行线程。",
+      "returns": "JSON 空值标记",
+      "errors": "常量，不要调用",
+      "source": "json",
+      "symbol": "\"null\"",
+      "example": "local v = json.null"
+    },
+    {
+      "id": "loadlayout",
+      "signature": "loadlayout(layout, views)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "原生根 View 并填充 views",
+      "errors": "每页仅一次，views 须为空普通 Table",
+      "source": "ui",
+      "symbol": "\"loadlayout\"",
+      "example": "import \"android.widget.TextView\"\nlocal views = {}\nactivity.setContentView(loadlayout({TextView, id=\"label\", text=\"Hi\"}, views))"
+    },
+    {
+      "id": "ui.render",
+      "signature": "ui.render(layout)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "每页仅挂载一次，布局须为无元表普通数据",
+      "source": "ui",
+      "symbol": " render(",
+      "example": "ui.render({\"Text\", id=\"label\", text=\"Hi\"})"
+    },
+    {
+      "id": "ui.update",
+      "signature": "ui.update(name, fields)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅更新已有 ID 和支持的属性",
+      "source": "ui",
+      "symbol": " update(",
+      "example": "ui.update(\"label\", {text=\"OK\"})"
+    },
+    {
+      "id": "ui.text",
+      "signature": "ui.text(name, value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "须指定已挂载的文本控件",
+      "source": "ui",
+      "symbol": " text(",
+      "example": "ui.text(\"label\", \"OK\")"
+    },
+    {
+      "id": "ui.image",
+      "signature": "ui.image(name, path)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "使用工程图片路径或本页选择的 URI",
+      "source": "ui",
+      "symbol": " image(",
+      "example": "ui.image(\"logo\", \"assets/logo.png\")"
+    },
+    {
+      "id": "ui.theme",
+      "signature": "ui.theme(mode)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "只接受 system、light、dark",
+      "source": "ui",
+      "symbol": " theme(",
+      "example": "ui.theme(\"dark\")"
+    },
+    {
+      "id": "ui.drawable",
+      "signature": "ui.drawable(painter)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "Drawable",
+      "errors": "同步绘制，禁止挂起或保留借用的 Canvas",
+      "source": "ui",
+      "symbol": " drawable(",
+      "example": "local d = ui.drawable(function(canvas, w, h) canvas.drawColor(0) end)"
+    },
+    {
+      "id": "ui.themeColor",
+      "signature": "ui.themeColor(role)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程",
+      "returns": "颜色整数",
+      "errors": "须使用支持的主题角色",
+      "source": "ui",
+      "symbol": " themeColor(",
+      "example": "local color = ui.themeColor(\"primaryContainer\")"
+    },
+    {
+      "id": "ui.inflate",
+      "signature": "ui.inflate(layout)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "按 ID 索引的控件对象表",
+      "errors": "与 ui.render 共用一次根布局挂载机会。对象只在本页有效，使用点号调用",
+      "source": "ui",
+      "symbol": " inflate(",
+      "example": "local views = ui.inflate({\"Input\", id=\"name\"})"
+    },
+    {
+      "id": "ui.loadlayout",
+      "signature": "ui.loadlayout(layout, output)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "Android 主线程同步执行。",
+      "returns": "原生根 View，并将控件写入 output",
+      "errors": "仅限原生页面，output 须为空普通 Table。与全局 loadlayout 共用挂载机会",
+      "source": "ui",
+      "symbol": " loadlayout(",
+      "example": "local views = {} activity.setContentView(ui.loadlayout({\"Text\", text=\"Hi\"}, views))"
+    },
+    {
+      "id": "ui.activity",
+      "signature": "ui.activity()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "当前页面执行线程。",
+      "returns": "当前页面 Activity。内置运行与独立 APK 的 Lite 使用平台 Activity，AndroidX 和 Material 使用 AppCompatActivity。",
+      "errors": "需要 trustedJava。不会切换调用线程，协程页面禁止直接操作 View",
+      "source": "ui",
+      "symbol": " activity(",
+      "example": "local activity = ui.activity()"
+    },
+    {
+      "id": "ui.setTitle",
+      "signature": "ui.setTitle(title)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "标题长度不超过 8192 个 UTF-16 单元，页面关闭后忽略",
+      "source": "ui",
+      "symbol": " setTitle(",
+      "example": "ui.setTitle(\"详情\")"
+    },
+    {
+      "id": "ui.toast",
+      "signature": "ui.toast(message)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "最多 8192 个 UTF-16 单元，连续提示替换前一条",
+      "source": "ui",
+      "symbol": " toast(",
+      "example": "ui.toast(\"已保存\")"
+    },
+    {
+      "id": "ui.finish",
+      "signature": "ui.finish()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "关闭当前页面。需要向父页面返回结果时用 page.finish",
+      "source": "ui",
+      "symbol": " finish(",
+      "example": "ui.finish()"
+    },
+    {
+      "id": "ui.enabled",
+      "signature": "ui.enabled(name, value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "传布尔值，控件须已挂载",
+      "source": "ui",
+      "symbol": " enabled(",
+      "example": "ui.enabled(\"save\", false)"
+    },
+    {
+      "id": "ui.checked",
+      "signature": "ui.checked(name, value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅 CheckBox 和 Switch。程序设置不会回调 onChecked",
+      "source": "ui",
+      "symbol": " checked(",
+      "example": "ui.checked(\"agree\", true)"
+    },
+    {
+      "id": "ui.click",
+      "signature": "ui.click(name, action)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "传无参函数，nil 解绑。回调不接收原生 View",
+      "source": "ui",
+      "symbol": " click(",
+      "example": "ui.click(\"save\", function() ui.toast(\"已点击\") end)"
+    },
+    {
+      "id": "ui.onText",
+      "signature": "ui.onText(name, handler)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅 Input。回调接收字符串，重复绑定会替换旧监听器，程序设置不触发",
+      "source": "ui",
+      "symbol": " onText(",
+      "example": "ui.onText(\"name\", function(value) ui.text(\"title\", value) end)"
+    },
+    {
+      "id": "ui.onChecked",
+      "signature": "ui.onChecked(name, handler)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅 CheckBox 和 Switch。回调接收布尔值，程序设置不触发",
+      "source": "ui",
+      "symbol": " onChecked(",
+      "example": "ui.onChecked(\"agree\", function(value) ui.enabled(\"save\", value) end)"
+    },
+    {
+      "id": "ui.clearChange",
+      "signature": "ui.clearChange(name)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "解除输入或勾选变化监听，不解除点击绑定",
+      "source": "ui",
+      "symbol": " clearChange(",
+      "example": "ui.clearChange(\"name\")"
+    },
+    {
+      "id": "ui.announce",
+      "signature": "ui.announce(name)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "将已挂载控件设为无障碍礼貌播报区域，后续内容变更由系统处理",
+      "source": "ui",
+      "symbol": " announce(",
+      "example": "ui.announce(\"status\")"
+    },
+    {
+      "id": "ui.resetZoom",
+      "signature": "ui.resetZoom(name)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅 PhotoView，重置缩放与视野",
+      "source": "ui",
+      "symbol": " resetZoom(",
+      "example": "ui.resetZoom(\"photo\")"
+    },
+    {
+      "id": "ui.onItem",
+      "signature": "ui.onItem(name, selected)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅 List。回调传 1 起始序号，未加载的行不可选，nil 解绑",
+      "source": "ui",
+      "symbol": " onItem(",
+      "example": "ui.onItem(\"rows\", function(index) print(index) end)"
+    },
+    {
+      "id": "ui.row",
+      "signature": "ui.row(name, title, detail, badge, highlighted)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "暂存一行，用 showRows 或 commitRows 发布。内容相同的多行不能唯一识别",
+      "source": "ui",
+      "symbol": " row(",
+      "example": "ui.row(\"rows\", \"标题\", \"详情\", \"\", false)"
+    },
+    {
+      "id": "ui.keyedRow",
+      "signature": "ui.keyedRow(name, key, title, detail, badge, highlighted)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "暂存一行。使用非空稳定唯一键，否则列表更新可能丢失定位",
+      "source": "ui",
+      "symbol": " keyedRow(",
+      "example": "ui.keyedRow(\"rows\", \"k1\", \"标题\", \"详情\", \"1\", true)"
+    },
+    {
+      "id": "ui.showRows",
+      "signature": "ui.showRows(name, firstVisible)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "用暂存行替换列表，退出分页。传 0 尝试保留可见位置，正数指定 1 起始行",
+      "source": "ui",
+      "symbol": " showRows(",
+      "example": "ui.row(\"rows\", \"A\", \"\", \"\", false) ui.showRows(\"rows\", 1)"
+    },
+    {
+      "id": "ui.pages",
+      "signature": "ui.pages(name, total, size, current, request)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "页大小 1 到 256。current 为 1 起始行。调用方主动提交所在页，后续回调接收 0 起始偏移",
+      "source": "ui",
+      "symbol": " pages(",
+      "example": "local function fill(offset) ui.row(\"rows\", tostring(offset+1), \"\", \"\", false) ui.commitRows(\"rows\", offset) end ui.pages(\"rows\", 10, 1, 1, fill) fill(0)"
+    },
+    {
+      "id": "ui.commitRows",
+      "signature": "ui.commitRows(name, offset)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "sync",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅分页列表。偏移与待请求页一致，暂存行数必须等于该页实际长度。请求失败应重试相同偏移",
+      "source": "ui",
+      "symbol": " commitRows(",
+      "example": "ui.row(\"rows\", \"第一行\", \"\", \"\", false) ui.commitRows(\"rows\", 0)"
+    },
+    {
+      "id": "widget.getText",
+      "signature": "widget.getText()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "widget",
+      "thread": "当前页面执行线程。",
+      "returns": "最近文本快照",
+      "errors": "适用于文本类控件。读取本页快照，不同步查询 Android View",
+      "source": "widget",
+      "symbol": "case getText ->",
+      "example": "local widget = views.name local text = widget.getText()"
+    },
+    {
+      "id": "widget.setText",
+      "signature": "widget.setText(value)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "widget",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅文本类控件，传字符串，更新文本快照",
+      "source": "widget",
+      "symbol": "case setText ->",
+      "example": "local widget = views.title widget.setText(\"你好\")"
+    },
+    {
+      "id": "widget.setError",
+      "signature": "widget.setError(message)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "widget",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅文本类控件，nil 或空串清除错误",
+      "source": "widget",
+      "symbol": "case setError ->",
+      "example": "local widget = views.name widget.setError(\"必填\")"
+    },
+    {
+      "id": "widget.requestFocus",
+      "signature": "widget.requestFocus()",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "widget",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "仅提交焦点请求，不保证立即获得焦点",
+      "source": "widget",
+      "symbol": "case requestFocus ->",
+      "example": "local widget = views.name widget.requestFocus()"
+    },
+    {
+      "id": "widget.setEnabled",
+      "signature": "widget.setEnabled(enabled)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "widget",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "必须传布尔值",
+      "source": "widget",
+      "symbol": "case setEnabled ->",
+      "example": "local widget = views.save widget.setEnabled(false)"
+    },
+    {
+      "id": "widget.setOnClickListener",
+      "signature": "widget.setOnClickListener(handler)",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "widget",
+      "thread": "页面线程提交，Android 主线程应用。",
+      "returns": "无返回值",
+      "errors": "不支持 List。接收无参函数，nil 解绑",
+      "source": "widget",
+      "symbol": "case setOnClickListener ->",
+      "example": "local widget = views.save widget.setOnClickListener(function() ui.toast(\"已点击\") end)"
+    },
+    {
+      "id": "res.string",
+      "signature": "res.string[key]",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "resource",
+      "thread": "页面线程按当前配置读取，主题切换后重新读取。",
+      "returns": "strings.json 与同类分片合并后的文本，例如 strings.chat.json 的 send 仍用 res.string.send 读取",
+      "errors": "当前语言和主题下的只读字符串，缺失时报错",
+      "source": "res",
+      "symbol": "\"string\"",
+      "example": "local title = res.string.title"
+    },
+    {
+      "id": "res.color",
+      "signature": "res.color[key]",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "resource",
+      "thread": "页面线程按当前配置读取，主题切换后重新读取。",
+      "returns": "colors.json 与同类分片合并后的颜色字符串",
+      "errors": "使用 #RRGGBB 或 #AARRGGBB，缺失时报错",
+      "source": "res",
+      "symbol": "\"color\"",
+      "example": "local ink = res.color.ink"
+    },
+    {
+      "id": "res.dimen",
+      "signature": "res.dimen[key]",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "resource",
+      "thread": "页面线程按当前配置读取，主题切换后重新读取。",
+      "returns": "dimens.json 与同类分片合并后的整数尺寸",
+      "errors": "文字大小按 sp，宽高和间距按 dp。缺失时报错",
+      "source": "res",
+      "symbol": "\"dimen\"",
+      "example": "local padding = res.dimen.gap"
+    },
+    {
+      "id": "res.drawable",
+      "signature": "res.drawable[key]",
+      "contexts": [
+        "page",
+        "native"
+      ],
+      "kind": "resource",
+      "thread": "页面线程按当前配置读取，主题切换后重新读取。",
+      "returns": "images.json 与同类分片合并后的工程图片路径",
+      "errors": "解析为 assets/ 路径，缺失时报错",
+      "source": "res",
+      "symbol": "\"drawable\"",
+      "example": "local path = res.drawable.logo"
+    },
+    {
+      "id": "onResume",
+      "signature": "onResume()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "hook",
+      "thread": "Android 主线程同步执行。",
+      "returns": "忽略返回值",
+      "errors": "顶层定义无参同步函数，不可 await，恢复时可能重复调用",
+      "source": "owner",
+      "symbol": "\"onResume\"",
+      "example": "function onResume() print(\"恢复\") end"
+    },
+    {
+      "id": "onPause",
+      "signature": "onPause()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "hook",
+      "thread": "Android 主线程同步执行。",
+      "returns": "忽略返回值",
+      "errors": "顶层定义无参同步函数，不可 await，不做耗时保存",
+      "source": "owner",
+      "symbol": "\"onPause\"",
+      "example": "function onPause() print(\"暂停\") end"
+    },
+    {
+      "id": "onDestroy",
+      "signature": "onDestroy()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "hook",
+      "thread": "Android 主线程同步执行。",
+      "returns": "忽略返回值",
+      "errors": "顶层定义无参同步函数，不可 await，不启动新任务，仅清理已有资源",
+      "source": "owner",
+      "symbol": "\"onDestroy\"",
+      "example": "function onDestroy() print(\"销毁\") end"
+    },
+    {
+      "id": "onBackPressed",
+      "signature": "onBackPressed()",
+      "contexts": [
+        "native"
+      ],
+      "kind": "hook",
+      "thread": "Android 主线程同步执行。页面初始化时在顶层定义无参全局函数，在函数内按状态判断。",
+      "returns": "仅首值为布尔 true 时消费返回。false、nil、无返回值或未注册时执行默认返回。screen.show 自带工具栏的 back=true 按钮也先调用此函数，未消费时仍执行 finish()。",
+      "errors": "首值类型错误、使用 async 或抛出异常时报告错误后执行默认返回。重入或页面已关闭时不重复执行默认返回。",
+      "source": "owner",
+      "symbol": "\"onBackPressed\"",
+      "example": "local showingDetail = false\nviews.submit.onClick = function(v)\n    showingDetail = true\n    views.result.text = \"正在查看详情\"\nend\nfunction onBackPressed()\n    if not showingDetail then return false end\n    showingDetail = false\n    views.result.text = \"详情已收起\"\n    return true\nend"
+    },
+    {
+      "id": "onCreateOptionsMenu",
+      "signature": "onCreateOptionsMenu(menu)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "hook",
+      "thread": "页面初始化时在顶层声明单参数全局同步函数，主线程执行，不能挂起。优先使用 screen.show 自带工具栏，页面首次可交互时创建一次菜单。没有自带工具栏时走 Activity 选项菜单，系统可能重建，NoActionBar 下不保证入口可见。",
+      "returns": "创建通知只需填充传入的 menu，宿主忽略返回值。自定义工具栏需手动填充并绑定监听器。",
+      "errors": "抛出异常或尝试挂起时报告错误并回退到默认处理。",
+      "source": "owner",
+      "symbol": "\"onCreateOptionsMenu\"",
+      "example": "function onCreateOptionsMenu(menu)\n    menu:add(0,101,0,\"Refresh\")\nend"
+    },
+    {
+      "id": "onOptionsItemSelected",
+      "signature": "onOptionsItemSelected(item)",
+      "contexts": [
+        "native"
+      ],
+      "kind": "hook",
+      "thread": "页面初始化时在顶层声明单参数全局同步函数，主线程执行，不能挂起。自定义工具栏需手动绑定；显式替换自带工具栏的 onMenuItemClick 后自行处理点击。",
+      "returns": "仅首值为布尔 true 时消费点击。false、nil、无返回值或未注册时走默认处理。",
+      "errors": "首值类型错误、抛出异常或尝试挂起时报告错误并回退到默认处理。",
+      "source": "owner",
+      "symbol": "\"onOptionsItemSelected\"",
+      "example": "function onOptionsItemSelected(item)\n    if item:getItemId() ~= 101 then return false end\n    screen.title(\"已刷新\")\n    return true\nend"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+package android.widget;
+
+public class LinearLayout extends android.view.ViewGroup {
+    public static final int HORIZONTAL = 0, VERTICAL = 1;
+    public LinearLayout(android.content.Context context) { super(context); }
+    public native void setOrientation(int orientation);
+    public native int getOrientation();
+    public native void setGravity(int gravity);
+    public native int getGravity();
+    public native void setWeightSum(float weightSum);
+    protected native void onLayout(boolean changed, int left, int top, int right, int bottom);
+
+    public static class LayoutParams extends android.view.ViewGroup.MarginLayoutParams {
+        public float weight;
+        public int gravity;
+        public LayoutParams(int width, int height) { super(width, height); }
+        public LayoutParams(int width, int height, float weight) { super(width, height); }
+        public LayoutParams(android.view.ViewGroup.LayoutParams source) { super(source); }
+        public LayoutParams(android.view.ViewGroup.MarginLayoutParams source) { super(source); }
+        public LayoutParams(LayoutParams source) { super(source); }
+    }
+}

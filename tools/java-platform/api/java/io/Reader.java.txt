@@ -1,0 +1,11 @@
+package java.io;
+
+public abstract class Reader implements Closeable {
+    protected Reader() {}
+    public native int read() throws IOException;
+    public native int read(char[] buffer) throws IOException;
+    public abstract int read(char[] buffer, int offset, int length) throws IOException;
+    public native boolean ready() throws IOException;
+    public native long skip(long count) throws IOException;
+    public abstract void close() throws IOException;
+}

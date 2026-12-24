@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 
 -- TextUtil 行为测试：纯模块，独立 LuaJ 运行时
 local TU = assert(loadfile(ASSETS .. "mods/utils/TextUtil.lua"))()

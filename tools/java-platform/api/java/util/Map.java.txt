@@ -1,0 +1,27 @@
+package java.util;
+
+public interface Map<K,V> {
+    int size();
+    boolean isEmpty();
+    boolean containsKey(Object key);
+    boolean containsValue(Object value);
+    V get(Object key);
+    V put(K key, V value);
+    V remove(Object key);
+    void putAll(Map<? extends K, ? extends V> values);
+    void clear();
+    Set<K> keySet();
+    Collection<V> values();
+    Set<Entry<K,V>> entrySet();
+    default V getOrDefault(Object key, V fallback) { throw null; }
+    default V putIfAbsent(K key, V value) { throw null; }
+    default boolean remove(Object key, Object value) { throw null; }
+    default boolean replace(K key, V oldValue, V newValue) { throw null; }
+    default V replace(K key, V value) { throw null; }
+
+    interface Entry<K,V> {
+        K getKey();
+        V getValue();
+        V setValue(V value);
+    }
+}

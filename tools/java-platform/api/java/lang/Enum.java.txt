@@ -1,0 +1,10 @@
+package java.lang;
+
+public abstract class Enum<E extends Enum<E>> implements Comparable<E>, java.io.Serializable {
+    protected Enum(String name, int ordinal) {}
+    public final native String name();
+    public final native int ordinal();
+    public final native int compareTo(E other);
+    public final native Class<E> getDeclaringClass();
+    public static native <T extends Enum<T>> T valueOf(Class<T> enumType, String name);
+}

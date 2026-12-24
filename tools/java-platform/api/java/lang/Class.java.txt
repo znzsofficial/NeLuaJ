@@ -1,0 +1,8 @@
+package java.lang;
+
+public final class Class<T> {
+    private Class() {}
+    public native String getName();
+    public native String getSimpleName();
+    public native boolean isInstance(Object value);
+}

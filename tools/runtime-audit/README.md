@@ -1,5 +1,31 @@
 # Runtime APK 盘点
 
+## 提交前隔离检出
+
+在主仓根目录执行，目标必须是仓外尚不存在的目录。
+
+```powershell
+python -B tools/runtime-audit/check_sources.py --moves
+if ($LASTEXITCODE) { throw '请先复核源码清单' }
+./tools/with-test-temp.ps1 python -B tools/runtime-audit/preview_tree.py D:/NeLuaJ-Test/preview-check
+```
+
+预检检查源码路径、模块、字面量引用和可能误入的私有或生成文件。`--moves` 只列删除项的可能去向，不证明内容等价。提交前授权暂存后再用 `--require-index` 检查遗漏；Linux CI 在生成文件前执行同一检查。
+
+脚本在目标目录内使用独立 Git 索引和对象目录，把当前工作文件（含未忽略的新文件、排除已删除文件）按 Git 属性检出到 `src/`。不会修改原暂存区，也不创建提交。先检查 `paths.txt`，核对新增资产来源、许可、密钥和用户数据。常见敏感扩展名检查不能代替人工审核。目录中的 `index` 和 `objects/` 依赖原仓对象，仅用于本地复查，不要上传。
+
+在 `src/` 按 [CI](../../.github/workflows/android.yml) 的 native 矩阵执行对应任务。两种变体应各使用新的目录，并核对 `tree.txt` 一致。Gradle 依赖缓存、JDK、SDK、D8 和指定的本地 ECJ 不在检出内容中。树摘要不等于提交号，也不能证明远端已经收到未跟踪文件。正式发版仍需以实际提交的 Linux CI 为准。
+
+## 用户代码摘要
+
+新版同一后端的工程可用运行报告中的 64 位十六进制摘要核验独立包：
+
+```powershell
+python -B tools/runtime-audit/check_native.py --ide $ide --unified --backend hybrid --template $lite --application $apk --code-sha256 $expected
+```
+
+`$lite` 为同批 Lite Runtime 模板；其他档位使用匹配的模板和 `--profile`。先核验模块清单与原模板 DEX，再重算 `nelua-code-v1`：域名加 NUL，依次取 `assets/modules.list`、按 ASCII 路径排序的 `.luac`、若存在则取最后一个用户 DEX（固定名 `user.dex`）。每项为 ASCII 名加 NUL、4 字节大端长度、原始内容。摘要不涵盖普通资源、APK 签名和模板；这些另行核验。
+
 ## 正式 IDE 启用 Sora 后
 
 不加试验开关。`check_graphs.py --ide-sora before.json after.json` 对照启用前的三份配置，要求仅 Debug 和 Release 增加 editor 0.24.7。`check_isolation.py --ide-sora --ide debug.apk --standard standard.apk` 可追加 `--release`、`--ide-export` 和 `--standard-export`，验证控件归属、测试夹具排除和两份原始许可资源。IDE 导出保留 DEX 和许可，替换工作台脚本。旧探针命令用于对照历史构建。
@@ -50,7 +76,7 @@ if ($LASTEXITCODE) { throw 'APK isolation failed' }
 - [依赖图](./runtime_graph.gradle)记录各运行时配置实际选中的组件和依赖边，排除仅作为约束的边。单列本地文件的相对路径与 SHA-256。组件数包含直接依赖，不能当成 APK 内类数。[图对照](./check_graphs.py)要求三个常用变体分别与基线一致，试验图相对 Debug 只能增加 `:app → :probe-direct → :probe-leaf`。核对的是已选版本和本地输入，未对远程制品逐件验签。
 - [APK 检查](./check_isolation.py)默认从构建元数据找包，留存包可传 `--ide`、`--standard`、`--probe` 和可选的 `--release`。`--report` 在所有检查通过后向新文件写入规则与各包盘点。试验包使用独立包名与 Provider，启动页只显示包名和两库返回的 `direct / leaf`，不加载 IDE 工作台。不要把它设为默认底包。
 - [默认规则](./isolation_rules.json)要求试验包具备全部标记，其他包命中任意一项即失败。`--rules` 可指定非空 JSON 对象，类别为 `classes`、`packages`、`resourceKeys`、`assets`、`native`、`components`、`permissions`，每类用非空字符串数组。类查实际 DEX 定义，包名包含子包，资源键检查短 ASCII 键的字符串池字节，资产写完整 ZIP 路径，原生库可用文件名或带 ABI 的完整路径。未列入规则的内容仍须比对依赖图与盘点报告。
-- 对同批不拆 DEX 成品，追加 `--ide-export` 和 `--standard-export`，各自后接一个或多个 APK 路径。除隔离标记外还比对所属底包的各 DEX 与运行时后缀表哈希。未传成品时只证明底包检查通过。另核对 Builder 回执的底包、输出哈希及独立启动，见[隔离计划](../../docs/IDE_DEPENDENCIES.md)。
+- 对同批不拆 DEX 成品，追加 `--ide-export` 和 `--standard-export`，各自后接一个或多个 APK 路径。除隔离标记外还比对所属底包的各 DEX 与运行时后缀表哈希。未传成品时只证明底包检查通过。另核对 Builder 回执的底包、输出哈希及独立启动，见[隔离计划](../../docs/legacy/IDE_DEPENDENCIES.md)。
 - 反向对照只用于默认规则。手选 `.ideprobe` 导出无同名资产的空工程，给脚本传 `--probe-control` 和该 APK 路径。预期保留试验包的 DEX、类、包名及资源键，两个试验资产应被替换。该成品不能计入普通导出。所有输入按 SHA-256 拒绝重复，`--release` 还会拒绝可调试包，实际构建来源另查打包记录。
 
 ## Sora 核心试验
@@ -66,7 +92,7 @@ if ($LASTEXITCODE) { throw 'Sora dependency graphs differ' }
 if ($LASTEXITCODE) { throw 'Sora isolation failed' }
 ```
 
-对照普通成品时追加 `--ide-export` 与 `--standard-export`。图检查限定 0.24.7 核心及其三条共享依赖，不能升级公共库。APK 检查在原有 8 个标记之外核对 CodeEditor、Sora 包、SoraPane、`codeEditorStyle` 资源键、试验页与文件会话脚本、许可与来源文件，共 16 项。此处针对固定的 QA 工程，用户工程若有同名文件需另核实来源。单独的本地夹具模式继续使用原配方。详见[试验说明](../../docs/IDE_DEPENDENCIES.md#sora-核心试验)。
+对照普通成品时追加 `--ide-export` 与 `--standard-export`。图检查限定 0.24.7 核心及其三条共享依赖，不能升级公共库。APK 检查在原有 8 个标记之外核对 CodeEditor、Sora 包、SoraPane、`codeEditorStyle` 资源键、试验页与文件会话脚本、许可与来源文件，共 16 项。此处针对固定的 QA 工程，用户工程若有同名文件需另核实来源。单独的本地夹具模式继续使用原配方。详见[试验说明](../../docs/legacy/IDE_DEPENDENCIES.md#sora-核心试验)。
 
 ## Sora 工作台试验
 
@@ -103,16 +129,16 @@ if ($LASTEXITCODE) { throw 'Workbench isolation failed' }
 
 ```powershell
 $env:NELUAJ_TEMPLATE_FIXTURES = (New-Item -ItemType Directory 'D:/NeLuaJ-Test/r0-replay').FullName
-$env:NELUAJ_ASSETS = 'app/src/main/assets'
+$env:NELUAJ_ASSETS = 'legacy/app/src/main/assets'
 javac -encoding UTF-8 -cp tests/libs/luajpp.jar -d tests/out tests/Run.java
 java '-Dfile.encoding=UTF-8' -noverify -cp 'tests/libs/luajpp.jar;tests/out' Run tools/runtime-audit/samples.lua
 Copy-Item -Recurse tools/runtime-audit/R0_legacy $env:NELUAJ_TEMPLATE_FIXTURES
 ```
 
-`R0_legacy` 是合成的旧式布局与动态绑定夹具。保持 LF 文件字节以复现工程哈希。工程指纹沿用 `treeSha256` 算法，路径为相对工程根的 `/` 分隔路径。验收设备、Builder 选项和回退条件见[运行时盘点](../../docs/RUNTIME_INVENTORY.md)。
+`R0_legacy` 是合成的旧式布局与动态绑定夹具。保持 LF 文件字节以复现工程哈希。工程指纹沿用 `treeSha256` 算法，路径为相对工程根的 `/` 分隔路径。验收设备、Builder 选项和回退条件见[运行时盘点](../../docs/legacy/RUNTIME_INVENTORY.md)。
 
 ## R1 扩展验收
 
-换一个空目录并在运行 `samples.lua` 前设置 `$env:NELUAJ_RUNTIME_MATRIX = '1'`，即可用 `Registry.IDS` 生成全部 `R1_<id>` 工程（默认主题）。复制 `tools/runtime-audit/R1_abi` 到同一目录，另将 `app/src/main/res/drawable/icon.png` 复制到该工程根测试图标替换。复测 R0 前移除该环境变量。
+换一个空目录并在运行 `samples.lua` 前设置 `$env:NELUAJ_RUNTIME_MATRIX = '1'`，即可用 `Registry.IDS` 生成全部 `R1_<id>` 工程（默认主题）。复制 `tools/runtime-audit/R1_abi` 到同一目录，另将 `legacy/app/src/main/res/drawable/icon.png` 复制到该工程根测试图标替换。复测 R0 前移除该环境变量。
 
 选择 Standard，逐个关闭和开启「预编译 Lua」，保持「选择并移除 Java 类」关闭。用相同证书签名，核对回执和成品。源码模式逐文件比对工程字节，预编译模式核对 Lua 二进制头及非 Lua 文件，两个模式均单列运行时后缀表。卸载开发工具和底包后运行。ABI 工程应显示 `ABI OK: example.co.uk`，覆盖返回表配置、跨 `try` 循环控制与 `finally` 顺序、OkHttp 离线域名查询。该工程不申请网络权限。

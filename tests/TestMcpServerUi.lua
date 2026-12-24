@@ -68,13 +68,13 @@ local function listAdapter(_, data, row)
   return adapter
 end
 
-local canonicalPaths = {}
+local canonicalPaths, configFile = {}
 local function javaFile(path)
   return { path = path, getCanonicalFile = function() return javaFile(canonicalPaths[path] or path) end,
     getPath = function() return path end, getParent = function() return path:match("^(.*)/[^/]+$") end,
     getParentFile = function() return javaFile(path:match("^(.*)/[^/]+$")) end,
     getName = function() return path:match("([^/]+)$") end,
-    isFile = function() return path:match("%.lua$") ~= nil end,
+    isFile = function() return path == configFile or path:match("%.lua$") ~= nil end,
     equals = function(other) return other.path == path end,
     isDirectory = function() return not path:match("%.lua$") end, canRead = function() return true end }
 end
@@ -135,6 +135,7 @@ local classes = {
   ["androidx.core.view.ViewCompat"] = { setAccessibilityHeading = function(view, value) view.heading = value end },
   ["org.json.JSONObject"] = function(raw) assert(raw == "current"); return jsonObject(state) end,
   ["java.io.File"] = javaFile,
+  ["com.nekolaska.editor.NeLuaConfig"] = { present = function(root) return root .. "/nelua.json" == configFile end },
   ["android.graphics.Typeface"] = { MONOSPACE = monospace },
   ["android.graphics.drawable.GradientDrawable"] = setmetatable({ OVAL = 1 }, {
     __call = function() return { setShape = function() end, setColor = function() end } end,
@@ -339,6 +340,7 @@ intent.setAction = function(value) intent.action = value end
 intent.putExtra = function(key, value) intent[key] = value end
 intent.addFlags = function() end
 package.loaded["java.io.File"] = javaFile
+package.loaded["com.google.android.material.dialog.MaterialAlertDialogBuilder"] = newDialog
 package.loaded["androidx.appcompat.widget.PopupMenu"] = popup
 package.loaded["android.content.Intent"] = setmetatable({FLAG_ACTIVITY_CLEAR_TOP = 1, FLAG_ACTIVITY_SINGLE_TOP = 2}, {
   __call = function() return intent end,
@@ -471,4 +473,103 @@ assert(Actions.runButtonText() == S.run_code .. "\nstandalone.lua")
 Actions.pressRun(toolbar)
 assert(lastRun == active, "a standalone file must not be its own project")
 print("PASS run modes, real anchors, agent project root and guarded Builder/import handoffs")
+local root = "/projects/beta"
+canonicalPaths[root] = "/physical/Projects/beta"
+active, configFile, lastRun, openedPage = root .. "/screen.lua", root .. "/nelua.json", nil, nil
+local prepared, packed, checked, failure, draft, pendingConfig
+local applySettings, settingsEdit
+classes["com.nekolaska.editor.NeLuaRun"] = {
+  embedded = function() return true end,
+  launch = function(_, _, pack) packed = pack; return true end,
+}
+luajava.createProxy = function(_, proxy) return proxy.accept end
+luajava.newInstance = function()
+  return { prepare = function(dir, path, text, done)
+    assert(dir == root and path == active and text == "dirty")
+    prepared = path
+    done(failure or {})
+  end, settings = function(text, done)
+    assert(text == "dirty" and active == configFile)
+    done({show = function(_, callback) applySettings = callback end})
+  end, checkConfig = function(text, done)
+    assert(text == "dirty" and active == configFile)
+    if draft == "defer" then pendingConfig = done else done(draft or {}) end
+  end, check = function(dir, path, text, done)
+    assert(dir == root and path == active and text == "dirty")
+    checked = path
+    done("OK")
+  end }
+end
+editor.adapter = function()
+  return { snapshot = function() return {text = "dirty"} end, isCurrent = function() return true end }
+end
+MainActivity.Public.openEditorFile = function(path)
+  if not saved then return false end
+  active = path
+  return true
+end
+assert(Actions.runButtonText() == "NeLua…")
+Actions.compileCurrentFile()
+assert(checked == active and latest().Message == "OK")
+Actions.pressRun(toolbar)
+assert(menuItems[S.nelua_pack] and not menuItems[S.run_project .. ": beta/main.lua"])
+menuItems[S.nelua_embedded].onMenuItemClick()
+assert(not prepared and latest().Message:find(root, 1, true))
+click(latest().getButton(-1))
+assert(prepared == active and packed == false and not lastRun)
+assert(Actions.openProjectSettings() and active == configFile and not openedPage)
+editor.replaceBufferRange = function(snapshot, text, start, length, replacement, caret)
+  assert(snapshot.text == text and text == "dirty" and start == 2 and length == 3 and caret == start)
+  settingsEdit = replacement
+  return true
+end
+local edit = {start = 2, length = 3, replacement = "new"}
+active = root .. "/main.lua"
+applySettings(edit)
+assert(not settingsEdit and notice == S.local_stale)
+assert(Actions.openProjectSettings())
+applySettings(edit)
+assert(settingsEdit == "new" and active == configFile)
+saved, prepared = false, nil
+Actions.openBuild()
+assert(not prepared and not sent and active == configFile)
+saved = true
+Actions.openBuild()
+assert(prepared == root .. "/main.lua" and packed and not sent)
+failure = { error = "bad package", configLocation = { path = configFile, version = "v1", line = 3 } }
+local located, disk = nil, "v2"
+mLuaEditor = { gotoLine = function(line) located = line end }
+editor.load = function(path, version)
+  assert(path == configFile and version == "v1")
+  if version ~= disk then return false end
+  active = path
+  return true
+end
+packed = nil
+Actions.openBuild()
+assert(latest().Message == failure.error and not packed)
+click(latest().getButton(-1))
+assert(not located and active == root .. "/main.lua" and notice == S.local_stale)
+disk = "v1"
+Actions.openBuild()
+click(latest().getButton(-1))
+assert(located == 3 and active == configFile and not packed)
+failure = nil
+draft = { error = "invalid draft", line = 7 }
+Actions.openBuild()
+assert(latest().Message == draft.error and active == configFile and located == 7 and not packed)
+draft = "defer"
+Actions.openBuild()
+active = root .. "/screen.lua"
+pendingConfig({})
+assert(not packed and notice == S.local_stale)
+active, draft = configFile, nil
+Actions.openBuild()
+assert(active == root .. "/main.lua" and packed)
+prepared = nil
+assert(Actions.runProject(root))
+configFile = nil
+click(latest().getButton(-1))
+assert(not prepared and not lastRun and notice == S.editor_run_target_changed)
+print("PASS NeLua configuration takes precedence over init.lua and preserves trust and save gates")
 print("ALL-PASS")

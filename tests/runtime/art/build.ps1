@@ -15,7 +15,7 @@ if ((git -C $Checkout rev-parse HEAD) -ne $revision -or
     throw "Use the clean luajvm sources at $revision"
 }
 $work = (New-Item -ItemType Directory "$env:NELUAJ_TEST_TEMP/art").FullName
-$core = (Resolve-Path "$PSScriptRoot/../../../runtime-core/src/main").Path
+$core = (Resolve-Path "$PSScriptRoot/../../../runtime/core/src/main").Path
 $android = "$Checkout/luajvm-android/src/main"
 $rewrite = "$Checkout/buildSrc/src/main/java/org/luajvm/rewriter"
 $asm = foreach ($module in 'asm','asm-commons') {
@@ -25,7 +25,7 @@ $asm = foreach ($module in 'asm','asm-commons') {
 }
 $cp = $asm -join [IO.Path]::PathSeparator
 javac -proc:none -encoding UTF-8 -cp $cp -d "$work/host" "$rewrite/Rewrite.java" "$rewrite/CoreRewriter.java" "$PSScriptRoot/PrepareCore.java"
-Get-ChildItem -LiteralPath "$core/java","$core/../android/java" -Recurse -Filter *.java |
+Get-ChildItem -LiteralPath "$core/java","$core/../android/java","$PSScriptRoot/../../../core/host-contract/src/main/java" -Recurse -Filter *.java |
     Where-Object { $_.FullName -notmatch '[/\\]luajvm[/\\]tools[/\\]' } |
     ForEach-Object { '"' + $_.FullName.Replace('\','/') + '"' } |
     Set-Content "$work/core.txt" -Encoding utf8NoBOM
@@ -40,11 +40,11 @@ javac -proc:none -encoding UTF-8 -cp "$work/classes" -d "$work/classes" `
 if ($ActivityBundle -or $HostBundle) {
     # Produce a class archive for AGP. AGP, not this script, runs D8 for the test APK.
     $root = (Resolve-Path "$PSScriptRoot/../../..").Path
-    $cases = "$root/compiler/build/art-fixtures"
-    $folders = @('runtime-async/src/main/java','runtime-host/src/main/java')
+    $cases = "$root/compiler/vm/build/art-fixtures"
+    $folders = @('runtime/async/src/main/java','runtime/host/src/main/java')
     if ($ActivityBundle) {
         if (!(Test-Path -LiteralPath "$cases/cases.jar")) { throw 'Run :compiler:generateArtFixtures first' }
-        $folders += 'runtime-host/src/probe/java'
+        $folders += 'runtime/host/src/probe/java'
     }
     $sources = foreach ($folder in $folders) {
         Get-ChildItem "$root/$folder" -Recurse -File -Filter *.java | ForEach-Object FullName

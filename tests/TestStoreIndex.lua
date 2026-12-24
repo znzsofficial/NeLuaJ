@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 package.preload["mods.agent.ToolRegistry"] = assert(loadfile(ASSETS .. "mods/agent/ToolRegistry.lua"))
 
 -- ConversationStore.loadIndex + getData 回退 + InitReader.readFields 行为测试
@@ -14,6 +14,7 @@ package.loaded["mods.project.InitLuaUtil"] = { summary = function(path)
   return { ok = true, values = { app_name = "我的应用", package_name = "com.demo.app", ver_code = 11, debug_mode = false } }
 end }
 local IR = assert(loadfile(ASSETS .. "mods/project/InitReader.lua"))()
+IR.hasConfig = function() return false end
 
 -- LuaKV 根指向临时目录；编解码用可往返的 Lua 序列化器（桌面无 json 全局）
 local kvRoot = ((os.getenv("TEMP") or "/tmp"):gsub("\\", "/")) .. "/test_luakv_" .. tostring(os.time()) .. "_" .. tostring(math.random(1000000))

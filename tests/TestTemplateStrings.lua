@@ -1,4 +1,4 @@
-local modules = (ASSETS or "app/src/main/assets/") .. "templates/shared/modules/"
+local modules = (ASSETS or "legacy/app/src/main/assets/") .. "templates/shared/modules/"
 local function copy(t)
   local result = {}
   for k, v in pairs(t) do result[k] = v end

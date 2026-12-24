@@ -1,0 +1,13 @@
+package java.lang;
+
+public final class Integer extends Number implements Comparable<Integer>, java.io.Serializable {
+    public Integer(int value) {}
+    public static native Integer valueOf(int value);
+    public static native String toString(int value);
+    public native int compareTo(Integer value);
+    public static native int parseInt(String text);
+    public native int intValue();
+    public native long longValue();
+    public native float floatValue();
+    public native double doubleValue();
+}

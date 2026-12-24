@@ -1,0 +1,49 @@
+NeLua IDE on-device compiler
+
+Input: com.android.tools.r8, upstream r8lib.jar 9.2.4-dev
+https://storage.googleapis.com/r8-releases/raw/9.2.4-dev/r8lib.jar
+Source: https://r8.googlesource.com/r8/+/084a89126ae0596c599143df57a654646af28313/
+Build inventory: https://storage.googleapis.com/r8-releases/raw/9.2.4-dev/r8.spdx.json
+
+The original R8 LICENSE is preserved as assets/D8-LICENSE.txt, including its
+library list, copyright notices, Apache License 2.0 and BSD conditions.
+These additional references cover library names observed in the upstream
+mapping, including relocated code. They do not replace the original notices.
+
+Upstream relocates and optimizes these libraries. NeLua builds Android DEX
+from the upstream archive. The versions below describe build inputs. Some
+modules in the inventory use different versions of the same dependency.
+
+Protocol Buffers Java 4.33.5 and 3.25.5, Google Inc. (BSD 3-Clause)
+https://github.com/protocolbuffers/protobuf/blob/v33.5/LICENSE
+https://github.com/protocolbuffers/protobuf/blob/v25.5/LICENSE
+The complete license is bundled in nelua-notices/Protobuf.txt.
+
+AndroidX Collection JVM 1.6.0-SNAPSHOT, Tracing Desktop and Tracing Wire
+Desktop 2.0.0-SNAPSHOT, AndroidX build 14756173 (Apache License 2.0)
+Copyright The Android Open Source Project
+https://android.googlesource.com/platform/frameworks/support/+/androidx-main/collection/
+https://android.googlesource.com/platform/frameworks/support/+/androidx-main/tracing/
+
+Perfetto trace protocol definitions used by AndroidX Tracing Wire
+Copyright (c) 2017, The Android Open Source Project (Apache License 2.0)
+https://github.com/google/perfetto/blob/main/LICENSE
+
+Wire Runtime JVM 5.4.0, Square, Inc. (Apache License 2.0)
+https://github.com/square/wire/blob/5.4.0/LICENSE.txt
+
+Okio JVM 3.9.1, Square, Inc. (Apache License 2.0)
+https://github.com/square/okio/blob/3.9.1/LICENSE.txt
+
+Kotlin standard library 2.3.10 and 1.9.20, metadata JVM 2.3.10
+Kotlin Compiler
+Copyright 2010-2024 JetBrains s.r.o and respective authors and developers
+https://github.com/JetBrains/kotlin/blob/v2.3.10/license/NOTICE.txt
+https://github.com/JetBrains/kotlin/blob/v1.9.20/license/NOTICE.txt
+
+Kotlinx Coroutines Core JVM 1.9.0, JetBrains (Apache License 2.0)
+https://github.com/Kotlin/kotlinx.coroutines/blob/1.9.0/LICENSE.txt
+
+The upstream LICENSE also covers ASM 9.9, Guava, Gson, fastutil and Android
+resource processing libraries. ASM used by NeLua directly is listed separately.
+The complete Apache License 2.0 is also in assets/PackUi-Apache-2.0.txt.

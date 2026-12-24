@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove"/>
+    <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove"/>
+    <application android:name="com.nekolaska.ui.LuaApplication" android:label="NeLua Standalone" android:icon="@drawable/nelua_icon"
+        android:allowBackup="false" android:theme="${pageTheme}">
+        <!-- Exported apps have a different package. Do not retain template authorities. -->
+        <provider android:name="androidx.startup.InitializationProvider" tools:node="remove"/>
+        <receiver android:name="androidx.profileinstaller.ProfileInstallReceiver" tools:node="remove"/>
+        <!-- Match the embedded host. Locale and night mode still recreate pages. -->
+        <activity android:name="com.nekolaska.ui.LuaScreenActivity" android:exported="true"
+            android:configChanges="screenSize|orientation|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name="com.nekolaska.ui.ProjectPageActivity" android:exported="false"
+            android:configChanges="screenSize|orientation|keyboardHidden"/>
+    </application>
+</manifest>

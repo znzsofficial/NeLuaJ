@@ -1,5 +1,5 @@
 -- Agent policy, schema and dispatch regression; Android rendering belongs in device tests.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local executor = assert(loadfile(assets .. "mods/agent/ToolExecutor.lua"))()
 executor.configure({
@@ -57,7 +57,7 @@ local layoutTools = {
   end,
 }
 luajava = { bindClass = function(name)
-  if name == "com.androlua.layout.LayoutTools" then return layoutTools end
+  if name == "com.nekolaska.layout.LayoutTools" then return layoutTools end
   return setmetatable({}, { __call = function() return {} end })
 end, kotlinObject = function() return {} end }
 activity = { getLuaDir = function() return "/project" end }

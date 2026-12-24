@@ -1,20 +1,29 @@
 name: Android CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [ "main" ]
   pull_request:
     branches: [ "main" ]
+
+permissions:
+  contents: read
 
 jobs:
   language:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Check source inventory before generating build outputs
+        run: python3 -B tools/runtime-audit/check_sources.py --require-index
 
       - name: Set up JDK 17 and 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           java-version: |
             17
@@ -23,40 +32,49 @@ jobs:
           cache: gradle
 
       - name: Test frontend, compiler, runtime and task host
-        run: bash ./gradlew --no-daemon --no-parallel :language:test :compiler:test :compiler:compileCards :compiler:generateArtFixtures :runtime-core:test :runtime-async:test :runtime-host:test
+        run: bash ./gradlew --no-daemon --no-parallel -PneluaNativeIde=false :workspace-core:test :host-contract:test :language:test :compiler:test :compiler:compileCards :compiler:generateArtFixtures :runtime-core:test :runtime-async:test :runtime-host:test
 
       - name: Upload language and runtime test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: language-test-reports
           path: |
-            language/build/reports/tests/
-            language/build/test-results/
-            compiler/build/reports/tests/
-            compiler/build/test-results/
-            runtime-core/build/reports/tests/
-            runtime-core/build/test-results/
-            runtime-async/build/reports/tests/
-            runtime-async/build/test-results/
-            runtime-host/build/reports/tests/
-            runtime-host/build/test-results/
+            language/frontend/build/reports/tests/
+            language/frontend/build/test-results/
+            core/workspace/build/reports/tests/
+            core/workspace/build/test-results/
+            core/host-contract/build/reports/tests/
+            core/host-contract/build/test-results/
+            compiler/vm/build/reports/tests/
+            compiler/vm/build/test-results/
+            runtime/core/build/reports/tests/
+            runtime/core/build/test-results/
+            runtime/async/build/reports/tests/
+            runtime/async/build/test-results/
+            runtime/host/build/reports/tests/
+            runtime/host/build/test-results/
           if-no-files-found: error
 
-  build:
+  legacy:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          java-version: '17'
+          persist-credentials: false
+
+      - name: Set up JDK 17 and 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: |
+            17
+            21
           distribution: 'temurin'
           cache: gradle
 
       - name: Install Android SDK Platform 37.2
-        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2"'
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;34.0.0" "build-tools;37.0.0"'
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
@@ -69,31 +87,140 @@ jobs:
         shell: pwsh
         run: |
           ./tests/check_documentation_inventory.ps1
-          ./tools/render-nelua-help.ps1 -Check
 
       - name: Run all Lua behavioral suites
         shell: pwsh
         run: ./tests/run_tests.ps1
 
       - name: Verify runtime JAR takeover, run JVM tests and build APKs
-        run: ./gradlew --no-daemon :app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug :app:assembleStandard :app:assembleRelease
+        run: ./gradlew --no-daemon --no-parallel -PneluaLegacy=true :app:verifyRuntimeTakeover :app:testDebugUnitTest :app:assembleDebug :app:assembleStandard :app:assembleRelease
 
       - name: Verify IDE and Standard APK boundaries
         run: python3 -B tools/runtime-audit/check_standard.py --analyzer "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
 
       - name: Upload JVM test reports
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jvm-test-reports
           path: |
-            app/build/reports/tests/
-            app/build/test-results/
+            legacy/app/build/reports/tests/
+            legacy/app/build/test-results/
           if-no-files-found: ignore
 
       - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: app-release-apk
-          path: app/build/outputs/apk/release/
+          path: legacy/app/build/outputs/apk/release/
+          if-no-files-found: error
+
+  native:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [vm, hybrid]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          java-version: |
+            17
+            21
+          distribution: temurin
+          cache: gradle
+
+      - name: Install Android SDK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Test native APK and release checks
+        run: |
+          python3 -B tools/runtime-audit/test_native.py
+          python3 -B tools/runtime-audit/test_release_pair.py
+
+      - name: Check offline reference and API sources
+        if: matrix.backend == 'vm'
+        shell: pwsh
+        run: ./tools/render-nelua-help.ps1 -Install -Check
+
+      - name: Fetch and verify the pinned phone D8 toolchain
+        if: matrix.backend == 'hybrid'
+        run: |
+          base=$(python3 -B tools/runtime-audit/check_d8.py --url)
+          for file in r8lib.jar r8lib.jar.map; do
+            curl -fsSL --retry 3 "$base/$file" -o "$RUNNER_TEMP/$file"
+          done
+          python3 -B tools/runtime-audit/check_d8.py --upstream "$RUNNER_TEMP"
+
+      - name: Test the workbench and build the candidate or internal VM regression
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          extra=()
+          release=:native-ide:assembleRelease
+          if [[ "$BACKEND" == hybrid ]]; then
+            # The SDK is a signature test oracle only. Gradle builds the IDE's own platform stubs.
+            platform="$ANDROID_HOME/platforms/android-37.2/android.jar"
+            test -s "$platform"
+            release=:native-ide:assembleCandidate
+            extra=("-PneluaPhoneD8=$RUNNER_TEMP/r8lib.jar"
+                   "-PneluaCheckAndroid=$platform" :java-compiler:test :class-compiler:builderJar)
+          fi
+          bash ./gradlew --no-daemon --no-parallel "${extra[@]}" \
+            :phone-compiler:builderJar :phone-build:test :resource-linker:test :pack-ui:testDebugUnitTest \
+            :embedded-runner:testDebugUnitTest :native-ide:testDebugUnitTest :native-ide:assembleDebug "$release"
+
+      - name: Verify Sora, compiler backend and embedded runtime templates
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: |
+          templates=apps/runtime-template/build/outputs/apk
+          verify_ide() {
+            python3 -B tools/runtime-audit/check_native.py --ide "$1" --unified "${@:2}" \
+              --template "$templates/release/runtime-template-release-unsigned.apk" --template-outputs "$templates"
+          }
+          verify_ide apps/ide/build/outputs/apk/debug/native-ide-debug.apk --backend "$BACKEND"
+          apk=apps/ide/build/outputs/apk/release/native-ide-release-unsigned.apk
+          if [[ "$BACKEND" == hybrid ]]; then
+            verify_ide "$apk" --candidate "$RUNNER_TEMP"
+          else
+            verify_ide "$apk" --backend vm
+          fi
+
+      - name: Audit unsigned native IDE release and all embedded runtime manifests
+        run: |
+          apk=apps/ide/build/outputs/apk/release/native-ide-release-unsigned.apk
+          python3 -B .github/actions/native-pair/verify_release.py "$apk"
+          for profile in release androidx material; do
+            python3 -B .github/actions/native-pair/verify_release.py --template \
+              "apps/runtime-template/build/outputs/apk/$profile/runtime-template-$profile-unsigned.apk"
+          done
+          sha256sum "$apk"
+
+      # VM is regression-only. Full IDE redistribution still requires a separate D8 review.
+      # Never upload either native APK automatically.
+
+      - name: Upload JVM test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-test-reports-${{ matrix.backend }}
+          path: |
+            compiler/java/build/reports/tests/
+            compiler/java/build/test-results/
+            compiler/android/build/reports/tests/
+            compiler/android/build/test-results/
+            compiler/resources/build/reports/tests/
+            compiler/resources/build/test-results/
+            runtime/runner/build/reports/tests/
+            runtime/runner/build/test-results/
+            apps/ide/build/reports/tests/
+            apps/ide/build/test-results/
+            ide/packager/build/reports/tests/
+            ide/packager/build/test-results/
           if-no-files-found: error

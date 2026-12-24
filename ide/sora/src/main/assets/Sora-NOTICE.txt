@@ -1,0 +1,29 @@
+sora-editor (editor 0.24.7)
+Copyright (C) 2020-2026 Rosemoe
+GNU Lesser General Public License version 2.1 or later. See Sora-LICENSE.txt.
+Upstream source and build files: https://github.com/Rosemoe/sora-editor/tree/0.24.7
+Unmodified library source: https://repo.maven.apache.org/maven2/io/github/rosemoe/editor/0.24.7/editor-0.24.7-sources.jar
+Source JAR SHA-256: bed28a8d9bb171fb0f2bdea97e4ab2308628d01a56f8e65f4a0f014619d280a1
+io.github.rosemoe:editor:0.24.7 AAR SHA-256: cdfdacdb3ac8605b190768d93f504935400c9aa37b773dc6f6c840311faf2b4c
+AndroidEmoji.java in this source archive includes code under Apache License 2.0.
+Copyright (C) 2006 The Android Open Source Project
+https://www.apache.org/licenses/LICENSE-2.0
+The library is provided without warranty. The IDE uses the unmodified editor artifact. NeLuaJ+ adapters are separate.
+
+NeLua IDE preview
+The editor license and this notice are under assets/. See also
+META-INF/NeLua-Apache-2.0.txt and META-INF/NeLua-Platform-NOTICE.txt.
+Use the NeLuaJ+ source archive for this release, including ide-sora and the Gradle wrapper.
+Source repository: https://github.com/znzsofficial/NeLuaJ
+Rebuild instructions in that archive: docs/language-runtime/22-platform-notices.md
+Build a compatible replacement editor from the Sora sources and substitute its AAR
+for the editor dependency in apps/ide/build.gradle.kts. Retain its dependencies.
+Run ./gradlew -PneluaNativeIde=true :native-ide:assembleDebug for a local VM build.
+For the full build, also supply the pinned toolchain described in docs/language-runtime/19-d8-toolchain.md.
+Sign your replacement with your own key. Exported applications use a separate
+Runtime template without the editor.
+
+Legacy IDE and IDE-based APKs: see res/raw/sora_license.txt for the license.
+To replace the library, change editorCore in app/build.gradle.kts and rebuild
+the IDE from the corresponding NeLuaJ+ sources. Rebuild IDE-based exports
+with that IDE as their base. Keep the notices with redistributed copies.

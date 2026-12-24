@@ -36,18 +36,36 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NeLuaJ+"
-if (providers.gradleProperty("neluaEmbedded").orNull == "true") {
-    require(providers.gradleProperty("neluaHostJar").isPresent) {
-        "Embedded Runner needs -PneluaHostJar pointing to the adapted Android host JAR"
-    }
-    include(":embedded-runner")
+val legacy = providers.gradleProperty("neluaLegacy").orNull == "true" ||
+    gradle.startParameter.taskNames.any { it.removePrefix(":").startsWith("app:") } ||
+    providers.gradleProperty("ideIsolationProbe").orNull == "true"
+if (legacy) {
+    include(":app")
+    project(":app").projectDir = file("legacy/app")
+}
+val nativeIde = providers.gradleProperty("neluaNativeIde").orNull?.toBooleanStrict() ?: !legacy
+if (nativeIde || providers.gradleProperty("neluaEmbedded").orNull == "true") {
+    include(":embedded-runner", ":project-config")
+    if (nativeIde) include(":native-ide", ":pack-ui", ":runtime-template")
 }
 if (providers.gradleProperty("neluaHostJar").isPresent) {
     include(":lua-cards", ":nelua-runner")
     project(":lua-cards").projectDir = file("samples/lua-cards")
 }
-include(":app", ":application-frontend", ":language", ":runtime-core", ":compiler", ":runtime-async", ":runtime-host")
+include(":application-frontend", ":language", ":runtime-core", ":compiler", ":runtime-async", ":runtime-host")
+include(":runtime-android", ":phone-compiler", ":class-compiler", ":light-task")
+include(":workspace-core", ":host-contract", ":phone-build", ":resource-linker")
 
+// Select the phone toolchain once for both the compiler classpath and the IDE notices.
+// The probe can supply its own D8 without enabling the IDE. No D8 keeps offline regression builds usable.
+val fullIde = when (providers.gradleProperty("neluaHybridIde").orNull) {
+    null -> nativeIde && providers.gradleProperty("neluaPhoneD8").isPresent
+    "true" -> true
+    "false" -> false
+    else -> error("neluaHybridIde expects true or false")
+}
+gradle.extra["neluaFullIde"] = fullIde
+if (fullIde || providers.gradleProperty("neluaEcj").isPresent) include(":java-compiler")
 // The isolated Activity consumes the already rewritten classes, never the desktop VM JAR.
 if (providers.gradleProperty("neluaProbeJar").isPresent) {
     include(":runtime-probe")
@@ -62,3 +80,26 @@ if (providers.gradleProperty("ideIsolationProbe").orNull == "true") {
         project(path).projectDir = file("tools/runtime-audit/probe/$name")
     }
 }
+
+// Preserve task paths for optional modules as well as the default build.
+findProject(":native-ide")?.projectDir = file("apps/ide")
+findProject(":runtime-template")?.projectDir = file("apps/runtime-template")
+findProject(":pack-ui")?.projectDir = file("ide/packager")
+findProject(":language")?.projectDir = file("language/frontend")
+findProject(":application-frontend")?.projectDir = file("compiler/application")
+findProject(":compiler")?.projectDir = file("compiler/vm")
+findProject(":class-compiler")?.projectDir = file("compiler/jvm")
+findProject(":java-compiler")?.projectDir = file("compiler/java")
+findProject(":phone-compiler")?.projectDir = file("compiler/phone")
+findProject(":phone-build")?.projectDir = file("compiler/android")
+findProject(":resource-linker")?.projectDir = file("compiler/resources")
+findProject(":runtime-core")?.projectDir = file("runtime/core")
+findProject(":runtime-host")?.projectDir = file("runtime/host")
+findProject(":runtime-android")?.projectDir = file("runtime/android")
+findProject(":runtime-async")?.projectDir = file("runtime/async")
+findProject(":light-task")?.projectDir = file("runtime/light-task")
+findProject(":embedded-runner")?.projectDir = file("runtime/runner")
+findProject(":nelua-runner")?.projectDir = file("apps/runner-experiment")
+findProject(":workspace-core")?.projectDir = file("core/workspace")
+findProject(":project-config")?.projectDir = file("core/project")
+findProject(":host-contract")?.projectDir = file("core/host-contract")

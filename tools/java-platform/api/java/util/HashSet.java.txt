@@ -1,0 +1,11 @@
+package java.util;
+
+public class HashSet<E> extends AbstractSet<E> implements Set<E>, Cloneable, java.io.Serializable {
+    public HashSet() {}
+    public HashSet(int capacity) {}
+    public HashSet(int capacity, float loadFactor) {}
+    public HashSet(Collection<? extends E> values) {}
+    public native int size();
+    public native Iterator<E> iterator();
+    public native Object clone();
+}

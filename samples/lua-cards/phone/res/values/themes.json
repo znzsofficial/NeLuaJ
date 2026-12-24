@@ -1,0 +1,7 @@
+{
+  "color.primary": "@color/jade",
+  "color.text": "@color/ink",
+  "color.muted": "@color/sage",
+  "color.surface": "@color/paper",
+  "color.background": "@color/canvas"
+}

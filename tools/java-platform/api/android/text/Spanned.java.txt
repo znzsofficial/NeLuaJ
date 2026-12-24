@@ -1,0 +1,7 @@
+package android.text;
+
+public interface Spanned extends CharSequence {
+    int getSpanStart(Object tag);
+    int getSpanEnd(Object tag);
+    int getSpanFlags(Object tag);
+}

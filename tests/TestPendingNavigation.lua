@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local noop = function() end
 package.loaded["mods.mcp.EditorBridge"] = { register = noop, unregister = noop, dispatch = noop }
@@ -42,8 +42,15 @@ end
 assert(nav.openInitInEditor("/p", 4))
 local initRequest = assert(nav.takePending())
 assert(initRequest.action == "open_init" and initRequest.payload == "4\n/p/init.lua")
+assert(nav.openInitInEditor("/p", nil, "nelua.json"))
+assert(nav.takePending().payload == "/p/nelua.json")
+assert(nav.openSettingsInEditor("/p"))
+local settingsRequest = assert(nav.takePending())
+assert(settingsRequest.action == "nelua_settings" and settingsRequest.payload == "/p")
+assert(not nav.openInitInEditor("/p", nil, "../main.lua") and not nav.peekPending())
 activity.newActivity = function() error("cannot open editor") end
 assert(not nav.openInitInEditor("/p", 4) and not nav.peekPending())
+assert(not nav.openSettingsInEditor("/p") and not nav.peekPending())
 activity.newActivity = nil
 for _, result in ipairs({ false, "nil", "throw" }) do
   assert(nav.setPending("open_agent_conv", "a"))
@@ -96,7 +103,7 @@ currentFile, loadSucceeds, chatResult = "/p/old.lua", false, false
 android = { R = { string = { cancel = "cancel" } } }
 GravityCompat = { START = 1 }
 File = function(path)
-  return { isFile = function() return path == "/p/main.lua" or path == "/p/init.lua" end,
+  return { isFile = function() return path == "/p/main.lua" or path == "/p/init.lua" or path == "/p/nelua.json" end,
     isDirectory = function() return path == "/p" or path == "/other" end }
 end
 package.loaded["java.io.File"] = File
@@ -152,6 +159,11 @@ local sourceLocation = nav.initSourcePayload("/p/init.lua", 4)
 nav.setPending("open_init", sourceLocation)
 onResume()
 assert(locatedLine == 4 and currentFile == "/p/init.lua" and nav.peekPending() == nil)
+local settingsRoot
+init.Actions.openProjectSettings = function(root) settingsRoot = root; return true end
+nav.setPending("nelua_settings", "/p")
+onResume()
+assert(settingsRoot == "/p" and not nav.peekPending())
 nav.setPending("open_file", "/p/main.lua")
 onResume()
 assert(currentFile == "/p/main.lua", "existing plain file routes still work")
@@ -282,6 +294,7 @@ luajava = {
       return "unique-layout-ticket-" .. nextTicket
     end } end
     if name == "java.io.File" then return draftFile end
+    if name == "com.nekolaska.editor.NeLuaConfig" then return { present = function() return false end } end
     if name == "java.security.MessageDigest" then return java.bindClass(name) end
     assert(name == "android.content.ClipData")
     return { newPlainText = function(_, value) return value end }

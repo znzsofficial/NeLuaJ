@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local sent, prepared, awaited = {}, {}, {}
 local values, serial = {}, 0
 json = {

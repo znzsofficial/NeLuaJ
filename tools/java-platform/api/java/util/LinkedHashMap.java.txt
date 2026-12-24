@@ -1,0 +1,10 @@
+package java.util;
+
+public class LinkedHashMap<K,V> extends HashMap<K,V> implements Map<K,V>, java.io.Serializable {
+    public LinkedHashMap() {}
+    public LinkedHashMap(int capacity) {}
+    public LinkedHashMap(int capacity, float loadFactor) {}
+    public LinkedHashMap(int capacity, float loadFactor, boolean accessOrder) {}
+    public LinkedHashMap(Map<? extends K,? extends V> values) {}
+    protected native boolean removeEldestEntry(Map.Entry<K,V> eldest);
+}

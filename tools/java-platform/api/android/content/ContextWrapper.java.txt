@@ -1,0 +1,12 @@
+package android.content;
+
+public class ContextWrapper extends Context {
+    public ContextWrapper(Context base) {}
+    public native Context getBaseContext();
+    public native String getPackageName();
+    public native Context getApplicationContext();
+    public native android.content.res.Resources getResources();
+    public native Object getSystemService(String name);
+    public native void startActivity(Intent intent);
+    public native void startActivity(Intent intent, android.os.Bundle options);
+}

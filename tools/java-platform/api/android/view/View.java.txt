@@ -1,0 +1,49 @@
+package android.view;
+
+public class View {
+    public View(android.content.Context context) {}
+    public native int getId();
+    public native void setId(int id);
+    public final native android.content.Context getContext();
+    public native android.content.res.Resources getResources();
+    public static native int generateViewId();
+    public final native <T extends View> T findViewById(int id);
+    public final native ViewParent getParent();
+    public native void requestLayout();
+    public native ViewGroup.LayoutParams getLayoutParams();
+    public native void setLayoutParams(ViewGroup.LayoutParams params);
+    protected native void onLayout(boolean changed, int left, int top, int right, int bottom);
+    public native void setTag(Object tag);
+    public native Object getTag();
+    public native void setBackgroundColor(int color);
+    public native void setContentDescription(CharSequence text);
+    public native void setAlpha(float alpha);
+    public native float getAlpha();
+    public native void setClickable(boolean clickable);
+    public native boolean isClickable();
+    public native void setFocusable(boolean focusable);
+    public final native boolean requestFocus();
+    public native boolean performClick();
+    public native boolean onTouchEvent(MotionEvent event);
+    public native boolean postDelayed(Runnable task, long delayMillis);
+    public native boolean removeCallbacks(Runnable task);
+    public native boolean isEnabled();
+    public native void setEnabled(boolean enabled);
+    public native void setVisibility(int visibility);
+    public native int getVisibility();
+    public final native int getWidth();
+    public final native int getHeight();
+    public native void invalidate();
+    public native boolean post(Runnable task);
+    public native void setPadding(int left, int top, int right, int bottom);
+    public native void setOnClickListener(OnClickListener listener);
+    public interface OnClickListener { void onClick(View view); }
+    public native void setOnLongClickListener(OnLongClickListener listener);
+    public interface OnLongClickListener { boolean onLongClick(View view); }
+    public native void setOnTouchListener(OnTouchListener listener);
+    public interface OnTouchListener { boolean onTouch(View view, MotionEvent event); }
+    public native void setOnFocusChangeListener(OnFocusChangeListener listener);
+    public interface OnFocusChangeListener { void onFocusChange(View view, boolean hasFocus); }
+    public static final int NO_ID = -1;
+    public static final int VISIBLE = 0, INVISIBLE = 4, GONE = 8;
+}

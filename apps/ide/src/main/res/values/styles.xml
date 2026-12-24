@@ -1,0 +1,52 @@
+<resources>
+    <style name="Theme.NeLua.Native" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="bottomSheetDialogTheme">@style/NeLuaSheetDialog</item>
+        <item name="colorPrimary">@color/primary</item>
+        <item name="colorOnPrimary">@color/on_primary</item>
+        <item name="colorPrimaryContainer">@color/muted</item>
+        <item name="colorOnPrimaryContainer">?attr/colorPrimary</item>
+        <item name="colorSurface">@color/paper</item>
+        <item name="colorSurfaceContainerLow">@color/base</item>
+        <item name="colorSurfaceContainer">@color/muted</item>
+        <item name="colorOnSurface">@color/ink</item>
+        <item name="colorOnSurfaceVariant">@color/subtle</item>
+        <item name="colorOutlineVariant">@color/line</item>
+        <item name="colorError">@color/error_ink</item>
+        <item name="colorSecondary">?attr/colorPrimary</item>
+        <item name="colorOnSecondary">@color/on_primary</item>
+        <item name="dynamicColorThemeOverlay">@style/ThemeOverlay.Material3.DynamicColors.DayNight</item>
+        <item name="android:windowBackground">?attr/colorSurfaceContainerLow</item>
+        <item name="android:statusBarColor">?attr/colorSurfaceContainerLow</item>
+        <item name="android:navigationBarColor">?attr/colorSurfaceContainerLow</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_system_bars</item>
+        <item name="android:colorAccent">?attr/colorPrimary</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+    <style name="NeLuaSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/NeLuaSheet</item>
+        <item name="android:backgroundDimAmount">0.28</item>
+    </style>
+    <style name="NeLuaSheet" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="android:elevation">0dp</item>
+        <item name="backgroundTint">?attr/colorSurfaceContainerLow</item>
+    </style>
+    <style name="ProjectCreationPage" parent="">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">?attr/colorSurfaceContainerLow</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+    <style name="Theme.NeLua.Native.Violet" parent="Theme.NeLua.Native">
+        <item name="colorPrimary">@color/primary_violet</item>
+    </style>
+    <style name="Theme.NeLua.Native.Teal" parent="Theme.NeLua.Native">
+        <item name="colorPrimary">@color/primary_teal</item>
+    </style>
+    <style name="Theme.NeLua.Native.Amber" parent="Theme.NeLua.Native">
+        <item name="colorPrimary">@color/primary_amber</item>
+    </style>
+    <style name="Theme.NeLua.Native.Rose" parent="Theme.NeLua.Native">
+        <item name="colorPrimary">@color/primary_rose</item>
+    </style>
+</resources>

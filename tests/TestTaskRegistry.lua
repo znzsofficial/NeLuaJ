@@ -1,4 +1,4 @@
-package.path=(ASSETS or 'app/src/main/assets/')..'?.lua;'..package.path
+package.path=(ASSETS or 'legacy/app/src/main/assets/')..'?.lua;'..package.path
 local Registry=require('mods.agent.TaskRegistry')
 local tick=10
 local r=Registry.new({clockMillis=function() return tick end,historyLimit=2,diagnosticLimit=2,idFactory=function() return 'fixed' end})

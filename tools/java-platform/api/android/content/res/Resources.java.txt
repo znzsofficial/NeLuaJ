@@ -1,0 +1,11 @@
+package android.content.res;
+
+public class Resources {
+    private Resources() {}
+    public native android.util.DisplayMetrics getDisplayMetrics();
+    public native java.io.InputStream openRawResource(int id);
+    public native String getString(int id);
+    public native String getString(int id, Object... args);
+    public native int getColor(int id);
+    public native int getDimensionPixelSize(int id);
+}

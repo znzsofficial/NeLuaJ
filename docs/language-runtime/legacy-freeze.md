@@ -5,7 +5,7 @@
 ## 冻结依据
 
 - 本体及 Standard 对应发布提交 `aea3f5e0375e232e0d69b791bb0eb41a4e7923c3`，Builder 对应 `8613a4598a8bbdead259132f250f9defad1140f2`。
-- 两仓 `app/build/outputs/apk/release-signed/` 下三个 APK 的 SHA-256 均与本体发布提交中的[签名记录](../HOME_VALIDATION.md)一致。本次用 Android Build Tools 37.0.0 的 apksigner 复核，三包 v2、v3 均通过，证书 SHA-256 均为 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8`。
+- 两仓 `app/build/outputs/apk/release-signed/` 下三个 APK 的 SHA-256 均与本体发布提交中的[签名记录](../legacy/HOME_VALIDATION.md)一致。本次用 Android Build Tools 37.0.0 的 apksigner 复核，三包 v2、v3 均通过，证书 SHA-256 均为 `8a01cb538e2f8530c5b984a30cadacc6b19c6a978ade849f52aab0ee27766af8`。
 - 下列哈希仅对应本地归档。未重新验证线上下载件、干净检出重建、签名安装升级及签名工程导出后独立启动。
 
 | APK | SHA-256 |

@@ -1,0 +1,58 @@
+NeLua packaging components
+
+ARSCLib (REAndroid)
+Copyright (C) 2022 github.com/REAndroid
+https://github.com/REAndroid/ARSCLib/releases/tag/V1.4.0
+Apache License 2.0. See PackUi-Apache-2.0.txt.
+The bundled archive differs from the V1.4.0 release in arsclib.properties
+(lib.version=1.3.9 instead of 1.4.0). The other uncompressed entries match.
+
+ARSCLib includes the Android framework resource tables for API 23 through 36.
+The 14 containers under frameworks/android/ are unchanged from the following
+upstream snapshot. Each contains AndroidManifest.xml and resources.arsc.
+https://github.com/REAndroid/ARSCLib/tree/8807c5f63a00028d57adbf6de86137afcee3d595/src/main/resources/frameworks/android
+
+Android interfaces in the ARSCLib input
+android.util.AttributeSet and android.content.res.XmlResourceParser
+Copyright (C) 2006 The Android Open Source Project
+Apache License 2.0. See PackUi-Apache-2.0.txt.
+
+XMLPull API in the ARSCLib input (org.xmlpull.v1)
+XmlPullParser, XmlPullParserException, XmlPullParserFactory and XmlSerializer
+Initial authors: Stefan Haustein and Aleksander Slominski.
+The XMLPull API authors describe their API as public domain, without warranty.
+Their separate test license applies to tests, which are not included here.
+https://www.xmlpull.org/v1/download/unpacked/LICENSE.txt (2001-12-12)
+The API sources used by ARSCLib are available at
+https://github.com/REAndroid/ARSCLib/tree/8807c5f63a00028d57adbf6de86137afcee3d595/src/main/java/org/xmlpull/v1
+
+Android APK signing library (com.android.tools.build:apksig:9.5.3)
+https://android.googlesource.com/platform/tools/apksig/
+The Android Open Source Project
+Apache License 2.0. See PackUi-Apache-2.0.txt.
+
+Legacy JKS reader: LegacyKeyProtector.java, adapted 2026-12-18 from OpenJDK 8u442-b06 KeyProtector.java.
+Copyright (c) 1997, 2018, Oracle and/or its affiliates. All rights reserved.
+GPL version 2 with the Classpath exception, retained for this modified file.
+See META-INF/NeLua-OpenJDK-KeyProtector-LICENSE.txt and the corresponding source in ide/packager/src/main/java/com/nekolaska/apk/LegacyKeyProtector.java.
+
+Bouncy Castle Java 1.80.2 (bcpkix-jdk18on, bcutil-jdk18on, bcprov-jdk18on)
+https://www.bouncycastle.org/
+
+Copyright (c) 2000-2023 The Legion of the Bouncy Castle Inc. (https://www.bouncycastle.org)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+and associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial
+portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.

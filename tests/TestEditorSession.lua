@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local java = luajava
 package.path = assets .. "?.lua;" .. package.path
 local session = assert(loadfile(assets .. "mods/editor/EditorSession.lua"))()
@@ -502,7 +502,7 @@ do
   local target = { path = strings, line = 2, version = resourceText }
   local lookups = 0
   luajava = { bindClass = function(name)
-    assert(name == "com.androlua.layout.LayoutStringSource")
+    assert(name == "com.nekolaska.layout.LayoutStringSource")
     return { locate = function(project, language, key, displayed)
       assert(project == "/project" and language == "zh" and key == "title" and displayed == "送出")
       lookups = lookups + 1

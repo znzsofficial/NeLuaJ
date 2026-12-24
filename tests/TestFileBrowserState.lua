@@ -1,4 +1,4 @@
-local ASSETS = ASSETS or "app/src/main/assets/"
+local ASSETS = ASSETS or "legacy/app/src/main/assets/"
 package.path = ASSETS .. "?.lua;" .. package.path
 local State = require "activities.main.FileBrowserState"
 

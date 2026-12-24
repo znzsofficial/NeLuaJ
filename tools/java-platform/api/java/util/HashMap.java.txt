@@ -1,0 +1,10 @@
+package java.util;
+
+public class HashMap<K,V> extends AbstractMap<K,V> implements Map<K,V>, Cloneable, java.io.Serializable {
+    public HashMap() {}
+    public HashMap(int capacity) {}
+    public HashMap(int capacity, float loadFactor) {}
+    public HashMap(Map<? extends K,? extends V> values) {}
+    public native Set<Map.Entry<K,V>> entrySet();
+    public native Object clone();
+}

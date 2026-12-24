@@ -30,7 +30,7 @@ luajava = {
     instanceof = instanceOf,
     createProxy = function(_, methods) return methods end,
 }
-local Position = assert(loadfile((ASSETS or "app/src/main/assets/")
+local Position = assert(loadfile((ASSETS or "legacy/app/src/main/assets/")
     .. "activities/layouthelper/LayoutPreviewPosition.lua"))()
 
 local function observer()

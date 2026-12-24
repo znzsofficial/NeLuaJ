@@ -1,5 +1,5 @@
 -- Actual homepage + ConversationStore.loadIndex + HomeProjects + LuaKV. Android/IO only doubled.
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 package.path = assets .. "?.lua;" .. package.path
 local memory, refs, serial = {}, {}, 0
 io.open = function(path, mode)
@@ -41,6 +41,30 @@ luajava = {
     return util
   end,
   bindClass = function(name)
+    if name == "com.nekolaska.home.HomeProjectHistory" then return function()
+      return { list = function() return { count = 0 } end, record = function() end }
+    end end
+    if name == "com.nekolaska.home.HomeProjectDirectory" then return {
+      scan = function(root)
+        local rows = util.listMeta(root)
+        local function displayOrder()
+          return { setLabel = function() end, indices = function()
+            local result = {}
+            for index = 0, #rows - 1 do result[index] = index end
+            return result
+          end }
+        end
+        return { status = "ready", count = #rows, displayOrder = displayOrder, entryAt = function(i)
+          local item = rows[i + 1]
+          return { name = item.name, path = root .. "/" .. item.name, modern = false }
+        end }
+      end,
+      chooseDirectory = function(path)
+        assert(background)
+        if path == "/Projects" or path == "/Projects/Alpha" then return path end
+      end,
+    } end
+    if name == "com.nekolaska.editor.NeLuaConfig" then return { present = function() return false end } end
     if name == "java.io.File" then return function(path)
       local valid = path == "/Projects" or path == "/Projects/Alpha"
       return { exists = function() return valid end, isDirectory = function() return valid end,

@@ -4,7 +4,7 @@
 
 [总览](README.md) · [选型依据](02-compatibility.md)
 
-本页保留 A 阶段的上游原版对照。后续本地修复见[语言模块与本地内核](06-validation.md#2026-12-15-语言模块与本地内核)。使用同一检出目录和 `-LocalOfficialOnly` 可单独验证本地核心与上游测试资源。
+本页保留 A 阶段的上游原版对照。后续本地修复见[语言模块与本地内核](06-1215.md#2026-12-15-语言模块与本地内核)。使用同一检出目录和 `-LocalOfficialOnly` 可单独验证本地核心与上游测试资源。
 
 **首批问题**　已有的 LuaJ++ 工程表达式，能否通过当前语法树安全地转换成标准 Lua，在候选内核上得到相同结果，并把报错定位回原文？先只验证局部变量的 `+=`。它能同时检验名称绑定、求值顺序、运算符语义和源码映射。
 
@@ -41,8 +41,8 @@ git -C $repo checkout --detach 5ab07663c5cec6866caf2f7fb2b5e101cd008a7d
 
 - `official.log` 用 javac --release 21 编译主源码和测试源码，复现上游 officialAllTests 的 RunLuaFile、120 秒、断言及六项 luajvm 参数。5.5.1-tests 聚合入口输出 final OK。保留 T 库和 `_port=true`，跳过 CLI 和平台相关片段，日志列出 files.lua 和 %a 修饰符未测。未运行全部上游门禁、C 对照或 ART。
 - `dual.log` 记录本体 465 项 JVM 测试及 [RuntimeProbe](../../tests/runtime/RuntimeProbe.java) 的独立进程结果。通过 [临时 init 脚本](../../tests/runtime/probe.gradle) 取实际测试类路径。旧 Android JAR 缺 JVM 栈映射帧，混合对照进程与本体单测同用 `-noverify`，上游独立套件未用该参数。每例新建 Globals，候选在 finally 关闭，旧环境随进程释放。使用文本流加载与显式多返回调用，候选的 Globals.load(String, String) 会立即执行，不可用于只编译检查。
-- 旧 JAR SHA-256 `1f9a89b40319f84627074ff0324436cbb19dd2be67014e88858d566c89b9d355`。由 [RuntimeJarPatch](../../gradle/runtime-patch/src/main/java/neluaj/build/runtime/RuntimeJarPatch.java) 处理指令、闭包、编译器、编辑器、Globals 和 LuaTable，过滤 25 个类，由本体源码接管 12 组字符串及 JSE 类。实测装载过滤后 JAR 和应用 classes.jar，具体范围见 [LuaJRuntime](../LuaJRuntime.md)。
-- `frontend.jar` 由 Gradle 自带 Kotlin 2.4.0 编译器仅使用标准库编译 LuaToken、LuaAst、LuaAstParser、LuaAstBindings、LuaAstIndex。A 阶段的布局分词、会话快照和严格编译检查留在原工程。[展开器](../../compiler/src/main/kotlin/com/nekolaska/editor/LuaLocalLowering.kt) 当时仅在测试源集，后续已迁入 compiler 模块，拒绝函数调用等复杂表达式。现有预算覆盖 UTF-8 字节与词元数量，解析器内部深度耗尽仍可能与语法拒绝合并。后续再拆细失败原因。
+- 旧 JAR SHA-256 `1f9a89b40319f84627074ff0324436cbb19dd2be67014e88858d566c89b9d355`。由 [RuntimeJarPatch](../../gradle/runtime-patch/src/main/java/neluaj/build/runtime/RuntimeJarPatch.java) 处理指令、闭包、编译器、编辑器、Globals 和 LuaTable，过滤 25 个类，由本体源码接管 12 组字符串及 JSE 类。实测装载过滤后 JAR 和应用 classes.jar，具体范围见 [LuaJRuntime](../legacy/LuaJRuntime.md)。
+- `frontend.jar` 由 Gradle 自带 Kotlin 2.4.0 编译器仅使用标准库编译 LuaToken、LuaAst、LuaAstParser、LuaAstBindings、LuaAstIndex。A 阶段的布局分词、会话快照和严格编译检查留在原工程。[展开器](../../compiler/application/src/main/kotlin/com/nekolaska/editor/LuaLocalLowering.kt) 当时仅在测试源集，后续已迁入 compiler 模块，拒绝函数调用等复杂表达式。现有预算覆盖 UTF-8 字节与词元数量，解析器内部深度耗尽仍可能与语法拒绝合并。后续再拆细失败原因。
 
 ## 并行前约定
 
@@ -50,14 +50,14 @@ git -C $repo checkout --detach 5ab07663c5cec6866caf2f7fb2b5e101cd008a7d
 
 ### A1 · 旧行为与差异测试
 
-- [x] 使用当前构建实际装载的补丁后 LuaJ++，记录原 JAR 哈希、补丁和源码接管范围。见[运行时维护说明](../LuaJRuntime.md)。
-- [x] 复用 [LuaDialectMatrixTest](../../app/src/test/java/com/nekolaska/editor/LuaDialectMatrixTest.kt) 与 LuaAstDialectTest 的源码数据，原有测试保持只编译。另建独立执行夹具，只运行手写白名单正例，每例独立环境。用户工程、模板和未保存缓冲不进入执行器。
+- [x] 使用当前构建实际装载的补丁后 LuaJ++，记录原 JAR 哈希、补丁和源码接管范围。见[运行时维护说明](../legacy/LuaJRuntime.md)。
+- [x] 复用 [LuaDialectMatrixTest](../../legacy/app/src/test/java/com/nekolaska/editor/LuaDialectMatrixTest.kt) 与 LuaAstDialectTest 的源码数据，原有测试保持只编译。另建独立执行夹具，只运行手写白名单正例，每例独立环境。用户工程、模板和未保存缓冲不进入执行器。
 - [x] 同一标准 Lua 输入分别走两个引擎。扩展输入分别走旧引擎原文、候选原文、候选展开后三条路径。记录实际结果，避免将候选直接拒绝扩展语法误判为 VM 故障。
 
 ### A2 · 前端与展开器
 
-- [x] 先画出 [LuaAstParser](../../language/src/main/kotlin/com/nekolaska/editor/LuaAstParser.kt)、[LuaAstSnapshot](../../app/src/main/java/com/nekolaska/editor/LuaAstSnapshot.kt) 到 [LayoutSource.Token](../../app/src/main/java/com/androlua/layout/LayoutSource.kt) 的依赖。试用只读视图或抽出最小公共类型，保持布局字面量校验。先在同一 Kotlin 编译单元收拢 internal 类型，再验证纯 JVM 边界，避免每次输入复制整份 token。
-- [x] 保留 [LuaAst](../../language/src/main/kotlin/com/nekolaska/editor/LuaAst.kt) 的左闭右开 token 区间，统一映射到原文 UTF-16。编辑修订、请求预算和缓存仍归 [LuaAnalysisSession](../../app/src/main/java/com/nekolaska/editor/LuaAnalysisSession.kt) 及调用方管理。覆盖 EOF、CRLF、中文和代理对。
+- [x] 先画出 [LuaAstParser](../../language/frontend/src/main/kotlin/com/nekolaska/editor/LuaAstParser.kt)、[LuaAstSnapshot](../../ide/editor/src/main/java/com/nekolaska/editor/LuaAstSnapshot.kt) 到 [LayoutSource.Token](../../ide/editor/src/main/java/com/nekolaska/layout/LayoutSource.kt) 的依赖。试用只读视图或抽出最小公共类型，保持布局字面量校验。先在同一 Kotlin 编译单元收拢 internal 类型，再验证纯 JVM 边界，避免每次输入复制整份 token。
+- [x] 保留 [LuaAst](../../language/frontend/src/main/kotlin/com/nekolaska/editor/LuaAst.kt) 的左闭右开 token 区间，统一映射到原文 UTF-16。编辑修订、请求预算和缓存仍归 [LuaAnalysisSession](../../ide/editor/src/main/java/com/nekolaska/editor/LuaAnalysisSession.kt) 及调用方管理。覆盖 EOF、CRLF、中文和代理对。
 - [x] 仅在严格解析完整、目标绑定到可写普通局部变量时，把 `x += expr` 展开为 `x = x + (expr)`。按节点生成，保存生成区间到原文的映射。括号保持右侧优先级。全局、索引、成员、恢复节点和未知扩展明确拒绝，不做正则替换。
 - [x] 将中间源码交给候选编译器。检查运行错误能否映回用户行。若引擎只提供行号，只报告原文行，禁止伪造精确列。当前方案仅验证可行性，不能据此宣称完整兼容。
 
@@ -83,6 +83,6 @@ git -C $repo checkout --detach 5ab07663c5cec6866caf2f7fb2b5e101cd008a7d
 
 ## 收口
 
-按[维护说明](../MAINTENANCE.md)串行运行受影响的 AST、绑定、方言、分析会话及新增对照测试。涉及布局分词时补跑布局测试。大文件和隔离构建放到 D:/NeLuaJ-Test，沿用 tools/with-test-temp.ps1。A 阶段不要求设备或 APK。
+按[维护说明](../legacy/MAINTENANCE.md)串行运行受影响的 AST、绑定、方言、分析会话及新增对照测试。涉及布局分词时补跑布局测试。大文件和隔离构建放到 D:/NeLuaJ-Test，沿用 tools/with-test-temp.ps1。A 阶段不要求设备或 APK。
 
 交付一张结果表，列出提交与环境、输入、旧原文、候选原文、展开后、位置映射、差异解释。只有标准样例可复现、局部展开一致、失败路径可靠且依赖可隔离，才建议进入 B。若只有展开失败，先区分前端问题与内核问题，避免直接转向重写 VM。

@@ -1,4 +1,4 @@
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local ProbeFile = assert(loadfile(assets .. "../../soraProbe/assets/ProbeFile.lua"))()
 local session = assert(loadfile(assets .. "mods/editor/EditorSession.lua"))()
 local path = "/private/sample.lua"

@@ -1,5 +1,5 @@
 --- 针对阶段三 Markdown AST 解析器的独立脱水单元测试
-local assets = ASSETS or "app/src/main/assets/"
+local assets = ASSETS or "legacy/app/src/main/assets/"
 local AST = assert(loadfile(assets .. "mods/agent/markdown/MarkdownAST.lua"))()
 
 local total, passed = 0, 0

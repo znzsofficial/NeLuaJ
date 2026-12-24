@@ -1,4 +1,4 @@
-local assets = ASSETS or 'app/src/main/assets/'
+local assets = ASSETS or 'legacy/app/src/main/assets/'
 package.path = assets .. '?.lua;' .. package.path
 local protocol = require('mods.agent.AnthropicProtocol')
 

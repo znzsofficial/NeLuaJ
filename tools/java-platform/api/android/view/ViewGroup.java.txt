@@ -1,0 +1,36 @@
+package android.view;
+
+public abstract class ViewGroup extends View implements ViewParent, ViewManager {
+    public ViewGroup(android.content.Context context) { super(context); }
+    public native void addView(View child);
+    public native void addView(View child, int index);
+    public native void addView(View child, int width, int height);
+    public native void addView(View child, LayoutParams params);
+    public native void addView(View child, int index, LayoutParams params);
+    public native void updateViewLayout(View view, LayoutParams params);
+    public native void removeView(View child);
+    public native void removeViewAt(int index);
+    public native void removeAllViews();
+    public native int getChildCount();
+    public native View getChildAt(int index);
+    public native int indexOfChild(View child);
+    public native void requestDisallowInterceptTouchEvent(boolean disallow);
+    protected abstract void onLayout(boolean changed, int left, int top, int right, int bottom);
+
+    public static class LayoutParams {
+        public static final int MATCH_PARENT = -1, WRAP_CONTENT = -2;
+        public int width, height;
+        public LayoutParams(int width, int height) {}
+        public LayoutParams(LayoutParams source) {}
+    }
+
+    public static class MarginLayoutParams extends LayoutParams {
+        public int leftMargin, topMargin, rightMargin, bottomMargin;
+        public MarginLayoutParams(int width, int height) { super(width, height); }
+        public MarginLayoutParams(LayoutParams source) { super(source); }
+        public MarginLayoutParams(MarginLayoutParams source) { super(source); }
+        public native void setMargins(int left, int top, int right, int bottom);
+        public native void setMarginStart(int margin);
+        public native void setMarginEnd(int margin);
+    }
+}

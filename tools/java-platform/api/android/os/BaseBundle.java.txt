@@ -1,0 +1,15 @@
+package android.os;
+
+public class BaseBundle {
+    BaseBundle() {}
+    public native boolean containsKey(String key);
+    public native void putString(String key, String value);
+    public native String getString(String key);
+    public native String getString(String key, String fallback);
+    public native void putInt(String key, int value);
+    public native int getInt(String key);
+    public native int getInt(String key, int fallback);
+    public native void putBoolean(String key, boolean value);
+    public native boolean getBoolean(String key);
+    public native boolean getBoolean(String key, boolean fallback);
+}

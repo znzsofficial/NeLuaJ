@@ -1,0 +1,9 @@
+package android.graphics.drawable;
+
+public class ColorDrawable extends Drawable {
+    public ColorDrawable() {}
+    public ColorDrawable(int color) {}
+    public native int getColor();
+    public native void setColor(int color);
+    public native void setAlpha(int alpha);
+}

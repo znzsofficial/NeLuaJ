@@ -1,4 +1,4 @@
-package.path=(ASSETS or 'app/src/main/assets/')..'?.lua;'..package.path
+package.path=(ASSETS or 'legacy/app/src/main/assets/')..'?.lua;'..package.path
 local Facade=require('mods.files.ExternalFileFacade')
 local function check(n,v) assert(v,n); print('PASS '..n) end
 local lock,seq,writes,valid,acks=nil,0,0,true,0
